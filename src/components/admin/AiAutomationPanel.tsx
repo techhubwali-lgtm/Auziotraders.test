@@ -214,7 +214,7 @@ export function AiAutomationPanel({
               onClick={() => handleSelectTool(item.id)}
               className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
                 active
-                  ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 border-slate-900 dark:border-amber-500'
+                  ? 'bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white border-slate-900 dark:border-[#c8102e]'
                   : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
@@ -281,14 +281,14 @@ export function AiAutomationPanel({
                   ? 'Paste Japanese auction sheet notes, chassis/VIN, B/L details, or invoice text here...'
                   : 'Ask the AI assistant...'
               }
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-amber-500"
+              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-[#1557c0]"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-amber-500 hover:bg-slate-800 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-60"
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-[#c8102e] hover:bg-slate-800 dark:hover:bg-[#a30d25] text-white dark:text-white font-bold text-xs cursor-pointer disabled:opacity-60"
           >
             <Send className="w-4 h-4" />
             <span>{loading ? 'Analyzing Live Data...' : 'Run AI Assistant'}</span>

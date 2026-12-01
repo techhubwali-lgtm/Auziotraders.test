@@ -53,7 +53,7 @@ export function ProformaInvoiceModal({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] transition-colors cursor-pointer whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
               Print / Save PDF
@@ -79,7 +79,7 @@ export function ProformaInvoiceModal({
               type="text"
               value={consigneeName}
               onChange={(e) => setConsigneeName(e.target.value)}
-              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-amber-600"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#c8102e]"
             />
           </div>
           <div>
@@ -90,7 +90,7 @@ export function ProformaInvoiceModal({
               type="text"
               value={consigneeAddress}
               onChange={(e) => setConsigneeAddress(e.target.value)}
-              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-amber-600"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#c8102e]"
             />
           </div>
           <div>
@@ -102,7 +102,7 @@ export function ProformaInvoiceModal({
               value={consigneePhone}
               onChange={(e) => setConsigneePhone(e.target.value)}
               placeholder="+254 700 000 000"
-              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-amber-600"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#c8102e]"
             />
           </div>
           <div>
@@ -114,7 +114,7 @@ export function ProformaInvoiceModal({
               value={consigneeEmail}
               onChange={(e) => setConsigneeEmail(e.target.value)}
               placeholder="buyer@company.com"
-              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-amber-600"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#c8102e]"
             />
           </div>
         </div>
@@ -148,7 +148,7 @@ export function ProformaInvoiceModal({
                 {draft.trackingCode && (
                   <div>
                     <span className="text-slate-500">Order Ref.: </span>
-                    <span className="font-semibold text-amber-700">{draft.trackingCode}</span>
+                    <span className="font-semibold text-[#c8102e]">{draft.trackingCode}</span>
                   </div>
                 )}
                 <div>
@@ -380,7 +380,7 @@ export function ProformaInvoiceModal({
               </div>
               <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
                 <span className="text-slate-500">Remittance Reference</span>
-                <span className="font-mono font-semibold text-amber-800 text-right">
+                <span className="font-mono font-semibold text-red-800 text-right">
                   {draft.trackingCode || draft.invoiceNumber}
                 </span>
               </div>
@@ -409,7 +409,7 @@ export function ProformaInvoiceModal({
                     href="https://www.exchangerate-api.com"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="underline hover:text-amber-700"
+                    className="underline hover:text-[#a30d25]"
                   >
                     Rates By Exchange Rate API
                   </a>

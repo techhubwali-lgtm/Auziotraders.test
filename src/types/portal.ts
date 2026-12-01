@@ -974,12 +974,26 @@ export interface AisTestConnectionResponse {
 }
 
 // =============================================================================
-// Carapis Japanese Dealer Stock ("Cars We Can Source From Japan")
+// Carapis Japanese & Global Dealer Stock ("Cars We Can Source From Japan")
 // =============================================================================
 
-export type CatalogSourceMode = 'curated' | 'live_auctions' | 'dealer_stock';
+export type CatalogSourceMode =
+  | 'curated'
+  | 'live_auctions'
+  | 'dealer_stock'
+  | 'jp_direct_dealers';
 
-export type CarapisSourceSlug = 'carsensor' | 'goonet' | 'goonet_exchange';
+export type CarapisSourceSlug = string;
+
+export interface CarapisSourceMeta {
+  slug: string;
+  name: string;
+  region: string;
+  country: string;
+  isJapan: boolean;
+  availability: string;
+  cachedCount: number;
+}
 
 export interface CarapisInspectionInfo {
   passed?: boolean | null;
@@ -1004,15 +1018,20 @@ export interface CarapisPriceHistoryEntry {
 export interface CarapisPublicListing {
   id: string;
   source: CarapisSourceSlug;
-  sourceLabel: 'Carsensor' | 'Goo-net' | 'Goo-net Exchange';
+  sourceLabel: string;
+  country?: string;
+  region?: string;
+  isJapan?: boolean;
   make: string;
   model: string;
   trim: string;
   year: number;
   mileageKm: number | null;
   priceJpy: number;
+  priceOriginal?: number;
+  originalCurrency?: string;
   priceUsdRef: number | null;
-  currency: 'JPY';
+  currency: string;
   location: string;
   fuelType: string;
   transmission: string;
@@ -1032,9 +1051,11 @@ export interface CarapisListingsResponse {
   configured: boolean;
   listings: CarapisPublicListing[];
   totalCached: number;
-  sourceCounts: Record<CarapisSourceSlug, number>;
+  sourceCounts: Record<string, number>;
+  availableSources: CarapisSourceMeta[];
   lastSyncedAt: string | null;
   nextSyncAt: string | null;
+  rateLimitResetAt: string | null;
   requestsUsedToday: number;
   dailyLimit: number;
   syncStatus: {
@@ -1046,5 +1067,73 @@ export interface CarapisListingsResponse {
     finishedAt: string | null;
   };
 }
+
+// =============================================================================
+// JP Direct Dealers Stock (Apple Auto Network + FLEX Japan)
+// =============================================================================
+
+export type JpDirectSourceId = 'apple_auto' | 'flex_japan';
+
+export interface JpDirectListing {
+  refId: string;
+  source: JpDirectSourceId;
+  sourceLabel: string;
+  make: string;
+  model: string;
+  trim: string;
+  title: string;
+  year: number;
+  yearLabel: string;
+  mileageKm: number | null;
+  engineCc: number | null;
+  priceJpy: number;
+  totalPriceJpy: number | null;
+  bodyType: string;
+  fuelType: string;
+  transmission: string;
+  drivetrain: string;
+  color: string;
+  prefecture: string;
+  location: string;
+  repairHistory: 'No Repair History' | 'Repair History Noted' | 'Unknown';
+  chassisCode: string;
+  equipment: string[];
+  photos: string[];
+  cachedAt: string;
+}
+
+export interface JpDirectListingsResponse {
+  ok: boolean;
+  listings: JpDirectListing[];
+  totalCached: number;
+  totalAvailableCount: number;
+  sourceAvailableCounts: Record<JpDirectSourceId, number>;
+  sourceCachedCounts: Record<JpDirectSourceId, number>;
+  lastSyncedAt: string | null;
+  nextSyncAt: string | null;
+  syncStatus: {
+    status: 'idle' | 'ok' | 'partial' | 'error';
+    applePagesFetched: number;
+    flexPagesFetched: number;
+    listingsStored: number;
+    message: string;
+    finishedAt: string | null;
+  };
+}
+
+export interface JpDirectSearchResponse {
+  ok: boolean;
+  mode: 'live_japan_search' | 'cached_fallback';
+  queryApplied: string;
+  makerCodeApplied: string;
+  page: number;
+  totalMatches: number;
+  hasNextPage: boolean;
+  cached: boolean;
+  fetchedAt: string;
+  listings: JpDirectListing[];
+  message?: string;
+}
+
 
 

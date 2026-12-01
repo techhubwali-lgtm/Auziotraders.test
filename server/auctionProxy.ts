@@ -274,7 +274,7 @@ function sanitizeClientIp(ip?: string): string {
 function inferBodyType(makeModel: string, trim: string): BodyType {
   const hay = `${makeModel} ${trim}`.toUpperCase();
   if (
-    /PRADO|LAND CRUISER|HARRIER|RAV4|X-TRAIL|FORESTER|OUTLANDER|PAJERO|CR-V|VEZEL|CX-5|CX-8|CX-3|JIMNY|C-HR|RUSH|RX|NX|LX|GX|DEFENDER|DISCOVERY|RANGE ROVER|WRANGLER|X3|X5|Q5|Q7|GLE|GLC|G-CLASS|MACAN|CAYENNE|JUKE|KICKS|TAFT|RAIZE|ROCKY|YARIS CROSS|COROLLA CROSS|WR-V|ZR-V/.test(
+    /PRADO|LAND CRUISER|HARRIER|RAV4|X-TRAIL|FORESTER|OUTLANDER|PAJERO|CR-V|VEZEL|CX-5|CX-8|CX-3|JIMNY|C-HR|RUSH|RX|NX|LX|GX|DEFENDER|DISCOVERY|RANGE ROVER|WRANGLER|COMMANDER|CHEROKEE|GRAND CHEROKEE|COMPASS|RENEGADE|PATRIOT|BRONCO|TAHOE|ESCALADE|X3|X5|Q5|Q7|GLE|GLC|G-CLASS|MACAN|CAYENNE|JUKE|KICKS|TAFT|RAIZE|ROCKY|YARIS CROSS|COROLLA CROSS|WR-V|ZR-V/.test(
       hay
     )
   ) {
@@ -1227,8 +1227,8 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
   }
 
   const modelsByMake: Record<string, LiveAuctionModelOption[]> = {};
-  const lotTotalsByMakeId = new Map<string, number>();
-  let totalEstimatedLots = 0;
+  const sortRankByMakeId = new Map<string, number>();
+  const modelSortRank = new Map<string, number>();
 
   if (modelMatch?.[1]) {
     for (const pair of modelMatch[1].split(';')) {
@@ -1240,35 +1240,46 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
 
       const countMatch = rest.match(/^(.+?)\s*\((\d+)\)\s*$/);
       const modelName = (countMatch ? countMatch[1] : rest).trim();
-      const count = countMatch ? Number.parseInt(countMatch[2], 10) : 1;
+      const rawRank = countMatch ? Number.parseInt(countMatch[2], 10) : 1;
+      const safeRank = Number.isFinite(rawRank) ? rawRank : 1;
 
       const makeName = makeIdToName.get(makeId);
       if (!makeName) continue;
 
       if (!modelsByMake[makeName]) modelsByMake[makeName] = [];
+      // In live_proxy mode, upstream counts include guest-locked (k1=-1) rows that are not viewable.
+      // Never broadcast unverified/inflated counts — use rawRank strictly for sorting order and report 0.
       modelsByMake[makeName].push({
         makeId,
         name: modelName,
-        count: Number.isFinite(count) ? count : 1,
+        count: 0,
       });
 
-      lotTotalsByMakeId.set(makeId, (lotTotalsByMakeId.get(makeId) || 0) + count);
-      totalEstimatedLots += count;
+      modelSortRank.set(`${makeId}:${modelName}`, safeRank);
+      sortRankByMakeId.set(makeId, (sortRankByMakeId.get(makeId) || 0) + safeRank);
     }
   }
 
   const makes: LiveAuctionMakeOption[] = [];
   for (const [id, name] of makeIdToName.entries()) {
     const models = modelsByMake[name] || [];
-    models.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    models.sort(
+      (a, b) =>
+        (modelSortRank.get(`${id}:${b.name}`) || 0) - (modelSortRank.get(`${id}:${a.name}`) || 0) ||
+        a.name.localeCompare(b.name)
+    );
     makes.push({
       id,
       name,
       modelCount: models.length,
-      totalLots: lotTotalsByMakeId.get(id) || 0,
+      totalLots: 0,
     });
   }
-  makes.sort((a, b) => b.totalLots - a.totalLots || a.name.localeCompare(b.name));
+  makes.sort(
+    (a, b) =>
+      (sortRankByMakeId.get(b.id) || 0) - (sortRankByMakeId.get(a.id) || 0) ||
+      a.name.localeCompare(b.name)
+  );
 
   const parsed: ParsedMetaInternal = {
     source: AUC_BASE_ORIGIN,
@@ -1278,7 +1289,7 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
     makeNameToRawSql,
     modelsByMake,
     auctions: [],
-    totalEstimatedLots,
+    totalEstimatedLots: 0,
     cookies,
     fetchedAt: new Date().toISOString(),
   };
@@ -1396,8 +1407,8 @@ export async function getAuctionStatus(
       totalEstimatedLots: meta.totalEstimatedLots,
       checkedAt: new Date().toISOString(),
       message: ajesWarning
-        ? `${ajesWarning} (${meta.totalEstimatedLots.toLocaleString()} live lots across ${meta.makes.length} makes).`
-        : `Live server proxy connected to auc.auziotraders.com (${meta.totalEstimatedLots.toLocaleString()} live lots across ${meta.makes.length} makes). Set AJES_API_CODE in Server Secrets to enable direct SQL/JSON main + stats queries.`,
+        ? `${ajesWarning} (${meta.makes.length} makes indexed).`
+        : `Live server proxy connected to auc.auziotraders.com (${meta.makes.length} makes indexed). Set AJES_API_CODE in Server Secrets to enable direct SQL/JSON main + stats queries.`,
     };
   } catch (err) {
     return {
@@ -1691,15 +1702,27 @@ export async function searchLiveAuctions(
       };
     }
 
-    const totalMatches = Number.parseInt(parsed.navi?.rows || '0', 10) || 0;
+    const rawTotalMatches = Number.parseInt(parsed.navi?.rows || '0', 10) || 0;
     const respPageSize = Number.parseInt(parsed.navi?.limit_step || '20', 10) || 20;
-    const totalPages = Math.max(1, Math.ceil(totalMatches / respPageSize));
+    const rawTotalPages = Math.max(1, Math.ceil(rawTotalMatches / respPageSize));
+    const rawBodyRows = parsed.body || [];
 
     const items: Vehicle[] = [];
-    for (const rawLot of parsed.body || []) {
+    for (const rawLot of rawBodyRows) {
       const normalized = normalizeProxyLotToVehicle(rawLot, table, jpyRate);
       if (normalized) items.push(normalized);
     }
+
+    // Upstream auc.auziotraders.com redacts locked guest rows (k1=-1) from the body while
+    // still counting them in navi.rows. Never report inflated counts that don't match viewable lots.
+    const lockedCount = Math.max(0, rawBodyRows.length - items.length);
+    const totalMatches = lockedCount > 0 ? items.length : rawTotalMatches;
+    const totalPages =
+      lockedCount > 0
+        ? rawBodyRows.length < respPageSize || items.length === 0
+          ? page
+          : Math.min(rawTotalPages, page + 1)
+        : rawTotalPages;
 
     const response: LiveAuctionSearchResponse = {
       ok: true,
@@ -1715,7 +1738,7 @@ export async function searchLiveAuctions(
       cached: false,
       message:
         items.length === 0
-          ? 'No active auction lots match these filters right now.'
+          ? 'No viewable auction lots match these filters right now.'
           : undefined,
     };
 

@@ -230,7 +230,7 @@ export function QuickQuoteModal({
                       trackingCode: createdCode,
                     });
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer whitespace-nowrap"
                 >
                   <FileText className="w-4 h-4" />
                   Print Proforma Invoice
@@ -288,7 +288,7 @@ export function QuickQuoteModal({
                 <select
                   value={selectedVehicleId}
                   onChange={(e) => setSelectedVehicleId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 >
                   {availableVehicles.map((v) => (
                     <option key={v.id} value={v.id}>
@@ -308,7 +308,7 @@ export function QuickQuoteModal({
                 <select
                   value={portId}
                   onChange={(e) => handlePortChange(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 >
                   {SHIPPING_REGIONS.map((region) => (
                     <optgroup key={region} label={region}>
@@ -329,7 +329,7 @@ export function QuickQuoteModal({
                 <select
                   value={shippingMethod}
                   onChange={(e) => setShippingMethod(e.target.value as ShippingMethod)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 >
                   <option value="roro">Ro-Ro Vessel</option>
                   <option value="container_20ft">20ft Container</option>
@@ -346,7 +346,7 @@ export function QuickQuoteModal({
                       type="checkbox"
                       checked={includeInsurance}
                       onChange={(e) => setIncludeInsurance(e.target.checked)}
-                      className="rounded border-slate-300 accent-amber-600"
+                      className="rounded border-slate-300 accent-[#c8102e]"
                     />
                     Marine Insurance (1.5%)
                   </label>
@@ -372,7 +372,7 @@ export function QuickQuoteModal({
                   value={buyerName}
                   onChange={(e) => setBuyerName(e.target.value)}
                   placeholder="Daniel Kamau"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 />
               </div>
               <div>
@@ -386,7 +386,7 @@ export function QuickQuoteModal({
                   value={buyerEmail}
                   onChange={(e) => setBuyerEmail(e.target.value)}
                   placeholder="buyer@domain.com"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 />
               </div>
               <div>
@@ -400,7 +400,7 @@ export function QuickQuoteModal({
                   value={buyerPhone}
                   onChange={(e) => setBuyerPhone(e.target.value)}
                   placeholder="+254 712 345 678"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 />
               </div>
               <div>
@@ -413,7 +413,7 @@ export function QuickQuoteModal({
                   maxLength={80}
                   value={buyerCountry}
                   onChange={(e) => setBuyerCountry(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                 />
               </div>
             </div>
@@ -428,7 +428,7 @@ export function QuickQuoteModal({
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Preferred sailing window, consignee company name, or inspection questions..."
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
               />
             </div>
 
@@ -449,7 +449,7 @@ export function QuickQuoteModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] disabled:opacity-60 cursor-pointer"
               >
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                 {inquiryType === 'reservation' ? 'Submit 48h Reservation' : 'Submit CIF Inquiry'}

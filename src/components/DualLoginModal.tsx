@@ -111,14 +111,14 @@ export function DualLoginModal({
       <div className="w-full max-w-lg bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
         <div
           className={`px-6 py-4 text-white flex items-center justify-between ${
-            isCustomerPortal ? 'bg-slate-900' : 'bg-slate-950 border-b border-amber-500/40'
+            isCustomerPortal ? 'bg-slate-900' : 'bg-slate-950 border-b border-[#c8102e]/40'
           }`}
         >
           <div className="flex items-center gap-2.5">
             {isCustomerPortal ? (
-              <Building2 className="w-5 h-5 text-amber-400 shrink-0" />
+              <Building2 className="w-5 h-5 text-red-400 shrink-0" />
             ) : (
-              <Lock className="w-5 h-5 text-amber-400 shrink-0" />
+              <Lock className="w-5 h-5 text-red-400 shrink-0" />
             )}
             <div>
               <h2 className="text-base font-semibold">
@@ -239,7 +239,7 @@ export function DualLoginModal({
               <button
                 type="submit"
                 disabled={registering}
-                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
               >
                 {registering && <Loader2 className="w-4 h-4 animate-spin" />}
                 Complete Dealer Registration
@@ -288,7 +288,7 @@ export function DualLoginModal({
           <div className="pt-4 border-t border-slate-200 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-800 flex items-center gap-1.5">
-                <UserCheck className="w-3.5 h-3.5 text-amber-700" />
+                <UserCheck className="w-3.5 h-3.5 text-[#c8102e]" />
                 Quick-Demo Role Switcher (Testing)
               </span>
               <span className="text-[11px] text-slate-500">Instant preview</span>
@@ -360,10 +360,10 @@ export function DualLoginModal({
                       onSelectDemoRole('admin');
                       onClose();
                     }}
-                    className="px-3 py-2 text-xs font-medium text-slate-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg text-left cursor-pointer"
+                    className="px-3 py-2 text-xs font-medium text-slate-800 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg text-left cursor-pointer"
                   >
-                    <div className="font-semibold text-amber-950">Administrator</div>
-                    <div className="text-[10px] text-amber-800 truncate">Full Control & Audit</div>
+                    <div className="font-semibold text-red-950">Administrator</div>
+                    <div className="text-[10px] text-red-800 truncate">Full Control & Audit</div>
                   </button>
                 </>
               )}

@@ -148,7 +148,7 @@ export function AdminSettingsPanel({
             onClick={() => setSubTab('company')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               subTab === 'company'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
             }`}
           >
@@ -160,7 +160,7 @@ export function AdminSettingsPanel({
             onClick={() => setSubTab('exchange')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               subTab === 'exchange'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
             }`}
           >
@@ -173,7 +173,7 @@ export function AdminSettingsPanel({
               onClick={() => setSubTab('banking')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
                 subTab === 'banking'
-                  ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
               }`}
             >
@@ -186,7 +186,7 @@ export function AdminSettingsPanel({
             onClick={() => setSubTab('security')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               subTab === 'security'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
             }`}
           >
@@ -320,7 +320,7 @@ export function AdminSettingsPanel({
             <button
               type="submit"
               disabled={savingCompany}
-              className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer disabled:opacity-60"
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer disabled:opacity-60"
             >
               {savingCompany ? 'Saving Profile...' : 'Save Company Profile'}
             </button>
@@ -335,7 +335,7 @@ export function AdminSettingsPanel({
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <CheckCircle2
-                  className={`w-5 h-5 ${liveFx.ok ? 'text-emerald-500' : 'text-amber-500'}`}
+                  className={`w-5 h-5 ${liveFx.ok ? 'text-emerald-500' : 'text-red-500'}`}
                 />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white">
                   Automatic Live Exchange-Rate Feed
@@ -358,7 +358,7 @@ export function AdminSettingsPanel({
               type="button"
               onClick={onRefreshFx}
               disabled={liveFx.loading}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg shrink-0 cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg shrink-0 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${liveFx.loading ? 'animate-spin' : ''}`} />
               {liveFx.loading ? 'Syncing...' : 'Sync Live Rates Now'}
@@ -591,7 +591,7 @@ export function AdminSettingsPanel({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                <Database className="w-4 h-4 text-amber-600" />
+                <Database className="w-4 h-4 text-[#c8102e]" />
                 Database Backup &amp; Export
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -603,7 +603,7 @@ export function AdminSettingsPanel({
               <button
                 type="button"
                 onClick={onDownloadFullBackup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg shrink-0 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 Download Full JSON Backup
@@ -645,7 +645,7 @@ export function AdminSettingsPanel({
                   >
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold uppercase text-amber-700 dark:text-amber-400">
+                        <span className="font-mono font-bold uppercase text-[#c8102e] dark:text-red-400">
                           {log.action}
                         </span>
                         <span className="text-slate-400">·</span>

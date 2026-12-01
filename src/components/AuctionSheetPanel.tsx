@@ -176,7 +176,7 @@ export function AuctionSheetPanel({
                       cx={coord.x}
                       cy={coord.y}
                       r={isSelected ? 15 : 13}
-                      fill={isSelected ? '#d97706' : '#0f172a'}
+                      fill={isSelected ? '#c8102e' : '#0f172a'}
                       stroke="#ffffff"
                       strokeWidth="2"
                     />
@@ -202,7 +202,7 @@ export function AuctionSheetPanel({
                   <span className="font-semibold text-slate-900">
                     {PANEL_COORDS[selectedPanel]?.label}
                   </span>
-                  <span className="font-mono font-bold text-amber-700">
+                  <span className="font-mono font-bold text-[#c8102e]">
                     Code {selectedCode}
                   </span>
                 </div>

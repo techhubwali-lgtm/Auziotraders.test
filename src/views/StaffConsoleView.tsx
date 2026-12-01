@@ -1023,7 +1023,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-5 shadow-sm">
-          <div className="w-12 h-12 rounded-xl bg-slate-950 text-amber-400 flex items-center justify-center mx-auto">
+          <div className="w-12 h-12 rounded-xl bg-slate-950 text-red-400 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
           <h1 className="text-xl font-bold text-slate-950">Auzio Traders Admin Console</h1>
@@ -1037,7 +1037,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               onClick={onOpenStaffLogin}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 rounded-lg hover:bg-slate-800 cursor-pointer"
             >
-              <Lock className="w-4 h-4 text-amber-400" />
+              <Lock className="w-4 h-4 text-red-400" />
               Sign In
             </button>
             <button
@@ -1074,19 +1074,27 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         } w-64 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand Header */}
-        <div className="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div className="h-16 px-3.5 border-b border-red-600/30 bg-[#090b10] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={OFFICIAL_LOGO_URL}
-              alt="Auzio Traders"
-              className="w-9 h-9 rounded-full object-cover bg-white border border-slate-700 shrink-0"
-            />
+            <span
+              className={`${
+                sidebarCollapsed ? 'h-9 w-11 px-1' : 'h-10 w-[84px] px-1.5'
+              } rounded-lg bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-xs`}
+            >
+              <img
+                src={OFFICIAL_LOGO_URL}
+                alt="Auzio Traders"
+                className={`${
+                  sidebarCollapsed ? 'w-10' : 'w-[78px]'
+                } max-w-none h-auto object-contain`}
+              />
+            </span>
             {!sidebarCollapsed && (
               <div className="leading-tight truncate">
                 <div className="text-sm font-extrabold tracking-tight text-white truncate">
-                  AUZIO <span className="text-amber-400">TRADERS</span>
+                  <span className="text-[#ef4444]">AUZIO</span> TRADERS
                 </div>
-                <div className="text-[11px] text-slate-400 truncate">Management System</div>
+                <div className="text-[11px] text-blue-200/70 truncate">Management System</div>
               </div>
             )}
           </div>
@@ -1129,7 +1137,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 }}
                 className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                    ? 'bg-[#c8102e] text-white font-bold shadow-xs'
                     : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                 }`}
               >
@@ -1140,7 +1148,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 {!sidebarCollapsed && item.badge ? (
                   <span
                     className={`px-1.5 py-0.5 text-[10px] font-bold font-mono rounded-md ${
-                      isActive ? 'bg-slate-950 text-amber-400' : 'bg-amber-500/20 text-amber-400'
+                      isActive ? 'bg-slate-950 text-red-400' : 'bg-[#c8102e]/20 text-red-400'
                     }`}
                   >
                     {item.badge}
@@ -1158,7 +1166,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               <div className="text-xs font-bold text-white truncate">
                 {staffProfile?.displayName || 'Team Member'}
               </div>
-              <div className="text-[11px] text-amber-400 truncate">{roleLabel}</div>
+              <div className="text-[11px] text-red-400 truncate">{roleLabel}</div>
             </div>
           )}
           <div className="flex items-center gap-1.5">
@@ -1217,7 +1225,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
               onChange={(e) => setUniversalSearch(e.target.value)}
               placeholder="Search orders, vehicles, customers, invoices, staff..."
-              className="w-full pl-10 pr-4 py-2 text-sm bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+              className="w-full pl-10 pr-4 py-2 text-sm bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-[#1557c0]"
             />
             {searchFocused && universalSearch.trim().length >= 2 && (
               <div className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden z-50">
@@ -1272,7 +1280,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   props.isLiveFirestoreMode && liveFx.ok
                     ? 'bg-emerald-500'
                     : props.isLiveFirestoreMode
-                    ? 'bg-amber-500'
+                    ? 'bg-[#c8102e]'
                     : 'bg-rose-500'
                 }`}
               />
@@ -1302,7 +1310,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setNotificationsOpen(false);
                   setProfileMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#c8102e] hover:bg-[#a30d25] text-white text-xs font-bold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Quick Action</span>
@@ -1349,7 +1357,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               >
                 <Bell className="w-4 h-4" />
                 {unreadNotifications.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#c8102e] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {unreadNotifications.length}
                   </span>
                 )}
@@ -1370,7 +1378,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               Array.from(new Set([...prev, ...notifications.map((n) => n.id)]))
                             )
                           }
-                          className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                          className="text-[11px] font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
                         >
                           Mark all read
                         </button>
@@ -1404,11 +1412,11 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               setNotificationsOpen(false);
                             }}
                             className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer ${
-                              isRead ? 'opacity-65' : 'bg-amber-50/30 dark:bg-amber-950/10'
+                              isRead ? 'opacity-65' : 'bg-red-50/30 dark:bg-red-950/10'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
-                              <span className={n.urgent ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}>
+                              <span className={n.urgent ? 'text-rose-600 dark:text-rose-400' : 'text-[#c8102e] dark:text-red-400'}>
                                 {n.category}
                               </span>
                               {!isRead && <span className="text-slate-500">Unread</span>}
@@ -1435,7 +1443,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               title={darkMode ? 'Light mode' : 'Dark mode'}
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              {darkMode ? <Sun className="w-4 h-4 text-red-400" /> : <Moon className="w-4 h-4" />}
             </button>
 
             {/* Profile Dropdown */}
@@ -1449,7 +1457,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 }}
                 className="flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                <span className="w-6 h-6 rounded-md bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-bold flex items-center justify-center">
+                <span className="w-6 h-6 rounded-md bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white text-xs font-bold flex items-center justify-center">
                   {(staffProfile?.displayName || 'A').slice(0, 1).toUpperCase()}
                 </span>
                 <span className="hidden sm:inline text-xs font-semibold text-slate-800 dark:text-slate-200 max-w-[110px] truncate">
@@ -1463,7 +1471,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       {staffProfile?.displayName || 'Administrator'}
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">{staffProfile?.email}</div>
-                    <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 mt-0.5">
+                    <div className="text-[11px] font-semibold text-[#c8102e] dark:text-red-400 mt-0.5">
                       {roleLabel} · {staffProfile?.department || 'Executive'}
                     </div>
                   </div>
@@ -1715,7 +1723,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       setIsImportMode(false);
                       setVehicleModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     Add Vehicle
@@ -1742,7 +1750,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       onClick={() => setInvStatusFilter(st)}
                       className={`px-3 py-1.5 text-xs font-semibold rounded-md capitalize cursor-pointer ${
                         invStatusFilter === st
-                          ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                          ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                           : 'text-slate-600 dark:text-slate-300'
                       }`}
                     >
@@ -1777,7 +1785,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               />
                             )}
                             <div>
-                              <div className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
+                              <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
                                 {v.stockCode}
                               </div>
                               <div className="font-bold text-slate-950 dark:text-white">
@@ -1805,7 +1813,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               v.status === 'available'
                                 ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
                                 : v.status === 'reserved'
-                                  ? 'bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300'
+                                  ? 'bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300'
                                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                             }`}
                           >
@@ -1895,7 +1903,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       onClick={() => setAuctionSubTab(t.id as 'import' | 'sourcing' | 'bidding')}
                       className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
                         auctionSubTab === t.id
-                          ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                          ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                           : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
                       }`}
                     >
@@ -1921,7 +1929,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
               {auctionSubTab === 'bidding' && (
                 <div className="max-w-2xl bg-slate-950 text-white rounded-2xl p-6 space-y-5 border border-slate-800">
-                  <div className="flex items-center gap-2 text-xs font-mono text-amber-400">
+                  <div className="flex items-center gap-2 text-xs font-mono text-red-400">
                     <ShieldCheck className="w-4 h-4" />
                     <span>SERVER-ENFORCED MAX BID CEILING GUARD</span>
                   </div>
@@ -1976,7 +1984,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                             : res.error || 'Bid blocked.',
                         });
                       }}
-                      className="w-full py-2.5 px-4 text-sm font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer disabled:opacity-50"
+                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-50"
                     >
                       Validate &amp; Submit Auction Bid
                     </button>
@@ -2014,7 +2022,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
                           <div>
-                            <div className="text-xs font-mono text-amber-700 dark:text-amber-400 font-semibold">
+                            <div className="text-xs font-mono text-[#c8102e] dark:text-red-400 font-semibold">
                               {req.requestCode} · {req.customerCompany} ({req.customerName})
                             </div>
                             <h3 className="text-base font-bold text-slate-950 dark:text-white mt-0.5">
@@ -2040,7 +2048,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               >
                                 <div className="flex justify-between font-semibold text-slate-950 dark:text-white">
                                   <span>{o.title}</span>
-                                  <span className="font-mono text-amber-700 dark:text-amber-400">
+                                  <span className="font-mono text-[#c8102e] dark:text-red-400">
                                     {fmt(o.estFobUsd)}
                                   </span>
                                 </div>
@@ -2076,7 +2084,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                 setOptLot('');
                                 setOptNotes('');
                               }}
-                              className="p-4 bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg space-y-3"
+                              className="p-4 bg-red-50/60 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-lg space-y-3"
                             >
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                 <input
@@ -2136,7 +2144,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               <div className="flex gap-2">
                                 <button
                                   type="submit"
-                                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-md cursor-pointer"
+                                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-md cursor-pointer"
                                 >
                                   Send Option to Buyer
                                 </button>
@@ -2153,7 +2161,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                             <button
                               type="button"
                               onClick={() => setOptReqId(req.id)}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5" />
                               Attach Shortlisted Auction Option
@@ -2189,15 +2197,15 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       onClick={() => selectOrderForEdit(ord)}
                       className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer ${
                         selectedOrder?.id === ord.id
-                          ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 border-slate-950 dark:border-amber-500'
+                          ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white border-slate-950 dark:border-[#c8102e]'
                           : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-slate-200 dark:border-slate-800 hover:border-slate-300'
                       }`}
                     >
                       <div
                         className={`text-xs font-mono font-bold ${
                           selectedOrder?.id === ord.id
-                            ? 'text-amber-400 dark:text-slate-900'
-                            : 'text-amber-700 dark:text-amber-400'
+                            ? 'text-red-400 dark:text-slate-900'
+                            : 'text-[#c8102e] dark:text-red-400'
                         }`}
                       >
                         {ord.orderNumber} · {ord.trackingCode}
@@ -2258,7 +2266,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
-                                <div className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                                <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e] dark:text-red-400">
                                   Cross-Department Collaboration Workflow
                                 </div>
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -2292,7 +2300,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                     key={s.step}
                                     className={`p-2 rounded-lg border text-center transition-colors ${
                                       current
-                                        ? 'bg-amber-500 border-amber-500 text-slate-950'
+                                        ? 'bg-[#c8102e] border-[#c8102e] text-slate-950'
                                         : done
                                         ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-300'
                                         : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
@@ -2408,7 +2416,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                         {can('orders', 'edit') && (
                           <button
                             type="submit"
-                            className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer"
+                            className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
                           >
                             Save Order &amp; Sync Public Tracker
                           </button>
@@ -2418,7 +2426,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       {/* Order Messages */}
                       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
                         <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                          <MessageSquare className="w-4 h-4 text-amber-600" />
+                          <MessageSquare className="w-4 h-4 text-[#c8102e]" />
                           Order Communication Thread
                         </h3>
                         <div className="space-y-2.5 max-h-64 overflow-y-auto">
@@ -2429,7 +2437,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                 key={m.id}
                                 className={`p-3 rounded-lg text-xs border ${
                                   m.isInternalStaffOnly
-                                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800'
+                                    ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800'
                                     : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
                                 }`}
                               >
@@ -2437,7 +2445,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                   <span className="font-bold text-slate-900 dark:text-white">
                                     {m.senderName} ({m.senderRole})
                                   </span>
-                                  <span className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-400">
+                                  <span className="text-[10px] font-bold uppercase text-[#c8102e] dark:text-red-400">
                                     {m.isInternalStaffOnly ? 'Internal Only' : 'Customer Visible'}
                                   </span>
                                 </div>
@@ -2465,7 +2473,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                 type="checkbox"
                                 checked={staffMsgInternal}
                                 onChange={(e) => setStaffMsgInternal(e.target.checked)}
-                                className="accent-amber-600"
+                                className="accent-[#c8102e]"
                               />
                               <span className="font-semibold text-slate-700 dark:text-slate-300">
                                 Internal Staff Note (Hidden from Buyer)
@@ -2482,7 +2490,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                             />
                             <button
                               type="submit"
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
                             >
                               <Send className="w-4 h-4" />
                               Post
@@ -2568,7 +2576,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                     {orders.map((o) => (
                       <tr key={o.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-3.5">
-                          <div className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
+                          <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
                             {o.orderNumber}
                           </div>
                           <div className="font-semibold text-slate-950 dark:text-white">
@@ -2591,7 +2599,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           <div>ETA: {o.etaDate || 'TBD'}</div>
                         </td>
                         <td className="px-4 py-3.5">
-                          <span className="px-2 py-0.5 text-xs font-semibold rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300">
+                          <span className="px-2 py-0.5 text-xs font-semibold rounded bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300">
                             {TRADE_MILESTONE_META[o.milestone]?.shortLabel}
                           </span>
                         </td>
@@ -2757,13 +2765,13 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                         type="checkbox"
                         checked={docVisible}
                         onChange={(e) => setDocVisible(e.target.checked)}
-                        className="accent-amber-600"
+                        className="accent-[#c8102e]"
                       />
                       Release immediately to Customer Portal
                     </label>
                     <button
                       type="submit"
-                      className="w-full py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer"
+                      className="w-full py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
                     >
                       Save Document Record
                     </button>
@@ -2782,7 +2790,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                         className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div>
-                          <div className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
+                          <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
                             {d.orderNumber} · {d.docType.replace(/_/g, ' ').toUpperCase()}
                           </div>
                           <div className="text-sm font-bold text-slate-950 dark:text-white">

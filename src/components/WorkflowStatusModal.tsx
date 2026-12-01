@@ -35,7 +35,7 @@ export function WorkflowStatusModal({
       <div className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
         <div className="px-6 py-4 bg-slate-950 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <Info className="w-5 h-5 text-amber-400 shrink-0" />
+            <Info className="w-5 h-5 text-red-400 shrink-0" />
             <div>
               <h2 className="text-base font-semibold">{EN_COPY.transparency.title}</h2>
               <p className="text-xs text-slate-300 mt-0.5">
@@ -57,12 +57,12 @@ export function WorkflowStatusModal({
           <div className="border border-slate-200 rounded-lg p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-slate-950 flex items-center gap-2">
-                <Radio className="w-4 h-4 text-amber-600" />
+                <Radio className="w-4 h-4 text-[#c8102e]" />
                 1. Japanese Auto Auctions (auziotraders.com / AJES Feed)
               </span>
               <span
                 className={`text-xs font-mono font-semibold ${
-                  feedStatus?.reachable ? 'text-emerald-800' : 'text-amber-800'
+                  feedStatus?.reachable ? 'text-emerald-800' : 'text-red-800'
                 }`}
               >
                 {feedStatus === null
@@ -95,7 +95,7 @@ export function WorkflowStatusModal({
                 <Ship className="w-4 h-4 text-slate-600" />
                 2. Vessel Schedules & Shipment Tracking
               </span>
-              <span className="text-xs font-mono font-semibold text-amber-800">
+              <span className="text-xs font-mono font-semibold text-red-800">
                 Staff-Managed Workflow
               </span>
             </div>

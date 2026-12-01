@@ -178,7 +178,7 @@ export function HrManagementPanel({
                 setSubTab('employees');
                 setShowEmpForm((v) => !v);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold hover:bg-slate-800 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-[#a30d25] cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
               <span>Add Employee</span>
@@ -203,7 +203,7 @@ export function HrManagementPanel({
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500 dark:text-slate-400">Pending Leave Requests</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
+          <div className="text-xl font-bold font-mono tabular-nums text-[#c8102e] dark:text-red-400 mt-1">
             {stats.pendingLeaves}
           </div>
         </div>
@@ -405,7 +405,7 @@ export function HrManagementPanel({
             <div className="flex items-end">
               <button
                 type="submit"
-                className="w-full py-2 px-4 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 font-bold cursor-pointer"
+                className="w-full py-2 px-4 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white font-bold cursor-pointer"
               >
                 Save Employee Record
               </button>
@@ -502,7 +502,7 @@ export function HrManagementPanel({
             />
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 font-bold cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white font-bold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Submit Leave</span>
@@ -649,7 +649,7 @@ export function HrManagementPanel({
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : lv.status === 'rejected'
                               ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-amber-600 dark:text-amber-400'
+                              : 'text-[#c8102e] dark:text-red-400'
                         }`}
                       >
                         {lv.status}

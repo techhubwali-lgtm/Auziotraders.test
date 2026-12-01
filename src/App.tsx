@@ -1260,16 +1260,16 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      <div className="min-h-screen flex flex-col bg-[#f3f5f9] text-[#0c0f16]">
         {gmpQuotaExceeded && (
-          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <div className="bg-red-50 border-b border-red-200 text-red-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
             <span>
               Google Maps Platform quota reached. If you are the app owner, visit{' '}
               <a
                 href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="underline font-semibold text-amber-950 hover:text-amber-800"
+                className="underline font-semibold text-red-950 hover:text-red-800"
               >
                 maps developer site
               </a>{' '}
@@ -1300,10 +1300,10 @@ export default function App() {
 
         {/* Floating Compare Tray when buyer selects vehicles to compare */}
         {activeView !== 'staff_console' && compareIds.length > 0 && (
-          <div className="bg-slate-900 text-white border-b border-slate-800 no-print">
+          <div className="bg-[#0a295c] text-white border-b border-white/15 no-print">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
-                <GitCompare className="w-4 h-4 text-amber-400" />
+                <GitCompare className="w-4 h-4 text-red-300" />
                 <span>
                   <strong>{compareIds.length}</strong> vehicle{compareIds.length === 1 ? '' : 's'}{' '}
                   selected for side-by-side comparison
@@ -1313,14 +1313,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCompareOpen(true)}
-                  className="px-3 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+                  className="px-3.5 py-1 rounded-lg bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white font-bold cursor-pointer"
                 >
                   Compare Now
                 </button>
                 <button
                   type="button"
                   onClick={() => setCompareIds([])}
-                  className="text-slate-400 hover:text-white cursor-pointer"
+                  className="text-sky-200 hover:text-white cursor-pointer"
                 >
                   Clear
                 </button>
@@ -2283,14 +2283,14 @@ export default function App() {
 
         {/* Non-blocking Toast */}
         {toast && (
-          <div className="no-print fixed bottom-20 right-5 z-50 max-w-md bg-slate-950 text-white border border-slate-700 rounded-xl shadow-xl px-4 py-3 flex items-center gap-3 text-xs">
-            <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+          <div className="no-print fixed bottom-20 right-5 z-50 max-w-md bg-[#08224c] text-white border border-[#1d54a0] rounded-xl shadow-xl px-4 py-3 flex items-center gap-3 text-xs">
+            <CheckCircle2 className="w-4 h-4 text-red-300 shrink-0" />
             <span className="leading-snug">{toast}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
-              className="text-slate-400 hover:text-white cursor-pointer"
+              className="text-sky-200 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

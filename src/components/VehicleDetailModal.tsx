@@ -210,7 +210,7 @@ export function VehicleDetailModal({
         {/* Modal Header */}
         <div className="px-6 py-4 bg-slate-950 text-white flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-xs font-mono text-amber-400 truncate">
+            <div className="text-xs font-mono text-red-400 truncate">
               {activeVehicle.stockCode} ·{' '}
               {isSoldStat ? 'Historical Sold Result' : listingMeta.label}
               {activeVehicle.auctionDate ? ` · ${activeVehicle.auctionDate}` : ''}
@@ -228,7 +228,7 @@ export function VehicleDetailModal({
               onClick={() => onToggleCompare(activeVehicle.id)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                 isCompared
-                  ? 'bg-amber-600 text-white border-amber-600'
+                  ? 'bg-[#c8102e] text-white border-[#c8102e]'
                   : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
               }`}
             >
@@ -248,8 +248,8 @@ export function VehicleDetailModal({
 
         {/* Honest Auction Listing Warning Banner */}
         {activeVehicle.listingType === 'auction_listing' && (
-          <div className="px-6 py-3 bg-amber-50 border-b border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
-            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="px-6 py-3 bg-red-50 border-b border-red-200 flex items-start gap-2.5 text-xs text-red-950">
+            <AlertTriangle className="w-4 h-4 text-[#c8102e] shrink-0 mt-0.5" />
             <div>
               {isSoldStat ? (
                 <>
@@ -291,7 +291,7 @@ export function VehicleDetailModal({
                   }
                   className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950/85 hover:bg-slate-950 text-white text-xs font-semibold rounded-lg shadow cursor-pointer"
                 >
-                  <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                  <Maximize2 className="w-3.5 h-3.5 text-red-400" />
                   Zoom Full Size
                 </button>
               </div>
@@ -303,7 +303,7 @@ export function VehicleDetailModal({
                       type="button"
                       onClick={() => setPhotoIdx(i)}
                       className={`w-20 aspect-[4/3] rounded-md overflow-hidden border-2 shrink-0 cursor-pointer ${
-                        photoIdx === i ? 'border-amber-600' : 'border-transparent opacity-75'
+                        photoIdx === i ? 'border-[#c8102e]' : 'border-transparent opacity-75'
                       }`}
                     >
                       {/* Uses SMALL (&h=50) preview thumbnails per AJES image rules */}
@@ -319,7 +319,7 @@ export function VehicleDetailModal({
               <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-900">
                 <span>Technical Specifications &amp; Yard Remarks</span>
                 {loadingSheet && (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-amber-700">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#c8102e]">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     Loading full lot details...
                   </span>
@@ -345,7 +345,7 @@ export function VehicleDetailModal({
                 ))}
               </div>
               {activeVehicle.auctionSourceMeta?.inspectorRawInfo && (
-                <div className="px-4 py-2.5 bg-amber-50/70 border-t border-amber-200 text-xs text-amber-950 font-mono">
+                <div className="px-4 py-2.5 bg-red-50/70 border-t border-red-200 text-xs text-red-950 font-mono">
                   <span className="font-semibold">Auction Info:</span>{' '}
                   {activeVehicle.auctionSourceMeta.inspectorRawInfo}
                 </div>
@@ -384,7 +384,7 @@ export function VehicleDetailModal({
                               `Auction Inspection Sheet · ${activeVehicle.auctionSourceMeta?.auctionHouse} Lot #${activeVehicle.auctionSourceMeta?.lotNumber}`
                             )
                           }
-                          className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 text-red-400 hover:text-red-300 font-semibold cursor-pointer"
                         >
                           <Maximize2 className="w-3.5 h-3.5" />
                           Zoom Sheet
@@ -408,7 +408,7 @@ export function VehicleDetailModal({
                 <div className="p-4 bg-slate-50">
                   {loadingSheet ? (
                     <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-600">
-                      <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                      <Loader2 className="w-4 h-4 animate-spin text-[#c8102e]" />
                       Fetching full lot details &amp; original auction inspection sheet...
                     </div>
                   ) : liveAuctionSheetUrl &&
@@ -470,7 +470,7 @@ export function VehicleDetailModal({
                     {fmt(activeVehicle.fobPriceUsd)}
                   </div>
                   {activeVehicle.auctionSourceMeta && (
-                    <div className="text-[11px] font-mono text-amber-800 mt-1 space-y-0.5">
+                    <div className="text-[11px] font-mono text-red-800 mt-1 space-y-0.5">
                       {activeVehicle.auctionSourceMeta.rawFinishPriceJpy > 0 && (
                         <div>
                           Hammer / Sold:{' '}
@@ -529,7 +529,7 @@ export function VehicleDetailModal({
 
               <div className="space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                  <Ship className="w-4 h-4 text-amber-700" />
+                  <Ship className="w-4 h-4 text-[#c8102e]" />
                   <span>CIF Landed Cost Calculator</span>
                 </div>
 
@@ -573,7 +573,7 @@ export function VehicleDetailModal({
                       type="checkbox"
                       checked={includeInsurance}
                       onChange={(e) => setIncludeInsurance(e.target.checked)}
-                      className="accent-amber-600"
+                      className="accent-[#c8102e]"
                     />
                     Marine Transit Insurance (1.5%)
                   </span>
@@ -627,7 +627,7 @@ export function VehicleDetailModal({
                   <button
                     type="button"
                     onClick={() => onStartBidRequest(activeVehicle)}
-                    className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 cursor-pointer"
+                    className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer"
                   >
                     {isSoldStat
                       ? 'Source Similar Unit at Upcoming Auction'
@@ -637,7 +637,7 @@ export function VehicleDetailModal({
                   <button
                     type="button"
                     onClick={() => onOpenProforma({ vehicle: activeVehicle, cif })}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer"
                   >
                     <FileText className="w-4 h-4" />
                     Generate Official Proforma Invoice (P/I)
@@ -674,7 +674,7 @@ export function VehicleDetailModal({
                     }
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-slate-950 rounded-lg hover:bg-slate-800 cursor-pointer"
                   >
-                    <Download className="w-4 h-4 text-amber-400" />
+                    <Download className="w-4 h-4 text-red-400" />
                     Staff Action: Import Lot to Firestore Inventory
                   </button>
                 )}
@@ -713,7 +713,7 @@ export function VehicleDetailModal({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-full flex items-center justify-between text-white text-xs px-1">
-              <span className="font-mono text-amber-300 truncate pr-4">{zoomCaption}</span>
+              <span className="font-mono text-red-300 truncate pr-4">{zoomCaption}</span>
               <button
                 type="button"
                 onClick={() => setZoomImageUrl(null)}

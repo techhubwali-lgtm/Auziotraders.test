@@ -39,9 +39,9 @@ export function LegalPolicyModal({
       <div className="bg-white rounded-2xl max-w-2xl w-full border border-slate-200 shadow-2xl overflow-hidden my-8">
         <div className="bg-slate-950 text-white px-6 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            {policy === 'privacy' && <Shield className="w-5 h-5 text-amber-400" />}
-            {policy === 'terms' && <FileText className="w-5 h-5 text-amber-400" />}
-            {policy === 'shipping' && <Ship className="w-5 h-5 text-amber-400" />}
+            {policy === 'privacy' && <Shield className="w-5 h-5 text-red-400" />}
+            {policy === 'terms' && <FileText className="w-5 h-5 text-red-400" />}
+            {policy === 'shipping' && <Ship className="w-5 h-5 text-red-400" />}
             <div>
               <h2 className="text-base font-bold">{titles[policy].title}</h2>
               <p className="text-xs text-slate-300">{titles[policy].subtitle}</p>

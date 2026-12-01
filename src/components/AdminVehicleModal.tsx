@@ -568,7 +568,7 @@ export function AdminVehicleModal({
               <h3 className="text-xs font-semibold text-slate-500">
                 2. Vehicle Photography ({images.length}/6)
               </h3>
-              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:text-amber-800 cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#c8102e] hover:text-red-800 cursor-pointer">
                 {uploading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
@@ -796,7 +796,7 @@ export function AdminVehicleModal({
                   type="checkbox"
                   checked={featured}
                   onChange={(e) => setFeatured(e.target.checked)}
-                  className="rounded accent-amber-600"
+                  className="rounded accent-[#c8102e]"
                 />
                 Mark as Featured Stock
               </label>
@@ -820,7 +820,7 @@ export function AdminVehicleModal({
             <button
               type="submit"
               disabled={saving || uploading}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] disabled:opacity-60 cursor-pointer"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               {isImportMode

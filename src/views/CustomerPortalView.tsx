@@ -255,7 +255,7 @@ export function CustomerPortalView({
   if (!profile) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-5">
-        <div className="w-12 h-12 rounded-xl bg-slate-950 text-amber-400 flex items-center justify-center mx-auto">
+        <div className="w-12 h-12 rounded-xl bg-slate-950 text-red-400 flex items-center justify-center mx-auto">
           <Lock className="w-6 h-6" />
         </div>
         <h1 className="text-2xl font-bold text-slate-950">Customer / Dealer Portal Restricted</h1>
@@ -267,7 +267,7 @@ export function CustomerPortalView({
         <button
           type="button"
           onClick={onOpenCustomerLogin}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 cursor-pointer"
+          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer"
         >
           <Building2 className="w-4 h-4" />
           Open Customer / Dealer Login
@@ -400,7 +400,7 @@ export function CustomerPortalView({
       {/* Dealer Workspace Header */}
       <div className="bg-slate-950 text-white rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-mono text-amber-400">
+          <div className="flex items-center gap-2 text-xs font-mono text-red-400">
             <span>DEALER TRADE PORTAL</span>
             <span className="text-slate-600">|</span>
             <span>{isLiveFirestoreMode ? 'LIVE CLOUD SYNC' : 'DEMO ROLE PREVIEW'}</span>
@@ -419,7 +419,7 @@ export function CustomerPortalView({
             className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 ${
               profile.verified
                 ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                : 'bg-amber-950 text-amber-300 border border-amber-800'
+                : 'bg-amber-950 text-red-300 border border-red-800'
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
@@ -442,7 +442,7 @@ export function CustomerPortalView({
               onClick={() => onTabChange(tab.id)}
               className={`px-4 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
                 isActive
-                  ? 'border-amber-600 text-slate-950'
+                  ? 'border-[#c8102e] text-slate-950'
                   : 'border-transparent text-slate-600 hover:text-slate-950'
               }`}
             >
@@ -450,7 +450,7 @@ export function CustomerPortalView({
               {typeof tab.count === 'number' && (
                 <span
                   className={`px-1.5 py-0.5 text-[11px] font-mono rounded ${
-                    isActive ? 'bg-amber-100 text-amber-950' : 'bg-slate-100 text-slate-600'
+                    isActive ? 'bg-red-100 text-red-950' : 'bg-slate-100 text-slate-600'
                   }`}
                 >
                   {tab.count}
@@ -563,7 +563,7 @@ export function CustomerPortalView({
 
           <div className="lg:col-span-4 space-y-4">
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
+              <div className="flex items-center gap-2 text-xs font-semibold text-red-800">
                 <UserCheck className="w-4 h-4" />
                 <span>Assigned Yokohama Representative</span>
               </div>
@@ -602,7 +602,7 @@ export function CustomerPortalView({
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
                 <h2 className="text-base font-bold text-slate-950 flex items-center gap-2">
-                  <Gavel className="w-4 h-4 text-amber-600" />
+                  <Gavel className="w-4 h-4 text-[#c8102e]" />
                   Guided Vehicle Sourcing &amp; Auction Bid Request
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -614,7 +614,7 @@ export function CustomerPortalView({
                 <button
                   type="button"
                   onClick={onClearPrefillVehicle}
-                  className="text-[11px] font-semibold text-amber-800 hover:underline cursor-pointer shrink-0"
+                  className="text-[11px] font-semibold text-red-800 hover:underline cursor-pointer shrink-0"
                 >
                   Clear Pre-fill
                 </button>
@@ -844,14 +844,14 @@ export function CustomerPortalView({
             </div>
 
             {/* Mandatory Maximum Bid Ceiling Legal Acknowledgment */}
-            <label className="flex items-start gap-2.5 p-3.5 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer">
+            <label className="flex items-start gap-2.5 p-3.5 bg-red-50 border border-red-200 rounded-lg cursor-pointer">
               <input
                 type="checkbox"
                 checked={srMaxBidAck}
                 onChange={(e) => setSrMaxBidAck(e.target.checked)}
-                className="mt-0.5 accent-amber-600 shrink-0"
+                className="mt-0.5 accent-[#c8102e] shrink-0"
               />
-              <span className="text-xs text-amber-950 leading-relaxed">
+              <span className="text-xs text-red-950 leading-relaxed">
                 <strong className="font-semibold">Maximum Bid Ceiling Authorization (Required):</strong>{' '}
                 {EN_COPY.legal.maxBidClause}
               </span>
@@ -866,7 +866,7 @@ export function CustomerPortalView({
             <button
               type="submit"
               disabled={submittingSr}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg disabled:opacity-60 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg disabled:opacity-60 cursor-pointer"
             >
               {submittingSr && <Loader2 className="w-4 h-4 animate-spin" />}
               Submit Sourcing Request to Yokohama Desk
@@ -892,7 +892,7 @@ export function CustomerPortalView({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-mono text-[11px] text-amber-700 font-semibold">
+                      <div className="font-mono text-[11px] text-[#c8102e] font-semibold">
                         {req.requestCode} · {req.sourcingChannel.toUpperCase()}
                       </div>
                       <div className="text-sm font-bold text-slate-950">
@@ -920,7 +920,7 @@ export function CustomerPortalView({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-slate-950">{opt.title}</span>
-                            <span className="font-mono font-bold text-amber-800">
+                            <span className="font-mono font-bold text-red-800">
                               {fmt(opt.estFobUsd)} FOB
                             </span>
                           </div>
@@ -958,7 +958,7 @@ export function CustomerPortalView({
               >
                 <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-mono text-amber-800 font-semibold">
+                    <div className="text-xs font-mono text-red-800 font-semibold">
                       {q.quoteNumber} · Stock/Lot {q.stockCode} · Valid until {q.validUntil}
                     </div>
                     <h3 className="text-base font-bold text-slate-950 mt-0.5">
@@ -975,7 +975,7 @@ export function CustomerPortalView({
                           ? 'bg-emerald-100 text-emerald-900'
                           : q.status === 'declined'
                             ? 'bg-red-100 text-red-900'
-                            : 'bg-amber-100 text-amber-950'
+                            : 'bg-red-100 text-red-950'
                       }`}
                     >
                       {q.status}
@@ -992,7 +992,7 @@ export function CustomerPortalView({
                     <div className="flex justify-between py-1.5 border-b border-slate-100">
                       <span className="text-slate-600">
                         Vehicle FOB / Auction Hammer{' '}
-                        <span className="text-[10px] font-mono text-amber-700">(ESTIMATE)</span>
+                        <span className="text-[10px] font-mono text-[#c8102e]">(ESTIMATE)</span>
                       </span>
                       <span className="font-mono font-semibold text-slate-950 tabular-nums">
                         {fmt(q.fobVehicleUsd)}
@@ -1028,7 +1028,7 @@ export function CustomerPortalView({
                     <div className="flex justify-between py-1.5 border-b border-slate-100">
                       <span className="text-slate-600">
                         Ocean Freight to {q.destinationPortName}{' '}
-                        <span className="text-[10px] font-mono text-amber-700">(ESTIMATE)</span>
+                        <span className="text-[10px] font-mono text-[#c8102e]">(ESTIMATE)</span>
                       </span>
                       <span className="font-mono text-slate-900 tabular-nums">
                         {fmt(q.seaFreightUsd)}
@@ -1056,7 +1056,7 @@ export function CustomerPortalView({
                   <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-2">
                       <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4 text-amber-600" />
+                        <ShieldCheck className="w-4 h-4 text-[#c8102e]" />
                         Authorized Maximum Bid Ceiling
                       </div>
                       <div className="text-2xl font-extrabold font-mono tabular-nums text-slate-950">
@@ -1171,7 +1171,7 @@ export function CustomerPortalView({
           {/* Left: Order Selector List */}
           <div className="lg:col-span-4 space-y-3">
             <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
-              <Package className="w-4 h-4 text-amber-600" />
+              <Package className="w-4 h-4 text-[#c8102e]" />
               Your Export Orders ({myOrders.length})
             </h2>
             {myOrders.length === 0 ? (
@@ -1194,7 +1194,7 @@ export function CustomerPortalView({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                      <span className={isSelected ? 'text-amber-400' : 'text-amber-700 font-semibold'}>
+                      <span className={isSelected ? 'text-red-400' : 'text-[#c8102e] font-semibold'}>
                         {ord.orderNumber}
                       </span>
                       <span className={isSelected ? 'text-slate-400' : 'text-slate-500'}>
@@ -1228,7 +1228,7 @@ export function CustomerPortalView({
                 <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
                     <div>
-                      <div className="text-xs font-mono text-amber-700 font-semibold">
+                      <div className="text-xs font-mono text-[#c8102e] font-semibold">
                         {activeOrder.orderNumber} · Tracking: {activeOrder.trackingCode}
                       </div>
                       <h3 className="text-lg font-bold text-slate-950 mt-0.5">
@@ -1273,7 +1273,7 @@ export function CustomerPortalView({
                           isRateLocked: Boolean(activeOrder.lockedExchangeRate),
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       Print Official Proforma P/I
@@ -1301,12 +1301,12 @@ export function CustomerPortalView({
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                        <Ship className="w-4 h-4 text-amber-600" />
+                        <Ship className="w-4 h-4 text-[#c8102e]" />
                         Carrier &amp; Vessel Schedule (Staff-Verified)
                       </div>
                       <div className="flex items-center gap-2">
                         {activeOrder.scheduleIsEstimate && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-amber-100 text-amber-900 rounded">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-red-100 text-red-900 rounded">
                             <AlertTriangle className="w-3 h-3" />
                             Estimated Schedule (Subject to Carrier Confirmation)
                           </span>
@@ -1370,7 +1370,7 @@ export function CustomerPortalView({
                                 freshness.status === 'live'
                                   ? 'bg-emerald-100 text-emerald-900'
                                   : freshness.status === 'stale' || freshness.status === 'outdated'
-                                    ? 'bg-amber-100 text-amber-900'
+                                    ? 'bg-red-100 text-red-900'
                                     : freshness.status === 'manual_only'
                                       ? 'bg-sky-100 text-sky-900'
                                       : 'bg-slate-200 text-slate-700'
@@ -1381,8 +1381,8 @@ export function CustomerPortalView({
                           </div>
 
                           {(freshness.status === 'stale' || freshness.status === 'outdated') && (
-                            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 flex items-center gap-2">
-                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-950 flex items-center gap-2">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[#c8102e]" />
                               <span>
                                 Vessel AIS position is outdated (last terrestrial/satellite report:{' '}
                                 {activeOrderVessel.lastAisUpdateAt
@@ -1456,7 +1456,7 @@ export function CustomerPortalView({
                             key={stage}
                             className={`p-2.5 rounded-lg border text-xs ${
                               isCurrent
-                                ? 'bg-amber-50 border-amber-500 text-amber-950 font-semibold'
+                                ? 'bg-red-50 border-[#c8102e] text-red-950 font-semibold'
                                 : isDone
                                   ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
                                   : 'bg-white border-slate-200 text-slate-400'
@@ -1465,7 +1465,7 @@ export function CustomerPortalView({
                             <div className="flex items-center justify-between text-[10px] font-mono mb-0.5">
                               <span>{String(idx + 1).padStart(2, '0')}</span>
                               {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />}
-                              {isCurrent && <span className="text-amber-700 font-bold">NOW</span>}
+                              {isCurrent && <span className="text-[#c8102e] font-bold">NOW</span>}
                             </div>
                             <div className="leading-tight">
                               {TRADE_MILESTONE_META[stage].shortLabel}
@@ -1486,7 +1486,7 @@ export function CustomerPortalView({
                 <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                     <h4 className="text-sm font-bold text-slate-950 flex items-center gap-2">
-                      <MessageSquare className="w-4 h-4 text-amber-600" />
+                      <MessageSquare className="w-4 h-4 text-[#c8102e]" />
                       Order Communication Thread ({activeOrder.orderNumber})
                     </h4>
                     <span className="text-[11px] text-slate-500">
@@ -1530,7 +1530,7 @@ export function CustomerPortalView({
                       value={messageDraft}
                       onChange={(e) => setMessageDraft(e.target.value)}
                       placeholder="Send shipping instructions, DHL address updates, or payment slip reference..."
-                      className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-amber-600"
+                      className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-[#c8102e]"
                     />
                     <button
                       type="submit"
@@ -1584,7 +1584,7 @@ export function CustomerPortalView({
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="font-mono font-semibold text-amber-800">
+                      <span className="font-mono font-semibold text-red-800">
                         {docItem.orderNumber}
                       </span>
                       <span className="px-2 py-0.5 text-[10px] font-semibold uppercase bg-slate-100 text-slate-700 rounded">

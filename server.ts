@@ -23,6 +23,14 @@ import {
   startCarapisDailyScheduler,
   syncCarapisDealerStock,
 } from './server/carapisService.ts';
+import {
+  getCachedJpDirectListings,
+  recordAndNotifyJpDirectInquiry,
+  searchLiveJpDirectDealers,
+  startJpDirectDealersScheduler,
+  syncJpDirectDealers,
+  type JpDirectSourceId,
+} from './server/jpDirectDealersService.ts';
 import type { AuctionFeedTable, SteeringType } from './src/types/portal.ts';
 
 function resolveAppDir(): string {
@@ -365,11 +373,15 @@ async function startServer() {
       });
       return;
     }
-    const body = (req.body || {}) as { force?: boolean; maxPagesPerSource?: number };
+    const body = (req.body || {}) as { force?: boolean; maxPagesTotal?: number; maxPagesPerSource?: number };
     const result = await syncCarapisDealerStock({
       force: Boolean(body.force),
-      maxPagesPerSource:
-        typeof body.maxPagesPerSource === 'number' ? body.maxPagesPerSource : undefined,
+      maxPagesTotal:
+        typeof body.maxPagesTotal === 'number'
+          ? body.maxPagesTotal
+          : typeof body.maxPagesPerSource === 'number'
+            ? body.maxPagesPerSource
+            : undefined,
     });
     res.setHeader('Cache-Control', 'no-store');
     res.status(result.ok ? 200 : result.rateLimited ? 429 : 400).json(result);
@@ -408,6 +420,127 @@ async function startServer() {
       year,
       priceGbp,
       priceJpy,
+      name,
+      company,
+      email,
+      whatsapp,
+      message,
+      trackingCode,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(result);
+  });
+
+  // ---------------------------------------------------------------------------
+  // JP Direct Dealers Stock (Apple Auto Network + FLEX Japan — Server-Side Only)
+  // ---------------------------------------------------------------------------
+  startJpDirectDealersScheduler();
+
+  app.get('/api/dealer-stock/listings', (_req, res) => {
+    const payload = getCachedJpDirectListings();
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    res.status(200).json(payload);
+  });
+
+  app.get('/api/dealer-stock/search', async (req, res) => {
+    const str = (v: unknown, max = 80) =>
+      typeof v === 'string' ? v.trim().slice(0, max) : '';
+    const num = (v: unknown) => {
+      if (typeof v !== 'string' || !v.trim()) return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    };
+
+    const rawSource = str(req.query.source, 24).toLowerCase();
+    const source: 'all' | JpDirectSourceId =
+      rawSource === 'apple_auto' || rawSource === 'flex_japan' ? rawSource : 'all';
+
+    const result = await searchLiveJpDirectDealers({
+      query: str(req.query.query, 80),
+      make: str(req.query.make, 40),
+      model: str(req.query.model, 60),
+      bodyType: str(req.query.bodyType, 40),
+      fuel: str(req.query.fuel, 30),
+      transmission: str(req.query.transmission, 30),
+      yearMin: num(req.query.yearMin),
+      yearMax: num(req.query.yearMax),
+      maxMileage: num(req.query.maxMileage),
+      maxPriceJpy: num(req.query.maxPriceJpy),
+      source,
+      page: num(req.query.page) || 1,
+    });
+
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.status(200).json(result);
+  });
+
+  app.post('/api/dealer-stock/sync', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || token.split('.').length !== 3 || token.length < 40) {
+      res.status(401).json({
+        ok: false,
+        error: 'Admin authentication required to trigger a JP Direct Dealers sync.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      force?: boolean;
+      applePages?: number;
+      flexPages?: number;
+    };
+
+    const result = await syncJpDirectDealers({
+      force: Boolean(body.force),
+      applePages: typeof body.applePages === 'number' ? body.applePages : undefined,
+      flexPages: typeof body.flexPages === 'number' ? body.flexPages : undefined,
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.ok ? 200 : 502).json(result);
+  });
+
+  app.post('/api/dealer-stock/inquiry', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const refId = typeof body.refId === 'string' ? body.refId.trim().slice(0, 60) : '';
+    const source = typeof body.source === 'string' ? body.source.trim().slice(0, 40) : '';
+    const make = typeof body.make === 'string' ? body.make.trim().slice(0, 60) : '';
+    const model = typeof body.model === 'string' ? body.model.trim().slice(0, 80) : '';
+    const trim = typeof body.trim === 'string' ? body.trim.trim().slice(0, 90) : '';
+    const year = Math.round(Number(body.year) || 0);
+    const quotedPriceFormatted =
+      typeof body.quotedPriceFormatted === 'string'
+        ? body.quotedPriceFormatted.trim().slice(0, 40)
+        : '';
+    const priceJpy = Math.max(0, Math.round(Number(body.priceJpy) || 0));
+    const currency = typeof body.currency === 'string' ? body.currency.trim().slice(0, 8) : 'GBP';
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+    const company = typeof body.company === 'string' ? body.company.trim().slice(0, 120) : '';
+    const email = typeof body.email === 'string' ? body.email.trim().slice(0, 120) : '';
+    const whatsapp = typeof body.whatsapp === 'string' ? body.whatsapp.trim().slice(0, 40) : '';
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 1500) : '';
+    const trackingCode =
+      typeof body.trackingCode === 'string' ? body.trackingCode.trim().slice(0, 40) : '';
+
+    if (!refId || !make || !model || !name || !email || !email.includes('@')) {
+      res.status(400).json({
+        ok: false,
+        error: 'Valid stock reference ID, vehicle details, buyer name, and email are required.',
+      });
+      return;
+    }
+
+    const result = await recordAndNotifyJpDirectInquiry({
+      refId,
+      source,
+      make,
+      model,
+      trim,
+      year,
+      quotedPriceFormatted,
+      priceJpy,
+      currency,
       name,
       company,
       email,

@@ -193,7 +193,7 @@ function MatrixSymbol({ level }: { level: 'full' | 'limited' | 'none' }) {
     return (
       <span
         title="Limited / own-record access"
-        className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold text-xs"
+        className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 font-bold text-xs"
       >
         ◐
       </span>
@@ -440,7 +440,7 @@ export function UsersPermissionsPanel({
             onClick={() => setActiveTab('directory')}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
               activeTab === 'directory'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -453,7 +453,7 @@ export function UsersPermissionsPanel({
               onClick={() => setActiveTab('invite')}
               className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
                 activeTab === 'invite'
-                  ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -466,14 +466,14 @@ export function UsersPermissionsPanel({
             onClick={() => setActiveTab('invitations')}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
               activeTab === 'invitations'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <Mail className="w-3.5 h-3.5" />
             Invitations
             {pendingInvitesCount > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-amber-500 text-slate-950">
+              <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-[#c8102e] text-white">
                 {pendingInvitesCount}
               </span>
             )}
@@ -483,7 +483,7 @@ export function UsersPermissionsPanel({
             onClick={() => setActiveTab('matrix')}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
               activeTab === 'matrix'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -502,7 +502,7 @@ export function UsersPermissionsPanel({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
               <h3 className="text-lg font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-amber-600" />
+                <UserPlus className="w-5 h-5 text-[#c8102e]" />
                 Add New Employee &amp; Provision Access Invitation
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -514,7 +514,7 @@ export function UsersPermissionsPanel({
               <div className="text-[10px] uppercase tracking-wider text-slate-400">
                 Computed Role
               </div>
-              <div className="font-bold text-amber-400">
+              <div className="font-bold text-red-400">
                 {ROLE_METADATA[computedInviteRole]?.label}
               </div>
             </div>
@@ -635,16 +635,16 @@ export function UsersPermissionsPanel({
                 type="checkbox"
                 checked={invRequire2FA}
                 onChange={(e) => setInvRequire2FA(e.target.checked)}
-                className="w-4 h-4 accent-amber-600"
+                className="w-4 h-4 accent-[#c8102e]"
               />
-              <KeyRound className="w-4 h-4 text-amber-600" />
+              <KeyRound className="w-4 h-4 text-[#c8102e]" />
               Require 2-Factor Authentication (2FA) on Google Account (Recommended for Admin,
               Accounts &amp; HR)
             </label>
             <button
               type="button"
               onClick={() => setShowCustomInviteMatrix((s) => !s)}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
             >
               <Shield className="w-3.5 h-3.5" />
               {showCustomInviteMatrix
@@ -682,7 +682,7 @@ export function UsersPermissionsPanel({
                               checked={computedInviteRole === 'admin' || modActions.includes(act)}
                               disabled={computedInviteRole === 'admin'}
                               onChange={() => toggleInvitePermission(mod.key, act)}
-                              className="w-4 h-4 accent-amber-600 cursor-pointer"
+                              className="w-4 h-4 accent-[#c8102e] cursor-pointer"
                             />
                           </td>
                         ))}
@@ -705,7 +705,7 @@ export function UsersPermissionsPanel({
             <button
               type="submit"
               disabled={creatingInvite}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-60"
             >
               <UserPlus className="w-4 h-4" />
               {creatingInvite ? 'Creating Invitation...' : 'Create Employee Account & Invitation'}
@@ -731,7 +731,7 @@ export function UsersPermissionsPanel({
               <button
                 type="button"
                 onClick={() => setActiveTab('invite')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#c8102e] hover:bg-[#a30d25] text-white cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 New Employee Invite
@@ -765,7 +765,7 @@ export function UsersPermissionsPanel({
                             ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
                             : inv.status === 'revoked'
                             ? 'bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-300'
-                            : 'bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300'
+                            : 'bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300'
                         }`}
                       >
                         {inv.status}
@@ -897,7 +897,7 @@ export function UsersPermissionsPanel({
                   onClick={() => setRoleFilter(tab)}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                     roleFilter === tab
-                      ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                      ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -977,7 +977,7 @@ export function UsersPermissionsPanel({
                             </span>
                           )}
                           {isSelf && (
-                            <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300">
+                            <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300">
                               Your Account
                             </span>
                           )}
@@ -1078,7 +1078,7 @@ export function UsersPermissionsPanel({
                           <button
                             type="button"
                             onClick={() => openMatrixForUser(user)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white cursor-pointer"
                           >
                             <Shield className="w-3.5 h-3.5" />
                             <span>Access</span>
@@ -1187,7 +1187,7 @@ export function UsersPermissionsPanel({
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-4">
                             <div className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                              <Lock className="w-4 h-4 text-amber-600" />
+                              <Lock className="w-4 h-4 text-[#c8102e]" />
                               Granular Module Matrix — {user.displayName}
                             </div>
                             <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
@@ -1204,7 +1204,7 @@ export function UsersPermissionsPanel({
                                     },
                                   }))
                                 }
-                                className="accent-amber-600"
+                                className="accent-[#c8102e]"
                               />
                               Require 2FA Policy
                             </label>
@@ -1305,7 +1305,7 @@ export function UsersPermissionsPanel({
                                               togglePermission(user.uid, mod.key, act)
                                             }
                                             aria-label={`${mod.label} ${act}`}
-                                            className="w-4 h-4 rounded accent-amber-600 cursor-pointer disabled:opacity-50"
+                                            className="w-4 h-4 rounded accent-[#c8102e] cursor-pointer disabled:opacity-50"
                                           />
                                         </td>
                                       );

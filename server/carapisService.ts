@@ -2,22 +2,37 @@ import fs from 'fs';
 import path from 'path';
 
 /**
- * Server-Side Carapis Japanese Dealer Stock Service & Daily Cache.
+ * Server-Side Carapis Multi-Dealer Stock Service & Daily Cache
+ * (All Free Japanese Dealers + All Other Free Global Carapis Dealers).
  *
  * Security & Quota Safeguards:
  * - Reads CARAPIS_API_KEY strictly from process.env (never exposed to browser).
- * - Verified Japan source slugs via GET /apix/api/sources/:
- *     "carsensor" (Carsensor), "goonet" (Goo-net), "goonet_exchange" (Goo-net Exchange).
- * - Verified live endpoint: GET https://api.carapis.com/apix/api/vehicles/
- * - Free plan limit is 100 requests/day -> hard server ceiling at 90 requests/day.
- * - Daily sync job runs ONCE every 24h and pulls max 30 pages total
- *   (up to 10 pages per source, trying page_size=50 then falling back to 20).
- * - Immediately stops on HTTP 429 ("rate_limit_exceeded"), preserves old cache, never loops.
- * - Strips original listing URLs, source photo URLs, and original dealer contact details
- *   before storing or returning any listing to the browser.
+ * - Dynamically discovers ALL live & on-demand Japan + Global dealer sources via
+ *   GET https://api.carapis.com/apix/api/sources/ (1 request/day when quota allows),
+ *   combined with a curated priority catalog of free JP & international Carapis dealers.
+ * - Uses ROUND-ROBIN pagination across every active dealer source (Page 1 of every
+ *   dealer FIRST, then Page 2, etc.) so NO dealer (like Goo-net Exchange, TCV, BE FORWARD,
+ *   or international dealers) ever gets starved at 0 if a 429 occurs mid-sync.
+ * - Uses PER-SOURCE INCREMENTAL MERGE: if HTTP 429 occurs mid-sync, previously cached
+ *   listings from untouched sources are preserved — never wiped to 0.
+ * - Respects Retry-After headers on HTTP 429, stores rateLimitResetAt, never retries
+ *   in a loop, and auto-schedules ONE resume sync right after the daily quota resets.
+ * - Hard safety ceiling: 90 requests/day (below 100/day free cap), max 30 pages per sync.
+ * - Strictly strips original marketplace listing URLs, original marketplace photo URLs,
+ *   and original dealer contact info before storing or returning data to the browser.
  */
 
-export type CarapisSourceSlug = 'carsensor' | 'goonet' | 'goonet_exchange';
+export type CarapisSourceSlug = string;
+
+export interface CarapisSourceMeta {
+  slug: string;
+  name: string;
+  region: string;
+  country: string;
+  isJapan: boolean;
+  availability: string;
+  cachedCount: number;
+}
 
 export interface CarapisInspectionInfo {
   passed?: boolean | null;
@@ -42,15 +57,20 @@ export interface CarapisPriceHistoryEntry {
 export interface CarapisPublicListing {
   id: string;
   source: CarapisSourceSlug;
-  sourceLabel: 'Carsensor' | 'Goo-net' | 'Goo-net Exchange';
+  sourceLabel: string;
+  country: string;
+  region: string;
+  isJapan: boolean;
   make: string;
   model: string;
   trim: string;
   year: number;
   mileageKm: number | null;
   priceJpy: number;
+  priceOriginal: number;
+  originalCurrency: string;
   priceUsdRef: number | null;
-  currency: 'JPY';
+  currency: string;
   location: string;
   fuelType: string;
   transmission: string;
@@ -69,12 +89,15 @@ export interface CarapisCacheFile {
   version: number;
   lastSyncedAt: string | null;
   nextSyncAt: string | null;
+  sourcesDiscoveredAt?: string | null;
+  rateLimitResetAt?: string | null;
   dailyBudget: {
     date: string; // YYYY-MM-DD UTC
     requestsUsed: number;
     hardLimit: number;
   };
-  sourceCounts: Record<CarapisSourceSlug, number>;
+  sourceCounts: Record<string, number>;
+  discoveredSources?: Array<Omit<CarapisSourceMeta, 'cachedCount'>>;
   lastSyncSummary: {
     status: 'idle' | 'ok' | 'partial_rate_limited' | 'error' | 'unconfigured';
     pagesFetched: number;
@@ -105,21 +128,65 @@ export interface CarapisInquiryPayload {
 const CARAPIS_VEHICLES_ENDPOINT = 'https://api.carapis.com/apix/api/vehicles/';
 const CARAPIS_SOURCES_ENDPOINT = 'https://api.carapis.com/apix/api/sources/';
 
-const JAPAN_SOURCES: Array<{
-  slug: CarapisSourceSlug;
-  label: 'Carsensor' | 'Goo-net' | 'Goo-net Exchange';
-}> = [
-  { slug: 'carsensor', label: 'Carsensor' },
-  { slug: 'goonet', label: 'Goo-net' },
-  { slug: 'goonet_exchange', label: 'Goo-net Exchange' },
+/**
+ * Curated priority catalog of free Carapis dealer marketplaces:
+ * Tier 1 = Japan domestic & export dealers (highest priority in round-robin sync).
+ * Tier 2 = Major free international dealer marketplaces available under the same Carapis key.
+ * Automatically expanded with any additional live sources returned by /apix/api/sources/.
+ */
+const DEFAULT_DEALER_SOURCES: Array<Omit<CarapisSourceMeta, 'cachedCount'>> = [
+  // Japan Dealer Marketplaces (Priority Tier 1)
+  { slug: 'carsensor', name: 'Carsensor', region: 'japan', country: 'Japan', isJapan: true, availability: 'live' },
+  { slug: 'goonet', name: 'Goo-net', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+  { slug: 'goonet_exchange', name: 'Goo-net Exchange', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+  { slug: 'tcv', name: 'TCV (TradeCarView)', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+  { slug: 'beforward', name: 'BE FORWARD', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+  { slug: 'yahoo_auctions_jp', name: 'Yahoo! Auctions Japan', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+  { slug: 'sbt', name: 'SBT Japan', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+  { slug: 'carfromjapan', name: 'Car From Japan', region: 'japan', country: 'Japan', isJapan: true, availability: 'on_demand' },
+
+  // Global Dealer Marketplaces (Free under the same Carapis API key)
+  { slug: 'encar', name: 'Encar', region: 'korea', country: 'South Korea', isJapan: false, availability: 'live' },
+  { slug: 'kbchachacha', name: 'KB Chachacha', region: 'korea', country: 'South Korea', isJapan: false, availability: 'on_demand' },
+  { slug: 'kcar', name: 'K Car', region: 'korea', country: 'South Korea', isJapan: false, availability: 'on_demand' },
+  { slug: 'autotrader_uk', name: 'AutoTrader UK', region: 'europe', country: 'United Kingdom', isJapan: false, availability: 'on_demand' },
+  { slug: 'mobile_de', name: 'Mobile.de', region: 'europe', country: 'Germany', isJapan: false, availability: 'on_demand' },
+  { slug: 'autoscout24', name: 'AutoScout24', region: 'europe', country: 'Europe', isJapan: false, availability: 'on_demand' },
+  { slug: 'dubicars', name: 'DubiCars', region: 'middle_east', country: 'UAE', isJapan: false, availability: 'on_demand' },
+  { slug: 'dubizzle', name: 'Dubizzle Motors', region: 'middle_east', country: 'UAE', isJapan: false, availability: 'on_demand' },
+  { slug: 'cars_com', name: 'Cars.com', region: 'north_america', country: 'USA', isJapan: false, availability: 'on_demand' },
+  { slug: 'carsales', name: 'Carsales', region: 'oceania', country: 'Australia', isJapan: false, availability: 'on_demand' },
+  { slug: 'trademe', name: 'Trade Me Motors', region: 'oceania', country: 'New Zealand', isJapan: false, availability: 'on_demand' },
+  { slug: 'che168', name: 'Che168', region: 'china', country: 'China', isJapan: false, availability: 'on_demand' },
+];
+
+const BLOCKED_EXTERNAL_IMAGE_HOSTS = [
+  'carsensor.net',
+  'goo-net.com',
+  'goonet-exchange.com',
+  'tc-v.com',
+  'beforward.jp',
+  'sbtjapan.com',
+  'carfromjapan.com',
+  'encar.com',
+  'mobile.de',
+  'autoscout24',
+  'autotrader.co.uk',
+  'dubicars.com',
+  'dubizzle.com',
+  'cars.com',
+  'carsales.com.au',
+  'trademe.co.nz',
+  'che168.com',
 ];
 
 const DAILY_HARD_REQUEST_LIMIT = 90; // Safety margin below 100/day free plan cap
 const MAX_PAGES_PER_SYNC = 30; // Max 30 pages total per daily sync
-const MAX_PAGES_PER_SOURCE = 10; // 10 pages x 3 sources = 30 pages max
+const MAX_ROUNDS_PER_SOURCE = 5; // Up to 5 pages (250 cars) per source via round-robin
 const PREFERRED_PAGE_SIZE = 50;
 const FALLBACK_PAGE_SIZE = 20;
 const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const REQUEST_PACING_MS = 350; // Gentle pacing between requests to avoid burst limits
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const CACHE_FILE_PATH = path.join(DATA_DIR, 'carapis-cache.json');
@@ -128,6 +195,7 @@ const INQUIRIES_LOG_PATH = path.join(DATA_DIR, 'carapis-inquiries.json');
 let memoryCache: CarapisCacheFile | null = null;
 let syncInProgress = false;
 let schedulerStarted = false;
+let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 
 function getUtcDateKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -137,28 +205,70 @@ function getApiKey(): string {
   return (process.env.CARAPIS_API_KEY || '').trim();
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getMergedSourceRegistry(
+  discovered?: Array<Omit<CarapisSourceMeta, 'cachedCount'>>
+): Array<Omit<CarapisSourceMeta, 'cachedCount'>> {
+  const bySlug = new Map<string, Omit<CarapisSourceMeta, 'cachedCount'>>();
+  for (const s of DEFAULT_DEALER_SOURCES) {
+    bySlug.set(s.slug, s);
+  }
+  if (Array.isArray(discovered)) {
+    for (const s of discovered) {
+      if (!s?.slug) continue;
+      const existing = bySlug.get(s.slug);
+      bySlug.set(s.slug, {
+        slug: s.slug,
+        name: s.name || existing?.name || s.slug,
+        region: s.region || existing?.region || 'global',
+        country: s.country || existing?.country || 'International',
+        isJapan:
+          typeof s.isJapan === 'boolean'
+            ? s.isJapan
+            : s.region?.toLowerCase() === 'japan' || s.country?.toLowerCase() === 'japan',
+        availability: s.availability || existing?.availability || 'live',
+      });
+    }
+  }
+  // Sort Japan dealers first (preserving curated priority order), then international dealers
+  const defaultOrder = new Map(DEFAULT_DEALER_SOURCES.map((s, idx) => [s.slug, idx]));
+  return Array.from(bySlug.values()).sort((a, b) => {
+    if (a.isJapan !== b.isJapan) return a.isJapan ? -1 : 1;
+    const oa = defaultOrder.get(a.slug) ?? 999;
+    const ob = defaultOrder.get(b.slug) ?? 999;
+    if (oa !== ob) return oa - ob;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 function createEmptyCache(): CarapisCacheFile {
+  const counts: Record<string, number> = {};
+  for (const s of DEFAULT_DEALER_SOURCES) {
+    counts[s.slug] = 0;
+  }
   return {
-    version: 1,
+    version: 2,
     lastSyncedAt: null,
     nextSyncAt: null,
+    sourcesDiscoveredAt: null,
+    rateLimitResetAt: null,
     dailyBudget: {
       date: getUtcDateKey(),
       requestsUsed: 0,
       hardLimit: DAILY_HARD_REQUEST_LIMIT,
     },
-    sourceCounts: {
-      carsensor: 0,
-      goonet: 0,
-      goonet_exchange: 0,
-    },
+    sourceCounts: counts,
+    discoveredSources: DEFAULT_DEALER_SOURCES,
     lastSyncSummary: {
       status: getApiKey() ? 'idle' : 'unconfigured',
       pagesFetched: 0,
       listingsStored: 0,
       rateLimited: false,
       message: getApiKey()
-        ? 'Waiting for initial daily Carapis cache sync.'
+        ? 'Waiting for initial daily Carapis multi-dealer cache sync.'
         : 'CARAPIS_API_KEY environment variable is not configured on the server.',
       finishedAt: null,
     },
@@ -172,6 +282,45 @@ function ensureDataDir(): void {
   }
 }
 
+function hydrateLegacyListing(
+  item: CarapisPublicListing,
+  registryMap: Map<string, Omit<CarapisSourceMeta, 'cachedCount'>>
+): CarapisPublicListing {
+  const meta = registryMap.get(item.source);
+  const isJapan =
+    typeof item.isJapan === 'boolean'
+      ? item.isJapan
+      : meta
+        ? meta.isJapan
+        : item.source === 'carsensor' || item.source === 'goonet' || item.source === 'goonet_exchange';
+  return {
+    ...item,
+    sourceLabel: item.sourceLabel || meta?.name || item.source,
+    country: item.country || meta?.country || (isJapan ? 'Japan' : 'International'),
+    region: item.region || meta?.region || (isJapan ? 'japan' : 'global'),
+    isJapan,
+    priceOriginal:
+      typeof item.priceOriginal === 'number' && item.priceOriginal > 0
+        ? item.priceOriginal
+        : item.priceJpy,
+    originalCurrency: item.originalCurrency || item.currency || 'JPY',
+  };
+}
+
+function recomputeSourceCounts(
+  listings: CarapisPublicListing[],
+  registry: Array<Omit<CarapisSourceMeta, 'cachedCount'>>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const s of registry) {
+    counts[s.slug] = 0;
+  }
+  for (const car of listings) {
+    counts[car.source] = (counts[car.source] || 0) + 1;
+  }
+  return counts;
+}
+
 function loadCacheFromDisk(): CarapisCacheFile {
   if (memoryCache) {
     rolloverBudgetIfNewDay(memoryCache);
@@ -183,6 +332,12 @@ function loadCacheFromDisk(): CarapisCacheFile {
       const parsed = JSON.parse(raw) as CarapisCacheFile;
       if (parsed && Array.isArray(parsed.listings)) {
         rolloverBudgetIfNewDay(parsed);
+        const registry = getMergedSourceRegistry(parsed.discoveredSources);
+        const regMap = new Map(registry.map((s) => [s.slug, s]));
+        parsed.listings = parsed.listings.map((item) => hydrateLegacyListing(item, regMap));
+        parsed.discoveredSources = registry;
+        parsed.sourceCounts = recomputeSourceCounts(parsed.listings, registry);
+        parsed.version = 2;
         memoryCache = parsed;
         return parsed;
       }
@@ -217,6 +372,9 @@ function rolloverBudgetIfNewDay(cache: CarapisCacheFile): void {
   } else {
     cache.dailyBudget.hardLimit = DAILY_HARD_REQUEST_LIMIT;
   }
+  if (cache.rateLimitResetAt && Date.parse(cache.rateLimitResetAt) <= Date.now()) {
+    cache.rateLimitResetAt = null;
+  }
 }
 
 function isSafeHttpUrl(value: unknown): value is string {
@@ -232,8 +390,8 @@ function isSafeHttpUrl(value: unknown): value is string {
 }
 
 /**
- * Only keeps Carapis-hosted media URLs (never original source dealer URLs like
- * carsensor.net or goo-net.com) to guarantee original source URLs stay hidden.
+ * Only keeps Carapis-hosted CDN media URLs (never original marketplace URLs)
+ * so original source URLs remain strictly hidden from visitors.
  */
 function extractSanitizedPhotos(raw: Record<string, unknown>): string[] {
   const urls: string[] = [];
@@ -241,14 +399,9 @@ function extractSanitizedPhotos(raw: Record<string, unknown>): string[] {
 
   const pushSafePhoto = (candidate: unknown) => {
     if (!isSafeHttpUrl(candidate)) return;
-    const lower = candidate.toLowerCase();
-    // Never expose direct original marketplace photo URLs if CDN proxy URL exists
     if (seen.has(candidate)) return;
-    if (
-      lower.includes('carsensor.net') ||
-      lower.includes('goo-net.com') ||
-      lower.includes('goonet-exchange.com')
-    ) {
+    const lower = candidate.toLowerCase();
+    if (BLOCKED_EXTERNAL_IMAGE_HOSTS.some((host) => lower.includes(host))) {
       return;
     }
     seen.add(candidate);
@@ -287,6 +440,7 @@ function formatEnumLabel(val: unknown, fallback: string): string {
     electric: 'Electric',
     ev: 'Electric',
     phev: 'Plug-in Hybrid',
+    lpg: 'LPG',
     cvt: 'CVT',
     auto: 'Automatic',
     automatic: 'Automatic',
@@ -310,22 +464,39 @@ function formatEnumLabel(val: unknown, fallback: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function parseJpyPrice(raw: Record<string, unknown>): number {
-  const origCurrency = String(raw.price_original_currency || raw.currency || '').toUpperCase();
+function parsePrices(raw: Record<string, unknown>): {
+  priceJpy: number;
+  priceOriginal: number;
+  originalCurrency: string;
+  priceUsdRef: number | null;
+} {
+  const origCurrency = String(raw.price_original_currency || raw.currency || 'JPY').toUpperCase();
   const origPrice = Number(raw.price_original);
-  if (origCurrency === 'JPY' && Number.isFinite(origPrice) && origPrice > 0) {
-    return Math.round(origPrice);
-  }
   const directPrice = Number(raw.price);
-  if ((origCurrency === 'JPY' || !origCurrency) && Number.isFinite(directPrice) && directPrice > 50000) {
-    return Math.round(directPrice);
-  }
-  // If only USD reference price exists, estimate JPY conservatively using 154 JPY/USD
   const usdRef = Number(raw.price_usd);
-  if (Number.isFinite(usdRef) && usdRef > 0) {
-    return Math.round(usdRef * 154);
+
+  const validOrig = Number.isFinite(origPrice) && origPrice > 0 ? Math.round(origPrice) : 0;
+  const validDirect = Number.isFinite(directPrice) && directPrice > 0 ? Math.round(directPrice) : 0;
+  const validUsd = Number.isFinite(usdRef) && usdRef > 0 ? Math.round(usdRef) : null;
+
+  let priceJpy = 0;
+  if (origCurrency === 'JPY' && validOrig > 0) {
+    priceJpy = validOrig;
+  } else if (validUsd && validUsd > 0) {
+    // International dealer listing priced in KRW/EUR/GBP/AED/USD -> normalize to JPY via USD reference
+    priceJpy = Math.round(validUsd * 154);
+  } else if (origCurrency === 'JPY' && validDirect > 50000) {
+    priceJpy = validDirect;
+  } else if (validOrig > 50000 && origCurrency === 'JPY') {
+    priceJpy = validOrig;
   }
-  return 0;
+
+  return {
+    priceJpy,
+    priceOriginal: validOrig || validDirect || priceJpy,
+    originalCurrency: origCurrency || 'JPY',
+    priceUsdRef: validUsd,
+  };
 }
 
 function sanitizeInspectionSheet(raw: Record<string, unknown>): CarapisInspectionInfo | null {
@@ -352,7 +523,6 @@ function sanitizeInspectionSheet(raw: Record<string, unknown>): CarapisInspectio
 
   if (rawSheet && typeof rawSheet === 'object' && !Array.isArray(rawSheet)) {
     const sheetObj = rawSheet as Record<string, unknown>;
-    // Strip any URL/dealer contact keys that might exist inside inspection_sheet
     const cleanDetails: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(sheetObj)) {
       const lower = k.toLowerCase();
@@ -451,7 +621,12 @@ function sanitizePriceHistory(raw: Record<string, unknown>): CarapisPriceHistory
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const price = Number(obj.price_jpy ?? obj.price_original ?? obj.price);
-    const date = typeof obj.date === 'string' ? obj.date : typeof obj.recorded_at === 'string' ? obj.recorded_at : '';
+    const date =
+      typeof obj.date === 'string'
+        ? obj.date
+        : typeof obj.recorded_at === 'string'
+          ? obj.recorded_at
+          : '';
     if (Number.isFinite(price) && price > 0 && date) {
       entries.push({
         date: date.slice(0, 32),
@@ -465,20 +640,19 @@ function sanitizePriceHistory(raw: Record<string, unknown>): CarapisPriceHistory
 
 /**
  * Strictly maps raw Carapis vehicle payload into a sanitized public listing.
- * Explicitly drops: url, source_url, dealer, dealer_name, dealer_phone, dealer_email,
- * dealer_address, original_url, and any contact details.
+ * Explicitly strips: url, source_url, dealer, dealer_name, dealer_phone,
+ * dealer_email, dealer_address, original_url, and all dealer contact details.
  */
 function normalizeCarapisVehicle(
   raw: Record<string, unknown>,
-  sourceSlug: CarapisSourceSlug,
-  sourceLabel: 'Carsensor' | 'Goo-net' | 'Goo-net Exchange',
+  sourceMeta: Omit<CarapisSourceMeta, 'cachedCount'>,
   cachedAt: string
 ): CarapisPublicListing | null {
   const id = String(raw.id || '').trim();
   const make = String(raw.brand_name || raw.make || '').trim();
   const model = String(raw.model_name || raw.model || '').trim();
   const year = Number(raw.year);
-  const priceJpy = parseJpyPrice(raw);
+  const { priceJpy, priceOriginal, originalCurrency, priceUsdRef } = parsePrices(raw);
 
   if (!id || !make || !model || !Number.isFinite(year) || year < 1970 || priceJpy <= 0) {
     return null;
@@ -499,22 +673,25 @@ function normalizeCarapisVehicle(
     (typeof raw.region === 'string' && raw.region.trim()) ||
     (sourceLoc && typeof sourceLoc.region_text === 'string' && sourceLoc.region_text.trim()) ||
     (typeof raw.location === 'string' && raw.location.trim()) ||
-    'Japan';
-
-  const priceUsdVal = Number(raw.price_usd);
+    sourceMeta.country;
 
   return {
     id,
-    source: sourceSlug,
-    sourceLabel,
+    source: sourceMeta.slug,
+    sourceLabel: sourceMeta.name,
+    country: sourceMeta.country,
+    region: sourceMeta.region,
+    isJapan: sourceMeta.isJapan,
     make: make.slice(0, 80),
     model: model.slice(0, 100),
     trim,
     year: Math.round(year),
     mileageKm,
     priceJpy,
-    priceUsdRef: Number.isFinite(priceUsdVal) && priceUsdVal > 0 ? Math.round(priceUsdVal) : null,
-    currency: 'JPY',
+    priceOriginal,
+    originalCurrency,
+    priceUsdRef,
+    currency: originalCurrency || 'JPY',
     location: locationRaw.slice(0, 120),
     fuelType: formatEnumLabel(raw.fuel_type, 'Petrol'),
     transmission: formatEnumLabel(raw.transmission, 'Automatic'),
@@ -530,69 +707,141 @@ function normalizeCarapisVehicle(
   };
 }
 
-/**
- * Verifies the live Japan source slugs from Carapis once (if budget permits).
- */
-export async function verifyCarapisJapanSources(): Promise<{
-  ok: boolean;
-  slugs: string[];
-  error?: string;
-}> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    return { ok: false, slugs: [], error: 'CARAPIS_API_KEY not configured.' };
+function parseRetryAfterIso(res: Response): string | null {
+  const retryHeader = res.headers.get('retry-after');
+  if (!retryHeader) return null;
+  const seconds = Number(retryHeader);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return new Date(Date.now() + seconds * 1000).toISOString();
   }
-  const cache = loadCacheFromDisk();
-  rolloverBudgetIfNewDay(cache);
-  if (cache.dailyBudget.requestsUsed >= DAILY_HARD_REQUEST_LIMIT) {
+  const parsedDate = Date.parse(retryHeader);
+  if (!Number.isNaN(parsedDate) && parsedDate > Date.now()) {
+    return new Date(parsedDate).toISOString();
+  }
+  return null;
+}
+
+function scheduleResumeAfterRateLimit(resetAtIso: string | null): void {
+  if (!resetAtIso) return;
+  const delayMs = Date.parse(resetAtIso) - Date.now() + 60_000; // +60s buffer
+  if (!Number.isFinite(delayMs) || delayMs <= 0 || delayMs > 48 * 60 * 60 * 1000) return;
+
+  if (resumeTimer) {
+    clearTimeout(resumeTimer);
+  }
+  resumeTimer = setTimeout(() => {
+    resumeTimer = null;
+    void syncCarapisDealerStock({ force: true }).then((res) => {
+      console.log(`[Carapis] Auto-resumed after daily quota reset: ${res.message}`);
+    });
+  }, delayMs);
+  resumeTimer.unref();
+}
+
+/**
+ * Discovers ALL live & on-demand Japan + Global Carapis dealer sources (1 API request/day).
+ */
+async function discoverAllCarapisSources(
+  cache: CarapisCacheFile,
+  apiKey: string
+): Promise<{
+  sources: Array<Omit<CarapisSourceMeta, 'cachedCount'>>;
+  rateLimited: boolean;
+}> {
+  const lastDiscoveredMs = cache.sourcesDiscoveredAt ? Date.parse(cache.sourcesDiscoveredAt) : 0;
+  const discoveryFresh =
+    Boolean(cache.discoveredSources?.length) &&
+    !Number.isNaN(lastDiscoveredMs) &&
+    Date.now() - lastDiscoveredMs < SYNC_INTERVAL_MS;
+
+  if (discoveryFresh || cache.dailyBudget.requestsUsed >= DAILY_HARD_REQUEST_LIMIT) {
     return {
-      ok: false,
-      slugs: [],
-      error: `Daily Carapis safety limit reached (${cache.dailyBudget.requestsUsed}/${DAILY_HARD_REQUEST_LIMIT}).`,
+      sources: getMergedSourceRegistry(cache.discoveredSources),
+      rateLimited: false,
     };
   }
 
   cache.dailyBudget.requestsUsed += 1;
-  saveCacheToDisk(cache);
+  try {
+    const res = await fetch(CARAPIS_SOURCES_ENDPOINT, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
 
-  const res = await fetch(CARAPIS_SOURCES_ENDPOINT, {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      Accept: 'application/json',
-    },
-  });
+    if (res.status === 429) {
+      const resetAt = parseRetryAfterIso(res);
+      if (resetAt) {
+        cache.rateLimitResetAt = resetAt;
+        scheduleResumeAfterRateLimit(resetAt);
+      }
+      return {
+        sources: getMergedSourceRegistry(cache.discoveredSources),
+        rateLimited: true,
+      };
+    }
 
-  if (res.status === 429) {
-    console.warn('[Carapis] HTTP 429 rate_limit_exceeded during source verification. Stopping.');
-    return { ok: false, slugs: [], error: 'rate_limit_exceeded (429)' };
+    if (res.ok) {
+      const data = (await res.json()) as unknown;
+      const list = Array.isArray(data)
+        ? data
+        : data && typeof data === 'object' && Array.isArray((data as { results?: unknown[] }).results)
+          ? (data as { results: unknown[] }).results
+          : [];
+
+      const parsedSources: Array<Omit<CarapisSourceMeta, 'cachedCount'>> = [];
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const obj = item as Record<string, unknown>;
+        const slug = String(obj.code || obj.slug || '').trim();
+        if (!slug) continue;
+        const region = String(obj.region || 'global').trim();
+        const country = String(obj.country || 'International').trim();
+        const availability = String(obj.availability || 'live').trim();
+        const isJapan =
+          region.toLowerCase() === 'japan' || country.toLowerCase() === 'japan';
+        parsedSources.push({
+          slug,
+          name: String(obj.name || slug).trim(),
+          region,
+          country,
+          isJapan,
+          availability,
+        });
+      }
+
+      if (parsedSources.length > 0) {
+        const merged = getMergedSourceRegistry(parsedSources);
+        cache.discoveredSources = merged;
+        cache.sourcesDiscoveredAt = new Date().toISOString();
+        return { sources: merged, rateLimited: false };
+      }
+    }
+  } catch (err) {
+    console.warn('[Carapis] Source discovery failed; using default registry:', (err as Error).message);
   }
 
-  if (!res.ok) {
-    return { ok: false, slugs: [], error: `HTTP ${res.status}` };
-  }
-
-  const data = (await res.json()) as unknown;
-  const list = Array.isArray(data) ? data : [];
-  const jpSlugs = list
-    .filter(
-      (item): item is Record<string, unknown> =>
-        Boolean(item && typeof item === 'object' && (item as Record<string, unknown>).region === 'japan')
-    )
-    .map((item) => String(item.code || ''));
-
-  return { ok: true, slugs: jpSlugs };
+  return {
+    sources: getMergedSourceRegistry(cache.discoveredSources),
+    rateLimited: false,
+  };
 }
 
 /**
- * Runs the daily Carapis cache sync job.
- * - Pulls max 30 pages total across carsensor, goonet, and goonet_exchange (10 pages each).
- * - Tries page_size=50 first; falls back to page_size=20 if the API rejects 50.
- * - Stops immediately if daily requests reach 90 OR on HTTP 429 (never retries in a loop).
- * - Keeps previous cached listings intact if a 429 or upstream error occurs.
+ * Runs the daily Carapis multi-dealer cache sync job using FAIR ROUND-ROBIN pagination:
+ * - Discovers all active Japan + Global Carapis dealer sources (1 request/day).
+ * - Fetches Page 1 of EVERY Japan dealer FIRST (Carsensor, Goo-net, Goo-net Exchange,
+ *   TCV, BE FORWARD, Yahoo! Auctions JP, etc.), then Page 1 of Global dealers (Encar,
+ *   AutoTrader UK, Mobile.de, AutoScout24, DubiCars, Carsales, etc.), then Page 2, etc.
+ * - Hard caps: max 30 pages/sync, max 90 requests/day safety ceiling.
+ * - Per-source incremental merge: NEVER wipes previously cached cars from untouched
+ *   sources if HTTP 429 occurs mid-sync!
  */
 export async function syncCarapisDealerStock(options?: {
   force?: boolean;
-  maxPagesPerSource?: number;
+  maxPagesTotal?: number;
 }): Promise<{
   ok: boolean;
   skipped?: boolean;
@@ -601,6 +850,7 @@ export async function syncCarapisDealerStock(options?: {
   listingsStored: number;
   requestsUsedToday: number;
   dailyLimit: number;
+  rateLimitResetAt: string | null;
   message: string;
 }> {
   const cache = loadCacheFromDisk();
@@ -615,8 +865,9 @@ export async function syncCarapisDealerStock(options?: {
       listingsStored: cache.listings.length,
       requestsUsedToday: cache.dailyBudget.requestsUsed,
       dailyLimit: DAILY_HARD_REQUEST_LIMIT,
+      rateLimitResetAt: cache.rateLimitResetAt || null,
       message:
-        'CARAPIS_API_KEY is not configured on the server. Serving existing saved cache if available.',
+        'CARAPIS_API_KEY is not configured on the server. Serving existing saved cache.',
     };
   }
 
@@ -628,12 +879,34 @@ export async function syncCarapisDealerStock(options?: {
       listingsStored: cache.listings.length,
       requestsUsedToday: cache.dailyBudget.requestsUsed,
       dailyLimit: DAILY_HARD_REQUEST_LIMIT,
-      message: 'A Carapis sync job is already running.',
+      rateLimitResetAt: cache.rateLimitResetAt || null,
+      message: 'A Carapis multi-dealer sync job is already running.',
     };
   }
 
-  // Skip if cache is fresh (< 24h old) and not forced
-  if (!options?.force && cache.lastSyncedAt && cache.listings.length > 0) {
+  // Respect active HTTP 429 cooldown window so we never spam upstream
+  if (cache.rateLimitResetAt && Date.parse(cache.rateLimitResetAt) > Date.now()) {
+    scheduleResumeAfterRateLimit(cache.rateLimitResetAt);
+    return {
+      ok: false,
+      skipped: true,
+      rateLimited: true,
+      pagesFetched: 0,
+      listingsStored: cache.listings.length,
+      requestsUsedToday: cache.dailyBudget.requestsUsed,
+      dailyLimit: DAILY_HARD_REQUEST_LIMIT,
+      rateLimitResetAt: cache.rateLimitResetAt,
+      message: `Carapis free daily quota (100 req/day) resets at ${new Date(cache.rateLimitResetAt).toLocaleTimeString()}. Serving ${cache.listings.length} cached vehicles.`,
+    };
+  }
+
+  // Skip if cache is fresh (< 24h old), not forced, and not previously cut short by 429
+  if (
+    !options?.force &&
+    cache.lastSyncedAt &&
+    cache.listings.length > 0 &&
+    !cache.lastSyncSummary?.rateLimited
+  ) {
     const ageMs = Date.now() - Date.parse(cache.lastSyncedAt);
     if (!Number.isNaN(ageMs) && ageMs < SYNC_INTERVAL_MS) {
       return {
@@ -643,6 +916,7 @@ export async function syncCarapisDealerStock(options?: {
         listingsStored: cache.listings.length,
         requestsUsedToday: cache.dailyBudget.requestsUsed,
         dailyLimit: DAILY_HARD_REQUEST_LIMIT,
+        rateLimitResetAt: cache.rateLimitResetAt || null,
         message: 'Carapis cache is fresh (< 24h old). Serving saved cache.',
       };
     }
@@ -659,167 +933,229 @@ export async function syncCarapisDealerStock(options?: {
       listingsStored: cache.listings.length,
       requestsUsedToday: cache.dailyBudget.requestsUsed,
       dailyLimit: DAILY_HARD_REQUEST_LIMIT,
+      rateLimitResetAt: cache.rateLimitResetAt || null,
       message: msg,
     };
   }
 
   syncInProgress = true;
   const cachedAt = new Date().toISOString();
-  const perSourceLimit = Math.min(
-    MAX_PAGES_PER_SOURCE,
-    Math.max(1, options?.maxPagesPerSource ?? MAX_PAGES_PER_SOURCE)
+  const maxPages = Math.min(
+    MAX_PAGES_PER_SYNC,
+    Math.max(1, options?.maxPagesTotal ?? MAX_PAGES_PER_SYNC)
   );
 
   let totalPagesFetched = 0;
   let rateLimited = false;
   let pageSize = PREFERRED_PAGE_SIZE;
-  const fetchedById = new Map<string, CarapisPublicListing>();
-  const sourceCounts: Record<CarapisSourceSlug, number> = {
-    carsensor: 0,
-    goonet: 0,
-    goonet_exchange: 0,
-  };
+
+  // Group newly fetched listings per source so we ONLY replace sources that succeeded
+  const freshBySource = new Map<string, Map<string, CarapisPublicListing>>();
 
   try {
-    outerLoop: for (const src of JAPAN_SOURCES) {
-      for (let page = 1; page <= perSourceLimit; page += 1) {
-        if (totalPagesFetched >= MAX_PAGES_PER_SYNC) {
-          break outerLoop;
-        }
-        if (cache.dailyBudget.requestsUsed >= DAILY_HARD_REQUEST_LIMIT) {
-          console.warn(
-            `[Carapis] Reached daily safety limit (${DAILY_HARD_REQUEST_LIMIT}). Stopping sync cleanly.`
-          );
-          break outerLoop;
-        }
+    const discovery = await discoverAllCarapisSources(cache, apiKey);
+    const activeSources = discovery.sources;
 
-        const buildUrl = (ps: number) =>
-          `${CARAPIS_VEHICLES_ENDPOINT}?source=${encodeURIComponent(src.slug)}&available_only=true&page=${page}&page_size=${ps}`;
+    if (discovery.rateLimited) {
+      rateLimited = true;
+    } else {
+      const exhaustedSources = new Set<string>();
 
-        cache.dailyBudget.requestsUsed += 1;
-        let res: Response;
-        try {
-          res = await fetch(buildUrl(pageSize), {
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              Accept: 'application/json',
-            },
-            signal: AbortSignal.timeout(15000),
-          });
-        } catch (netErr) {
-          console.warn(
-            `[Carapis] Network error fetching ${src.slug} page ${page}:`,
-            (netErr as Error).message
-          );
-          break;
-        }
+      // ROUND-ROBIN LOOP: Page 1 of EVERY source first (Japan first, then Global),
+      // then Page 2 of every active source, etc. — guarantees every dealer gets stock!
+      roundRobinLoop: for (let page = 1; page <= MAX_ROUNDS_PER_SOURCE; page += 1) {
+        let fetchedAnyInRound = false;
 
-        // Fallback from page_size=50 to page_size=20 if API rejects 50
-        if (
-          res.status === 400 &&
-          pageSize === PREFERRED_PAGE_SIZE &&
-          cache.dailyBudget.requestsUsed < DAILY_HARD_REQUEST_LIMIT
-        ) {
-          pageSize = FALLBACK_PAGE_SIZE;
-          cache.dailyBudget.requestsUsed += 1;
-          res = await fetch(buildUrl(pageSize), {
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              Accept: 'application/json',
-            },
-            signal: AbortSignal.timeout(15000),
-          });
-        }
-
-        // Strict HTTP 429 handling: stop immediately, keep old cache, never retry in a loop
-        if (res.status === 429) {
-          rateLimited = true;
-          console.warn(
-            `[Carapis] HTTP 429 rate_limit_exceeded on ${src.slug} page ${page}. Stopping immediately and preserving existing cache.`
-          );
-          break outerLoop;
-        }
-
-        if (!res.ok) {
-          console.warn(`[Carapis] HTTP ${res.status} on ${src.slug} page ${page}. Stopping source.`);
-          break;
-        }
-
-        const payload = (await res.json()) as {
-          results?: unknown[];
-          has_next?: boolean;
-          count?: number;
-        };
-
-        totalPagesFetched += 1;
-        const rows = Array.isArray(payload.results) ? payload.results : [];
-        for (const item of rows) {
-          if (!item || typeof item !== 'object') continue;
-          const normalized = normalizeCarapisVehicle(
-            item as Record<string, unknown>,
-            src.slug,
-            src.label,
-            cachedAt
-          );
-          if (normalized && !fetchedById.has(normalized.id)) {
-            fetchedById.set(normalized.id, normalized);
-            sourceCounts[src.slug] += 1;
+        for (const src of activeSources) {
+          if (exhaustedSources.has(src.slug)) continue;
+          if (totalPagesFetched >= maxPages) break roundRobinLoop;
+          if (cache.dailyBudget.requestsUsed >= DAILY_HARD_REQUEST_LIMIT) {
+            console.warn(
+              `[Carapis] Reached daily safety limit (${DAILY_HARD_REQUEST_LIMIT}). Stopping sync cleanly.`
+            );
+            break roundRobinLoop;
           }
+
+          const buildUrl = (ps: number) =>
+            `${CARAPIS_VEHICLES_ENDPOINT}?source=${encodeURIComponent(src.slug)}&available_only=true&page=${page}&page_size=${ps}`;
+
+          cache.dailyBudget.requestsUsed += 1;
+          let res: Response;
+          try {
+            res = await fetch(buildUrl(pageSize), {
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                Accept: 'application/json',
+              },
+              signal: AbortSignal.timeout(15000),
+            });
+          } catch (netErr) {
+            console.warn(
+              `[Carapis] Network error fetching ${src.slug} page ${page}:`,
+              (netErr as Error).message
+            );
+            exhaustedSources.add(src.slug);
+            continue;
+          }
+
+          // Fallback from page_size=50 to page_size=20 if API rejects 50
+          if (
+            res.status === 400 &&
+            pageSize === PREFERRED_PAGE_SIZE &&
+            cache.dailyBudget.requestsUsed < DAILY_HARD_REQUEST_LIMIT
+          ) {
+            pageSize = FALLBACK_PAGE_SIZE;
+            cache.dailyBudget.requestsUsed += 1;
+            res = await fetch(buildUrl(pageSize), {
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                Accept: 'application/json',
+              },
+              signal: AbortSignal.timeout(15000),
+            });
+          }
+
+          // Strict HTTP 429 handling: stop immediately, save Retry-After, never retry in a loop
+          if (res.status === 429) {
+            rateLimited = true;
+            const resetAt = parseRetryAfterIso(res);
+            if (resetAt) {
+              cache.rateLimitResetAt = resetAt;
+              scheduleResumeAfterRateLimit(resetAt);
+            }
+            console.warn(
+              `[Carapis] HTTP 429 rate_limit_exceeded on ${src.slug} page ${page}. Stopping immediately & preserving existing cache.`
+            );
+            break roundRobinLoop;
+          }
+
+          if (!res.ok) {
+            // Source might not be available on current plan or returned 400/404; skip just this source
+            exhaustedSources.add(src.slug);
+            continue;
+          }
+
+          const payload = (await res.json()) as {
+            results?: unknown[];
+            has_next?: boolean;
+          };
+
+          totalPagesFetched += 1;
+          const rows = Array.isArray(payload.results) ? payload.results : [];
+          if (rows.length === 0) {
+            exhaustedSources.add(src.slug);
+            continue;
+          }
+
+          fetchedAnyInRound = true;
+          let srcMap = freshBySource.get(src.slug);
+          if (!srcMap) {
+            srcMap = new Map<string, CarapisPublicListing>();
+            freshBySource.set(src.slug, srcMap);
+          }
+
+          for (const item of rows) {
+            if (!item || typeof item !== 'object') continue;
+            const normalized = normalizeCarapisVehicle(
+              item as Record<string, unknown>,
+              src,
+              cachedAt
+            );
+            if (normalized && !srcMap.has(normalized.id)) {
+              srcMap.set(normalized.id, normalized);
+            }
+          }
+
+          if (payload.has_next === false) {
+            exhaustedSources.add(src.slug);
+          }
+
+          await sleep(REQUEST_PACING_MS);
         }
 
-        if (rows.length === 0 || payload.has_next === false) {
-          break;
-        }
+        if (!fetchedAnyInRound) break;
       }
     }
 
-    const newListings = Array.from(fetchedById.values());
+    // PER-SOURCE INCREMENTAL MERGE:
+    // Keep existing cached vehicles from sources NOT refreshed in this run (prevents wiping to 0!)
+    const mergedById = new Map<string, CarapisPublicListing>();
+    const refreshedSlugs = new Set<string>(
+      Array.from(freshBySource.entries())
+        .filter(([, map]) => map.size > 0)
+        .map(([slug]) => slug)
+    );
 
-    // Sort listings so vehicles with verified Carapis photos appear first, then newest year
-    newListings.sort((a, b) => {
+    for (const existing of cache.listings) {
+      if (!refreshedSlugs.has(existing.source)) {
+        mergedById.set(existing.id, existing);
+      }
+    }
+    for (const [, srcMap] of freshBySource.entries()) {
+      for (const [id, listing] of srcMap.entries()) {
+        mergedById.set(id, listing);
+      }
+    }
+
+    const mergedListings = Array.from(mergedById.values());
+    // Sort: Japan dealers first, then vehicles with photos, then newest year
+    mergedListings.sort((a, b) => {
+      const aJp = a.isJapan ? 1 : 0;
+      const bJp = b.isJapan ? 1 : 0;
+      if (bJp !== aJp) return bJp - aJp;
       const aHasPhotos = a.photos.length > 0 ? 1 : 0;
       const bHasPhotos = b.photos.length > 0 ? 1 : 0;
       if (bHasPhotos !== aHasPhotos) return bHasPhotos - aHasPhotos;
       return b.year - a.year;
     });
 
-    if (newListings.length > 0) {
-      // Only replace stored cache if we successfully fetched real listings (preserves old cache on 429/0 results)
-      cache.listings = newListings;
-      cache.sourceCounts = sourceCounts;
+    const registry = getMergedSourceRegistry(cache.discoveredSources);
+    cache.discoveredSources = registry;
+    cache.listings = mergedListings;
+    cache.sourceCounts = recomputeSourceCounts(mergedListings, registry);
+
+    if (refreshedSlugs.size > 0) {
       cache.lastSyncedAt = cachedAt;
       cache.nextSyncAt = new Date(Date.now() + SYNC_INTERVAL_MS).toISOString();
+      if (!rateLimited) {
+        cache.rateLimitResetAt = null;
+      }
+      const activeDealerCount = Object.values(cache.sourceCounts).filter((n) => n > 0).length;
       cache.lastSyncSummary = {
         status: rateLimited ? 'partial_rate_limited' : 'ok',
         pagesFetched: totalPagesFetched,
-        listingsStored: newListings.length,
+        listingsStored: mergedListings.length,
         rateLimited,
         message: rateLimited
-          ? `Synced ${newListings.length} vehicles across ${totalPagesFetched} pages before hitting HTTP 429 rate limit.`
-          : `Synced ${newListings.length} Japanese dealer vehicles across ${totalPagesFetched} pages (Carsensor: ${sourceCounts.carsensor}, Goo-net: ${sourceCounts.goonet}, Goo-net Exchange: ${sourceCounts.goonet_exchange}).`,
+          ? `Synced ${totalPagesFetched} pages across ${refreshedSlugs.size} dealer sources before HTTP 429. Preserved all ${mergedListings.length} cached vehicles across ${activeDealerCount} dealers.`
+          : `Synced ${mergedListings.length} vehicles across ${activeDealerCount} Japanese & international dealer sources (${totalPagesFetched} pages).`,
         finishedAt: new Date().toISOString(),
       };
       saveCacheToDisk(cache);
+
       return {
         ok: true,
         rateLimited,
         pagesFetched: totalPagesFetched,
-        listingsStored: newListings.length,
+        listingsStored: mergedListings.length,
         requestsUsedToday: cache.dailyBudget.requestsUsed,
         dailyLimit: DAILY_HARD_REQUEST_LIMIT,
+        rateLimitResetAt: cache.rateLimitResetAt || null,
         message: cache.lastSyncSummary.message,
       };
     }
 
-    // If 429 or upstream failure happened before any items were retrieved, preserve old cache!
+    // No new pages fetched (e.g. already at 429): keep existing cache 100% untouched!
     cache.lastSyncSummary = {
       status: rateLimited ? 'partial_rate_limited' : 'error',
       pagesFetched: totalPagesFetched,
       listingsStored: cache.listings.length,
       rateLimited,
       message: rateLimited
-        ? 'Carapis returned HTTP 429 (rate_limit_exceeded). Existing cached listings were preserved.'
-        : 'Carapis sync returned 0 listings. Existing cached listings were preserved.',
+        ? cache.rateLimitResetAt
+          ? `Carapis daily free quota (100 req/day) reached. Existing ${cache.listings.length} cached vehicles preserved; auto-sync scheduled at ${new Date(cache.rateLimitResetAt).toLocaleTimeString()}.`
+          : `Carapis returned HTTP 429 (rate_limit_exceeded). Existing ${cache.listings.length} cached vehicles preserved.`
+        : `Carapis sync returned 0 new listings. Existing ${cache.listings.length} cached vehicles preserved.`,
       finishedAt: new Date().toISOString(),
     };
     saveCacheToDisk(cache);
@@ -831,6 +1167,7 @@ export async function syncCarapisDealerStock(options?: {
       listingsStored: cache.listings.length,
       requestsUsedToday: cache.dailyBudget.requestsUsed,
       dailyLimit: DAILY_HARD_REQUEST_LIMIT,
+      rateLimitResetAt: cache.rateLimitResetAt || null,
       message: cache.lastSyncSummary.message,
     };
   } finally {
@@ -839,7 +1176,7 @@ export async function syncCarapisDealerStock(options?: {
 }
 
 /**
- * Returns ONLY the cached, sanitized listings from disk/memory.
+ * Returns ONLY the cached, sanitized listings + full multi-dealer catalog from disk/memory.
  * NEVER triggers an upstream Carapis request on browser page visits.
  */
 export function getCachedCarapisListings(): {
@@ -847,22 +1184,32 @@ export function getCachedCarapisListings(): {
   configured: boolean;
   listings: CarapisPublicListing[];
   totalCached: number;
-  sourceCounts: Record<CarapisSourceSlug, number>;
+  sourceCounts: Record<string, number>;
+  availableSources: CarapisSourceMeta[];
   lastSyncedAt: string | null;
   nextSyncAt: string | null;
+  rateLimitResetAt: string | null;
   requestsUsedToday: number;
   dailyLimit: number;
   syncStatus: CarapisCacheFile['lastSyncSummary'];
 } {
   const cache = loadCacheFromDisk();
+  const registry = getMergedSourceRegistry(cache.discoveredSources);
+  const availableSources: CarapisSourceMeta[] = registry.map((s) => ({
+    ...s,
+    cachedCount: cache.sourceCounts[s.slug] || 0,
+  }));
+
   return {
     ok: true,
     configured: Boolean(getApiKey()),
     listings: cache.listings,
     totalCached: cache.listings.length,
     sourceCounts: cache.sourceCounts,
+    availableSources,
     lastSyncedAt: cache.lastSyncedAt,
     nextSyncAt: cache.nextSyncAt,
+    rateLimitResetAt: cache.rateLimitResetAt || null,
     requestsUsedToday: cache.dailyBudget.requestsUsed,
     dailyLimit: cache.dailyBudget.hardLimit,
     syncStatus: cache.lastSyncSummary,
@@ -870,8 +1217,8 @@ export function getCachedCarapisListings(): {
 }
 
 /**
- * Starts the daily Carapis background sync scheduler (runs once on boot if cache is
- * missing or >24h old, then once every 24 hours).
+ * Starts the daily Carapis background sync scheduler (and schedules auto-resume if a 429
+ * reset timestamp is stored on disk).
  */
 export function startCarapisDailyScheduler(): void {
   if (schedulerStarted) return;
@@ -881,25 +1228,36 @@ export function startCarapisDailyScheduler(): void {
   const apiKey = getApiKey();
 
   if (apiKey) {
-    const ageMs = cache.lastSyncedAt ? Date.now() - Date.parse(cache.lastSyncedAt) : Infinity;
-    if (cache.listings.length === 0 || Number.isNaN(ageMs) || ageMs >= SYNC_INTERVAL_MS) {
-      // Run non-blocking on startup so Express binds port 3000 immediately
-      setTimeout(() => {
-        void syncCarapisDealerStock({ force: false }).then((res) => {
-          console.log(`[Carapis] Startup sync: ${res.message}`);
-        });
-      }, 2500).unref();
+    if (cache.rateLimitResetAt && Date.parse(cache.rateLimitResetAt) > Date.now()) {
+      scheduleResumeAfterRateLimit(cache.rateLimitResetAt);
+      console.log(
+        `[Carapis] Serving ${cache.listings.length} cached vehicles; auto-sync scheduled after quota reset at ${cache.rateLimitResetAt}.`
+      );
+    } else {
+      const ageMs = cache.lastSyncedAt ? Date.now() - Date.parse(cache.lastSyncedAt) : Infinity;
+      const needsBackfill =
+        cache.listings.length === 0 ||
+        Number.isNaN(ageMs) ||
+        ageMs >= SYNC_INTERVAL_MS ||
+        Boolean(cache.lastSyncSummary?.rateLimited);
+      if (needsBackfill) {
+        setTimeout(() => {
+          void syncCarapisDealerStock({ force: false }).then((res) => {
+            console.log(`[Carapis] Startup multi-dealer sync: ${res.message}`);
+          });
+        }, 2500).unref();
+      }
     }
   } else {
     console.log(
-      `[Carapis] Serving ${cache.listings.length} cached Japanese dealer vehicles (CARAPIS_API_KEY not set in env).`
+      `[Carapis] Serving ${cache.listings.length} cached Japanese & global dealer vehicles (CARAPIS_API_KEY not set in env).`
     );
   }
 
   const timer = setInterval(() => {
     void syncCarapisDealerStock({ force: false }).then((res) => {
       if (!res.skipped) {
-        console.log(`[Carapis] Daily scheduled sync: ${res.message}`);
+        console.log(`[Carapis] Daily scheduled multi-dealer sync: ${res.message}`);
       }
     });
   }, SYNC_INTERVAL_MS);
@@ -908,7 +1266,7 @@ export function startCarapisDailyScheduler(): void {
 
 /**
  * Records a Dealer Stock inquiry on the server and dispatches an email notification
- * if RESEND_API_KEY / INQUIRY_WEBHOOK_URL is configured in server environment variables.
+ * if RESEND_API_KEY is configured in server environment variables.
  */
 export async function recordAndNotifyCarapisInquiry(
   payload: CarapisInquiryPayload
@@ -934,7 +1292,6 @@ export async function recordAndNotifyCarapisInquiry(
     trackingCode: payload.trackingCode || '',
   };
 
-  // Persist server-side backup log in data/carapis-inquiries.json
   try {
     ensureDataDir();
     let existing: unknown[] = [];
@@ -956,7 +1313,7 @@ export async function recordAndNotifyCarapisInquiry(
   if (resendKey) {
     try {
       const emailBody = [
-        `New Japanese Dealer Stock Inquiry (${inquiryId})`,
+        `New Dealer Stock Inquiry (${inquiryId})`,
         ``,
         `Vehicle Details:`,
         `- Car ID: ${record.carId}`,

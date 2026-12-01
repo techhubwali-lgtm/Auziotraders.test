@@ -360,7 +360,7 @@ export function DashboardHealthInsights({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <Globe className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Website Performance & Public Storefront
                 </h3>
@@ -373,7 +373,7 @@ export function DashboardHealthInsights({
               <button
                 type="button"
                 onClick={() => onNavigateSection('cms')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
               >
                 Manage Website CMS <ExternalLink className="w-3.5 h-3.5" />
               </button>
@@ -420,7 +420,7 @@ export function DashboardHealthInsights({
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
               <div className="text-[10px] font-bold uppercase text-slate-500">Pending Reviews</div>
-              <div className="text-xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1">
+              <div className="text-xl font-bold text-[#c8102e] dark:text-red-400 tabular-nums mt-1">
                 {websiteStats.pendingTestimonials}
               </div>
             </div>
@@ -451,7 +451,7 @@ export function DashboardHealthInsights({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                    <Sparkles className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                     <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                       AI Executive Business Insights
                     </h3>
@@ -464,7 +464,7 @@ export function DashboardHealthInsights({
                   type="button"
                   disabled={aiLoading}
                   onClick={() => void generateExecutiveAiInsights()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
                 >
                   <Bot className={`w-3.5 h-3.5 ${aiLoading ? 'animate-pulse' : ''}`} />
                   {aiLoading ? 'Analyzing...' : aiBriefing ? 'Refresh Briefing' : 'Generate Briefing'}
@@ -503,8 +503,8 @@ export function DashboardHealthInsights({
               )}
 
               {aiBriefing ? (
-                <div className="p-3.5 rounded-xl border border-amber-200/70 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1.5">
+                <div className="p-3.5 rounded-xl border border-red-200/70 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#c8102e] dark:text-red-400 mb-1.5">
                     AI Recommendations & Synthesis · Generated {aiGeneratedAt}
                   </div>
                   {aiBriefing}
@@ -520,7 +520,7 @@ export function DashboardHealthInsights({
               <button
                 type="button"
                 onClick={() => onNavigateSection('ai')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
               >
                 Open Full AI Operations Assistant <ExternalLink className="w-3 h-3" />
               </button>
@@ -534,7 +534,7 @@ export function DashboardHealthInsights({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <Activity className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                   <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                     API & System Health Monitor
                   </h3>
@@ -579,7 +579,7 @@ export function DashboardHealthInsights({
                           isHealthy
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : isDegraded
-                            ? 'text-amber-500'
+                            ? 'text-red-500'
                             : 'text-rose-500'
                         }`}
                       />
@@ -589,7 +589,7 @@ export function DashboardHealthInsights({
                           {isHealthy ? (
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                           ) : (
-                            <WifiOff className="w-3.5 h-3.5 text-amber-500" />
+                            <WifiOff className="w-3.5 h-3.5 text-red-500" />
                           )}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate">{svc.detail}</div>
@@ -624,7 +624,7 @@ export function DashboardHealthInsights({
                   (integrationConfig.errorLogs || []).slice(0, 15).map((log) => (
                     <div key={log.id} className="flex gap-2">
                       <span className="text-slate-500 shrink-0">{log.timestamp.slice(0, 19)}</span>
-                      <span className="text-amber-400 uppercase shrink-0">[{log.provider}]</span>
+                      <span className="text-red-400 uppercase shrink-0">[{log.provider}]</span>
                       <span className="truncate">{log.message}</span>
                     </div>
                   ))
@@ -643,7 +643,7 @@ export function DashboardHealthInsights({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <History className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Recent Activity & Immutable Audit Trail ({auditLogs.length})
                 </h3>
@@ -707,7 +707,7 @@ export function DashboardHealthInsights({
                           <div className="font-semibold text-slate-900 dark:text-white">{log.actorEmail}</div>
                           <div className="text-[10px] uppercase font-mono text-slate-500">{log.actorRole}</div>
                         </td>
-                        <td className="px-3 py-2 font-mono font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                        <td className="px-3 py-2 font-mono font-semibold text-[#c8102e] dark:text-red-400 whitespace-nowrap">
                           {log.action}
                         </td>
                         <td className="px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">

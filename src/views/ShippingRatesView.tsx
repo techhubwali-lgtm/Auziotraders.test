@@ -63,15 +63,15 @@ export function ShippingRatesView({
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#dce6f4] pb-6">
         <div className="space-y-1.5">
-          <div className="text-xs font-mono font-semibold text-amber-700 uppercase tracking-wider">
+          <div className="text-xs font-mono font-bold text-[#c8102e] uppercase tracking-wider">
             Global Maritime Freight &amp; Inspection Directory
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0c0f16] tracking-tight">
             Shipping Rates &amp; Discharge Ports (14 Countries)
           </h1>
-          <p className="text-sm text-slate-600 max-w-2xl">
+          <p className="text-sm text-[#4a6280] max-w-2xl">
             Compare Ro-Ro per-m³ rates, dedicated 20ft/40ft container tariffs, mandatory JEVIC/QISJ
             pre-export inspection fees, and estimated transit windows from Yokohama, Nagoya, Kobe,
             and Osaka.
@@ -81,23 +81,23 @@ export function ShippingRatesView({
         <button
           type="button"
           onClick={onOpenWorkflowStatus}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer self-start md:self-auto"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#0c3c78] bg-white border border-[#c7d9f5] hover:bg-[#edf4ff] rounded-xl cursor-pointer self-start md:self-auto shadow-2xs"
         >
-          <Info className="w-4 h-4 text-amber-600" />
+          <Info className="w-4 h-4 text-[#c8102e]" />
           Carrier Schedule Disclaimer
         </button>
       </div>
 
       {/* Interactive Landed CIF Simulator for Active Port */}
-      <div className="bg-slate-950 text-white rounded-xl p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      <div className="bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white rounded-2xl p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center shadow-md border border-[#1d54a0]">
         <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center gap-2 text-xs font-mono text-amber-400">
+          <div className="flex items-center gap-2 text-xs font-mono font-bold text-red-300">
             <Ship className="w-4 h-4" />
             <span>ACTIVE PORT CIF SIMULATOR — {activeEstimate.port.name.toUpperCase()}, {activeEstimate.port.country.toUpperCase()}</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Sample FOB (USD)</label>
+              <label className="block text-[11px] text-sky-200 mb-1">Sample FOB (USD)</label>
               <input
                 type="number"
                 min={1000}
@@ -105,11 +105,11 @@ export function ShippingRatesView({
                 step={500}
                 value={sampleFobUsd}
                 onChange={(e) => setSampleFobUsd(Math.max(1000, Number(e.target.value)))}
-                className="w-full px-3 py-2 text-sm font-mono bg-slate-900 border border-slate-700 rounded-lg text-white"
+                className="w-full px-3 py-2 text-sm font-mono bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+              <label className="block text-[11px] text-sky-200 mb-1">
                 Vehicle Volume (m³)
               </label>
               <input
@@ -119,15 +119,15 @@ export function ShippingRatesView({
                 step={0.5}
                 value={sampleVolumeM3}
                 onChange={(e) => setSampleVolumeM3(Math.max(8, Number(e.target.value)))}
-                className="w-full px-3 py-2 text-sm font-mono bg-slate-900 border border-slate-700 rounded-lg text-white"
+                className="w-full px-3 py-2 text-sm font-mono bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Freight Method</label>
+              <label className="block text-[11px] text-sky-200 mb-1">Freight Method</label>
               <select
                 value={shippingMethod}
                 onChange={(e) => setShippingMethod(e.target.value as ShippingMethod)}
-                className="w-full px-3 py-2 text-sm bg-slate-900 border border-slate-700 rounded-lg text-white"
+                className="w-full px-3 py-2 text-sm bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
               >
                 <option value="roro">Ro-Ro Vessel</option>
                 <option value="container_20ft">20ft Container</option>
@@ -135,44 +135,44 @@ export function ShippingRatesView({
               </select>
             </div>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-sky-100 cursor-pointer">
             <input
               type="checkbox"
               checked={includeInsurance}
               onChange={(e) => setIncludeInsurance(e.target.checked)}
-              className="accent-amber-500"
+              className="accent-[#c8102e]"
             />
             Include All-Risk Marine Transit Insurance (1.5% of FOB + Freight)
           </label>
         </div>
 
-        <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-2.5 text-xs">
-          <div className="flex justify-between text-slate-300">
+        <div className="lg:col-span-5 bg-[#090b10]/75 border border-white/15 rounded-xl p-5 space-y-2.5 text-xs">
+          <div className="flex justify-between text-sky-100">
             <span>Vehicle FOB</span>
             <span className="font-mono tabular-nums">{fmt(activeEstimate.fobUsd)}</span>
           </div>
-          <div className="flex justify-between text-slate-300">
+          <div className="flex justify-between text-sky-100">
             <span>Ocean Freight ({shippingMethod.replace('_', ' ')})</span>
             <span className="font-mono tabular-nums">{fmt(activeEstimate.freightUsd)}</span>
           </div>
-          <div className="flex justify-between text-slate-300">
+          <div className="flex justify-between text-sky-100">
             <span className="truncate pr-2">{activeEstimate.inspectionLabel}</span>
             <span className="font-mono tabular-nums shrink-0">{fmt(activeEstimate.inspectionUsd)}</span>
           </div>
-          <div className="flex justify-between text-slate-300">
+          <div className="flex justify-between text-sky-100">
             <span>Marine Insurance</span>
             <span className="font-mono tabular-nums">
               {includeInsurance ? fmt(activeEstimate.insuranceUsd) : 'Declined'}
             </span>
           </div>
-          <div className="pt-2.5 border-t border-slate-700 flex items-baseline justify-between">
+          <div className="pt-2.5 border-t border-white/15 flex items-baseline justify-between">
             <div>
               <div className="text-xs font-bold text-white">Estimated Landed CIF</div>
-              <div className="text-[11px] font-mono text-slate-400">
+              <div className="text-[11px] font-mono text-sky-200/80">
                 Est. Transit: {activeEstimate.transitDaysRange}
               </div>
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-amber-400">
+            <div className="text-xl font-bold font-mono tabular-nums text-red-300">
               {fmt(activeEstimate.totalCifUsd)}
             </div>
           </div>
@@ -185,10 +185,10 @@ export function ShippingRatesView({
           <button
             type="button"
             onClick={() => setRegionFilter('ALL')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl cursor-pointer transition-colors ${
               regionFilter === 'ALL'
-                ? 'bg-slate-950 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white shadow-2xs'
+                : 'bg-white border border-[#dce6f4] text-[#1e3554] hover:border-[#1557c0]'
             }`}
           >
             All Regions ({GLOBAL_PORTS.length})
@@ -198,10 +198,10 @@ export function ShippingRatesView({
               key={region}
               type="button"
               onClick={() => setRegionFilter(region)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+              className={`px-3.5 py-1.5 text-xs font-bold rounded-xl cursor-pointer transition-colors ${
                 regionFilter === region
-                  ? 'bg-slate-950 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white shadow-2xs'
+                  : 'bg-white border border-[#dce6f4] text-[#1e3554] hover:border-[#1557c0]'
               }`}
             >
               {region}
@@ -210,23 +210,23 @@ export function ShippingRatesView({
         </div>
 
         <div className="relative w-full md:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#5b7db1] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by country, port, inspection..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+            className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#cddcf0] rounded-xl focus:outline-none focus:border-[#1557c0]"
           />
         </div>
       </div>
 
       {/* Searchable Ports & Tariffs Directory */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+      <div className="bg-white border border-[#dce6f4] rounded-2xl overflow-hidden shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)]">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+              <tr className="bg-[#f2f7fe] border-b border-[#dce6f4] text-[#1e3554] font-bold">
                 <th className="py-3.5 px-4">Country &amp; Discharge Port</th>
                 <th className="py-3.5 px-4">Region</th>
                 <th className="py-3.5 px-4 text-right">Ro-Ro / m³</th>
@@ -237,16 +237,16 @@ export function ShippingRatesView({
                 <th className="py-3.5 px-4 text-right">Portal CIF Port</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-[#eef3fa]">
               {filteredPorts.map((port) => {
                 const isSelected = port.id === selectedPortId;
                 return (
                   <tr
                     key={port.id}
-                    className={isSelected ? 'bg-amber-50/60' : 'hover:bg-slate-50'}
+                    className={isSelected ? 'bg-[#e8f1fd]/60' : 'hover:bg-[#f6f9fe]'}
                   >
                     <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-950">
+                      <div className="font-bold text-[#0c0f16]">
                         {port.country} — {port.name}
                       </div>
                       {port.corridorNote && (
@@ -286,7 +286,7 @@ export function ShippingRatesView({
                         <button
                           type="button"
                           onClick={() => onSelectPort(port.id)}
-                          className="px-3 py-1.5 text-[11px] font-semibold text-slate-900 bg-white border border-slate-300 hover:border-amber-600 hover:text-amber-800 rounded-lg cursor-pointer transition-colors"
+                          className="px-3 py-1.5 text-[11px] font-semibold text-slate-900 bg-white border border-slate-300 hover:border-[#c8102e] hover:text-red-800 rounded-lg cursor-pointer transition-colors"
                         >
                           Set as My Port
                         </button>

@@ -444,16 +444,16 @@ export function OrderTrackerView({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-20 space-y-8">
       {/* Unified Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#dce6f4] pb-6">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-amber-700 font-semibold">
+          <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#c8102e] font-bold">
             <Radio className="w-3.5 h-3.5" />
             Export Orders &amp; Live Global Maritime AIS
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-950">Track</h1>
-          <p className="text-sm text-slate-600 max-w-2xl">
+          <h1 className="text-3xl font-extrabold tracking-tight text-[#0c0f16]">Track</h1>
+          <p className="text-sm text-[#4a6280] max-w-2xl">
             Enter an <strong>Export Order Code</strong> (
-            <span className="font-mono text-slate-900">AUZ-2026-XXXXXX</span>), a{' '}
+            <span className="font-mono text-[#0c0f16]">AUZ-2026-XXXXXX</span>), a{' '}
             <strong>7-digit IMO number</strong>, a <strong>9-digit MMSI number</strong>, or a{' '}
             <strong>Vessel Name</strong> to follow your 14-stage export pipeline and live satellite
             vessel position in one place.
@@ -464,7 +464,7 @@ export function OrderTrackerView({
           type="button"
           onClick={handleRefresh}
           disabled={refreshing}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-60 self-start md:self-auto"
+          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-[#0c3c78] bg-white border border-[#c7d9f5] hover:bg-[#edf4ff] rounded-xl cursor-pointer disabled:opacity-60 self-start md:self-auto shadow-2xs"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           Refresh Live Position
@@ -472,19 +472,19 @@ export function OrderTrackerView({
       </div>
 
       {/* Unified Search Bar (Order Code OR Vessel IMO / MMSI / Name) */}
-      <div className="bg-slate-950 text-white rounded-xl p-5 border border-slate-800 space-y-3.5">
+      <div className="bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white rounded-2xl p-5 border border-[#1d54a0] shadow-md space-y-3.5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <div className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+            <div className="text-xs font-bold text-red-300 uppercase tracking-wider flex items-center gap-1.5">
               <Search className="w-3.5 h-3.5" />
               Track by Export Order Code or Vessel Number (IMO / MMSI / Ship Name)
             </div>
-            <p className="text-xs text-slate-300 mt-0.5">
+            <p className="text-xs text-sky-100/85 mt-0.5">
               Automatically detects export orders, Bills of Lading, and active Ro-Ro or container
               ships on the live satellite map below.
             </p>
           </div>
-          <span className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border bg-emerald-950 text-emerald-300 border-emerald-800">
+          <span className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border bg-emerald-950/70 text-emerald-300 border-emerald-700/70">
             {aisStatus?.connected
               ? `AISSTREAM LIVE · ${aisStatus.subscribedMmsis.length} MMSI`
               : 'LIVE GLOBAL AIS READY'}
@@ -493,20 +493,20 @@ export function OrderTrackerView({
 
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
-            <Ship className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Ship className="w-4 h-4 text-sky-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               maxLength={60}
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               placeholder="Order code (AUZ-2026-...), IMO (9700524), MMSI (265012000), or Vessel Name..."
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono bg-slate-900 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono bg-[#090b10]/75 border border-white/20 rounded-xl text-white placeholder:text-sky-200/50 focus:outline-none focus:border-blue-400"
             />
           </div>
           <button
             type="submit"
             disabled={loading || queryInput.trim().length < 2}
-            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer disabled:opacity-60 shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs cursor-pointer disabled:opacity-60 shrink-0"
           >
             {loading ? (
               <>
@@ -534,7 +534,7 @@ export function OrderTrackerView({
                 setQueryInput(ex.query);
                 void runUnifiedLookup(ex.query);
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 font-mono transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-red-300 font-mono transition-colors cursor-pointer disabled:opacity-50"
             >
               <Ship className="w-3 h-3" />
               {ex.label}
@@ -575,10 +575,10 @@ export function OrderTrackerView({
                     setQueryInput(target);
                     void runUnifiedLookup(target);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-amber-500/20 border border-slate-700 hover:border-amber-500 text-left text-[11px] transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-[#c8102e]/20 border border-slate-700 hover:border-[#c8102e] text-left text-[11px] transition-colors cursor-pointer"
                 >
                   <span className="font-bold text-white">{c.name}</span>
-                  {c.imo && <span className="text-amber-400 font-mono ml-1.5">IMO {c.imo}</span>}
+                  {c.imo && <span className="text-red-400 font-mono ml-1.5">IMO {c.imo}</span>}
                   {c.vesselType && <span className="text-slate-400 ml-1.5">· {c.vesselType}</span>}
                 </button>
               ))}
@@ -592,7 +592,7 @@ export function OrderTrackerView({
               lookupNotice.ok
                 ? lookupNotice.vessel?.latitude !== null
                   ? 'bg-emerald-950/70 border-emerald-700 text-emerald-200'
-                  : 'bg-amber-950/70 border-amber-700 text-amber-200'
+                  : 'bg-amber-950/70 border-red-700 text-red-200'
                 : 'bg-red-950/70 border-red-700 text-red-200'
             }`}
           >
@@ -627,7 +627,7 @@ export function OrderTrackerView({
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
           <div className="px-6 py-5 bg-slate-950 text-white flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="text-xs font-mono text-amber-400">{record.trackingCode}</div>
+              <div className="text-xs font-mono text-red-400">{record.trackingCode}</div>
               <h2 className="text-lg font-bold mt-0.5">{record.vehicleTitle}</h2>
               <div className="text-xs text-slate-300 font-mono mt-1">
                 Stock {record.vehicleStockCode} · Destination: {record.destinationPortName}
@@ -678,7 +678,7 @@ export function OrderTrackerView({
                   <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                     14-Stage Export Trade Pipeline
                   </h3>
-                  <span className="text-xs font-mono font-semibold text-amber-800">
+                  <span className="text-xs font-mono font-semibold text-red-800">
                     Stage {activeTradeIdx + 1} of 14:{' '}
                     {TRADE_MILESTONE_META[record.milestone as TradeOrderMilestone].label}
                   </span>
@@ -693,7 +693,7 @@ export function OrderTrackerView({
                         key={step}
                         className={`p-2.5 rounded-lg border text-xs ${
                           isCurrent
-                            ? 'bg-amber-50 border-amber-500 text-amber-950 font-semibold'
+                            ? 'bg-red-50 border-[#c8102e] text-red-950 font-semibold'
                             : isCompleted
                               ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
                               : 'bg-white border-slate-200 text-slate-400'
@@ -702,7 +702,7 @@ export function OrderTrackerView({
                         <div className="flex items-center justify-between text-[10px] font-mono mb-1">
                           <span>{String(index + 1).padStart(2, '0')}</span>
                           {isCompleted && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />}
-                          {isCurrent && <Clock className="w-3.5 h-3.5 text-amber-700" />}
+                          {isCurrent && <Clock className="w-3.5 h-3.5 text-[#c8102e]" />}
                         </div>
                         <div className="leading-snug">{meta.shortLabel}</div>
                       </div>
@@ -725,7 +725,7 @@ export function OrderTrackerView({
                         key={step}
                         className={`flex items-start gap-3.5 p-3 rounded-lg border ${
                           isCurrent
-                            ? 'bg-amber-50/70 border-amber-300'
+                            ? 'bg-red-50/70 border-red-300'
                             : isCompleted
                               ? 'bg-slate-50 border-slate-200'
                               : 'bg-white border-slate-100 opacity-65'
@@ -735,7 +735,7 @@ export function OrderTrackerView({
                           {isCompleted ? (
                             <CheckCircle2 className="w-5 h-5 text-emerald-700" />
                           ) : isCurrent ? (
-                            <Clock className="w-5 h-5 text-amber-700" />
+                            <Clock className="w-5 h-5 text-[#c8102e]" />
                           ) : (
                             <span className="w-5 h-5 rounded-full border-2 border-slate-300 inline-flex items-center justify-center text-[10px] font-mono text-slate-500">
                               {index + 1}
@@ -765,11 +765,11 @@ export function OrderTrackerView({
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
-                    <Anchor className="w-4 h-4 text-amber-700" />
+                    <Anchor className="w-4 h-4 text-[#c8102e]" />
                     <span>Vessel &amp; Sailing Schedule</span>
                   </div>
                   {resolvingOrderVessel && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-700">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#c8102e]">
                       <Loader2 className="w-3 h-3 animate-spin" />
                       Locating on map...
                     </span>
@@ -816,14 +816,14 @@ export function OrderTrackerView({
               value={rosterFilter}
               onChange={(e) => setRosterFilter(e.target.value)}
               placeholder="Filter vessels by name, IMO, MMSI, port, order..."
-              className="w-full pl-9 pr-3 py-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+              className="w-full pl-9 pr-3 py-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
             />
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-900">
               <span className="flex items-center gap-1.5">
-                <Ship className="w-4 h-4 text-amber-600" />
+                <Ship className="w-4 h-4 text-[#c8102e]" />
                 Tracked Vessels ({filteredVessels.length})
               </span>
               <span className="text-[10px] font-mono text-emerald-700 font-semibold">
@@ -849,7 +849,7 @@ export function OrderTrackerView({
                     freshness.status === 'live'
                       ? 'bg-emerald-500'
                       : freshness.status === 'stale'
-                        ? 'bg-amber-500'
+                        ? 'bg-[#c8102e]'
                         : freshness.status === 'outdated'
                           ? 'bg-red-500'
                           : freshness.status === 'manual_only'
@@ -884,7 +884,7 @@ export function OrderTrackerView({
                       </div>
                       <div
                         className={`text-[11px] font-mono ${
-                          isSelected ? 'text-amber-400' : 'text-slate-500'
+                          isSelected ? 'text-red-400' : 'text-slate-500'
                         }`}
                       >
                         {v.imo ? `IMO ${v.imo}` : ''}
@@ -916,7 +916,7 @@ export function OrderTrackerView({
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
-                  <div className="text-xs font-mono text-amber-700 font-semibold">
+                  <div className="text-xs font-mono text-[#c8102e] font-semibold">
                     {activeVessel.imo ? `IMO ${activeVessel.imo}` : ''}
                     {activeVessel.imo && activeVessel.mmsi ? ' · ' : ''}
                     {activeVessel.mmsi ? `MMSI ${activeVessel.mmsi}` : ''}
@@ -944,7 +944,7 @@ export function OrderTrackerView({
                           setSavingToFleet(false);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-60"
                     >
                       {savingToFleet ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -961,7 +961,7 @@ export function OrderTrackerView({
                         : activeFreshness.status === 'outdated'
                           ? 'bg-red-50 text-red-900 border-red-200'
                           : activeFreshness.status === 'stale'
-                            ? 'bg-amber-50 text-amber-900 border-amber-200'
+                            ? 'bg-red-50 text-red-900 border-red-200'
                             : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
@@ -976,8 +976,8 @@ export function OrderTrackerView({
               </div>
 
               {(activeFreshness.status === 'outdated' || activeFreshness.status === 'stale') && (
-                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-950 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-[#c8102e] shrink-0 mt-0.5" />
                   <div>
                     <strong>Delayed AIS Position Notice:</strong> The last automated AIS broadcast
                     for {activeVessel.name} was received on{' '}
@@ -991,7 +991,7 @@ export function OrderTrackerView({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
                   <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Gauge className="w-3 h-3 text-amber-600" />
+                    <Gauge className="w-3 h-3 text-[#c8102e]" />
                     Speed (SOG)
                   </div>
                   <div className="font-mono font-bold text-slate-950 text-sm mt-1">
@@ -1003,7 +1003,7 @@ export function OrderTrackerView({
 
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
                   <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Compass className="w-3 h-3 text-amber-600" />
+                    <Compass className="w-3 h-3 text-[#c8102e]" />
                     Course / Heading
                   </div>
                   <div className="font-mono font-bold text-slate-950 text-sm mt-1">
@@ -1018,7 +1018,7 @@ export function OrderTrackerView({
 
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
                   <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Navigation className="w-3 h-3 text-amber-600" />
+                    <Navigation className="w-3 h-3 text-[#c8102e]" />
                     AIS Destination
                   </div>
                   <div
@@ -1031,7 +1031,7 @@ export function OrderTrackerView({
 
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
                   <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-amber-600" />
+                    <Clock className="w-3 h-3 text-[#c8102e]" />
                     Reported ETA
                   </div>
                   <div className="font-mono font-bold text-slate-950 text-sm mt-1">
@@ -1043,7 +1043,7 @@ export function OrderTrackerView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
                   <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-amber-600" />
+                    <MapPin className="w-3 h-3 text-[#c8102e]" />
                     Live Coordinates &amp; Navigation Status
                   </div>
                   <div className="font-mono text-slate-900 font-semibold">
@@ -1099,9 +1099,9 @@ export function OrderTrackerView({
                           void runUnifiedLookup(ord.trackingCode);
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-slate-100 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-slate-900 rounded-lg font-mono cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-slate-100 hover:bg-red-50 border border-slate-200 hover:border-red-300 text-slate-900 rounded-lg font-mono cursor-pointer transition-colors"
                       >
-                        <span className="font-semibold text-amber-800">{ord.trackingCode}</span>
+                        <span className="font-semibold text-red-800">{ord.trackingCode}</span>
                         <span>· {ord.vehicleTitle}</span>
                       </button>
                     ))}
@@ -1122,7 +1122,7 @@ export function OrderTrackerView({
             href="https://aisstream.io/"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-slate-900 font-semibold underline hover:text-amber-700"
+            className="text-slate-900 font-semibold underline hover:text-[#a30d25]"
           >
             AISStream
           </a>{' '}
@@ -1131,7 +1131,7 @@ export function OrderTrackerView({
             href="https://mapsplatform.google.com/?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-slate-900 font-semibold underline hover:text-amber-700"
+            className="text-slate-900 font-semibold underline hover:text-[#a30d25]"
           >
             Google Maps Platform
           </a>{' '}

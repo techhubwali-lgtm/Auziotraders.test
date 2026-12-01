@@ -225,15 +225,14 @@ export function UniversalLoginModal({
     >
       <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden my-8">
         {/* Clean Brand Bar */}
-        <div className="px-6 pt-5 pb-3 flex items-center justify-between border-b border-slate-100">
+        <div className="px-6 pt-4 pb-3 flex items-center justify-between border-b border-slate-100">
           <div className="flex items-center gap-2.5">
-            <img
-              src={OFFICIAL_LOGO_URL}
-              alt="Auzio Traders"
-              className="w-8 h-8 rounded-full object-cover bg-white ring-1 ring-slate-200"
-            />
-            <span className="text-xs font-extrabold tracking-wider uppercase text-slate-900">
-              Auzio Traders
+            <span className="h-10 w-[96px] flex items-center justify-center overflow-hidden">
+              <img
+                src={OFFICIAL_LOGO_URL}
+                alt="Auzio Traders"
+                className="w-[92px] max-w-none h-auto object-contain"
+              />
             </span>
           </div>
           <button
@@ -281,7 +280,7 @@ export function UniversalLoginModal({
                 >
                   Complete Profile
                 </h2>
-                <div className="w-8 h-0.5 bg-amber-500 rounded-full mt-1" />
+                <div className="w-8 h-0.5 bg-[#c8102e] rounded-full mt-1" />
                 <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
                   Signed in as <strong className="text-slate-900">{currentEmail}</strong>. Confirm
                   your details below to activate your account.
@@ -294,11 +293,11 @@ export function UniversalLoginModal({
                   onClick={() => setAccountType('customer')}
                   className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                     accountType === 'customer'
-                      ? 'border-amber-500 bg-amber-50 text-slate-950'
+                      ? 'border-[#c8102e] bg-red-50 text-slate-950'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  <User className="w-3.5 h-3.5 text-amber-600" />
+                  <User className="w-3.5 h-3.5 text-[#c8102e]" />
                   Individual Buyer
                 </button>
                 <button
@@ -306,11 +305,11 @@ export function UniversalLoginModal({
                   onClick={() => setAccountType('dealer')}
                   className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                     accountType === 'dealer'
-                      ? 'border-amber-500 bg-amber-50 text-slate-950'
+                      ? 'border-[#c8102e] bg-red-50 text-slate-950'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  <Building2 className="w-3.5 h-3.5 text-amber-600" />
+                  <Building2 className="w-3.5 h-3.5 text-[#c8102e]" />
                   Dealer / Wholesale
                 </button>
               </div>
@@ -324,7 +323,7 @@ export function UniversalLoginModal({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Your full name"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
                   />
                 </div>
                 <div>
@@ -337,7 +336,7 @@ export function UniversalLoginModal({
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
                     placeholder="Company or showroom name"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
                   />
                 </div>
               </div>
@@ -350,7 +349,7 @@ export function UniversalLoginModal({
                   <select
                     value={countryCode}
                     onChange={(e) => handleCountryChange(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1557c0]"
                   >
                     {WORLD_COUNTRIES.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -364,7 +363,7 @@ export function UniversalLoginModal({
                   <select
                     value={portId}
                     onChange={(e) => setPortId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1557c0]"
                   >
                     {selectedCountry.ports.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -386,7 +385,7 @@ export function UniversalLoginModal({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+254 7XX XXX XXX"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
                   />
                 </div>
                 <div>
@@ -398,7 +397,7 @@ export function UniversalLoginModal({
                     value={consigneeAddress}
                     onChange={(e) => setConsigneeAddress(e.target.value)}
                     placeholder="City & Street"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
                   />
                 </div>
               </div>
@@ -422,7 +421,7 @@ export function UniversalLoginModal({
                 >
                   Registration
                 </h2>
-                <div className="w-7 h-0.5 bg-amber-500 rounded-full mt-1" />
+                <div className="w-7 h-0.5 bg-[#c8102e] rounded-full mt-1" />
               </div>
 
               <form onSubmit={handleRegisterSubmit} className="space-y-3.5" noValidate>
@@ -555,7 +554,7 @@ export function UniversalLoginModal({
                 <button
                   type="button"
                   onClick={() => switchTab('login')}
-                  className="font-semibold text-amber-600 hover:text-amber-700 hover:underline cursor-pointer"
+                  className="font-semibold text-[#c8102e] hover:text-[#a30d25] hover:underline cursor-pointer"
                 >
                   Login now
                 </button>
@@ -571,7 +570,7 @@ export function UniversalLoginModal({
                 >
                   Login
                 </h2>
-                <div className="w-7 h-0.5 bg-amber-500 rounded-full mt-1" />
+                <div className="w-7 h-0.5 bg-[#c8102e] rounded-full mt-1" />
                 <p className="text-xs text-slate-500 mt-2">
                   Sign in to open your assigned Auzio Traders dashboard automatically.
                 </p>
@@ -619,7 +618,7 @@ export function UniversalLoginModal({
                     type="button"
                     onClick={() => void handleForgotPassword()}
                     disabled={isSigningIn}
-                    className="text-xs font-medium text-amber-600 hover:text-amber-700 hover:underline cursor-pointer"
+                    className="text-xs font-medium text-[#c8102e] hover:text-[#a30d25] hover:underline cursor-pointer"
                   >
                     Forgot password?
                   </button>
@@ -674,7 +673,7 @@ export function UniversalLoginModal({
                 <button
                   type="button"
                   onClick={() => switchTab('signup')}
-                  className="font-semibold text-amber-600 hover:text-amber-700 hover:underline cursor-pointer"
+                  className="font-semibold text-[#c8102e] hover:text-[#a30d25] hover:underline cursor-pointer"
                 >
                   Register now
                 </button>

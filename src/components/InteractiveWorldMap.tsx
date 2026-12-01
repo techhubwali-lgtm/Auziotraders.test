@@ -336,7 +336,7 @@ function PortMarker({
           <span
             className={`mt-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold whitespace-nowrap shadow-md border ${
               isSelected
-                ? 'bg-amber-400 text-slate-950 border-amber-200'
+                ? 'bg-[#c8102e] text-white border-red-200'
                 : 'bg-slate-950/85 text-slate-100 border-white/20'
             }`}
           >
@@ -349,7 +349,7 @@ function PortMarker({
         <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onCloseInfo}>
           <div className="text-xs text-slate-900 space-y-1.5 p-0.5 min-w-[200px]">
             <div className="font-bold text-sm text-slate-950">{node.label}</div>
-            <div className="font-mono text-[11px] text-amber-800 font-semibold">
+            <div className="font-mono text-[11px] text-red-800 font-semibold">
               UN/LOCODE: {node.unLocode}
             </div>
             <div className="text-[11px] text-slate-700">
@@ -399,11 +399,11 @@ export function InteractiveWorldMap({
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-          <Anchor className="w-4 h-4 text-amber-400 shrink-0" />
+          <Anchor className="w-4 h-4 text-red-400 shrink-0" />
           <span>Japan Export Hubs (Yokohama · Nagoya · Kobe · Osaka · Hakata)</span>
         </div>
         <div className="flex items-center gap-3 text-[11px] text-slate-300 tabular-nums">
-          <span className="text-amber-400 font-semibold">{activeNode.label}</span>
+          <span className="text-red-400 font-semibold">{activeNode.label}</span>
           <span className="text-slate-600" aria-hidden="true">
             ·
           </span>
@@ -420,10 +420,10 @@ export function InteractiveWorldMap({
         {!GOOGLE_MAPS_API_KEY ? (
           <div className="w-full h-full flex items-center justify-center p-6 text-center text-white">
             <div className="max-w-md space-y-2">
-              <Layers className="w-8 h-8 text-amber-400 mx-auto" />
+              <Layers className="w-8 h-8 text-red-400 mx-auto" />
               <div className="text-sm font-bold">Google Maps API Key Required</div>
               <p className="text-xs text-slate-300">
-                Configure <span className="font-mono text-amber-300">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
+                Configure <span className="font-mono text-red-300">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
                 to display the live Google Satellite shipping network map.
               </p>
             </div>
@@ -462,13 +462,13 @@ export function InteractiveWorldMap({
               >
                 <div className="flex flex-col items-center -translate-y-1/2 select-none">
                   <div
-                    className="w-4 h-4 rounded-full bg-amber-400 border-2 border-white"
+                    className="w-4 h-4 rounded-full bg-red-500 border-2 border-white"
                     style={{
                       boxShadow:
                         '0 0 0 6px rgba(245,158,11,0.4), 0 2px 10px rgba(0,0,0,0.65)',
                     }}
                   />
-                  <span className="mt-1 px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-mono font-extrabold whitespace-nowrap shadow-md">
+                  <span className="mt-1 px-2 py-0.5 rounded bg-[#c8102e] text-white text-[10px] font-mono font-extrabold whitespace-nowrap shadow-md">
                     JAPAN (JPYOK)
                   </span>
                 </div>
@@ -501,7 +501,7 @@ export function InteractiveWorldMap({
                 onClick={() => setMapTypeId(id)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
                   active
-                    ? 'bg-amber-400 text-slate-950 shadow-xs'
+                    ? 'bg-[#c8102e] text-white shadow-xs'
                     : 'text-slate-200 hover:bg-white/10 hover:text-white'
                 }`}
               >
@@ -524,7 +524,7 @@ export function InteractiveWorldMap({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold bg-slate-950/85 backdrop-blur-md text-white border border-white/15 hover:bg-slate-900 rounded-lg shadow-lg cursor-pointer"
             title="Reset to global shipping network view"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+            <Maximize2 className="w-3.5 h-3.5 text-red-400" />
             World View
           </button>
         </div>
@@ -544,8 +544,8 @@ export function InteractiveWorldMap({
                 onClick={() => handleSelectPortNode(node)}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-amber-400 text-slate-950 border-amber-300'
-                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-amber-500/60 hover:text-white'
+                    ? 'bg-[#c8102e] text-white border-red-300'
+                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-[#c8102e]/60 hover:text-white'
                 }`}
               >
                 {node.shortLabel} ({node.unLocode})
@@ -556,7 +556,7 @@ export function InteractiveWorldMap({
 
         <div className="flex items-center gap-4 text-[11px] text-slate-400">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+            <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
             Japan Hub
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -564,7 +564,7 @@ export function InteractiveWorldMap({
             Destination Port
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-0.5 bg-amber-400 inline-block" />
+            <span className="w-4 h-0.5 bg-red-500 inline-block" />
             Active Lane
           </span>
         </div>

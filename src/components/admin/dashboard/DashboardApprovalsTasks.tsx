@@ -458,7 +458,7 @@ export function DashboardApprovalsTasks({
           <div className="flex items-center justify-between gap-2 mb-4">
             <div>
               <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <Zap className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Executive Quick Actions
                 </h3>
@@ -476,9 +476,9 @@ export function DashboardApprovalsTasks({
                   key={qa.id}
                   type="button"
                   onClick={() => onQuickAction(qa.id)}
-                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-amber-500/70 dark:hover:border-amber-500/70 bg-slate-50/50 dark:bg-slate-950/40 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 text-left transition-colors cursor-pointer group"
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#c8102e]/70 dark:hover:border-[#c8102e]/70 bg-slate-50/50 dark:bg-slate-950/40 hover:bg-red-50/50 dark:hover:bg-red-950/20 text-left transition-colors cursor-pointer group"
                 >
-                  <Icon className="w-4 h-4 text-slate-500 dark:text-slate-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 shrink-0" />
+                  <Icon className="w-4 h-4 text-slate-500 dark:text-slate-400 group-hover:text-[#c8102e] dark:group-hover:text-red-400 shrink-0" />
                   <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                     {qa.label}
                   </span>
@@ -497,7 +497,7 @@ export function DashboardApprovalsTasks({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <ClipboardCheck className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <ClipboardCheck className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Pending Approvals Center ({pendingApprovals.length})
                 </h3>
@@ -523,7 +523,7 @@ export function DashboardApprovalsTasks({
                   onClick={() => setApprovalFilter(k)}
                   className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
                     approvalFilter === k
-                      ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
+                      ? 'bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
@@ -554,7 +554,7 @@ export function DashboardApprovalsTasks({
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                        <span className="font-bold uppercase tracking-wider text-[#c8102e] dark:text-red-400">
                           {item.typeLabel} · {item.department}
                         </span>
                         <span
@@ -562,7 +562,7 @@ export function DashboardApprovalsTasks({
                             item.priority === 'urgent'
                               ? 'text-rose-600 dark:text-rose-400'
                               : item.priority === 'high'
-                              ? 'text-amber-600 dark:text-amber-400'
+                              ? 'text-[#c8102e] dark:text-red-400'
                               : 'text-slate-500'
                           }`}
                         >
@@ -646,7 +646,7 @@ export function DashboardApprovalsTasks({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <CheckSquare className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <CheckSquare className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Task & Operational Reminder Management
                 </h3>
@@ -658,7 +658,7 @@ export function DashboardApprovalsTasks({
             <button
               type="button"
               onClick={openCreateTask}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> New Task
             </button>
@@ -685,7 +685,7 @@ export function DashboardApprovalsTasks({
                 onClick={() => setTaskTab(id)}
                 className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
                   taskTab === id
-                    ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
+                    ? 'bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
@@ -708,7 +708,7 @@ export function DashboardApprovalsTasks({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <BellRing
                         className={`w-4 h-4 shrink-0 ${
-                          r.urgent ? 'text-rose-500' : 'text-amber-500'
+                          r.urgent ? 'text-rose-500' : 'text-red-500'
                         }`}
                       />
                       <div className="min-w-0">
@@ -874,7 +874,7 @@ export function DashboardApprovalsTasks({
               <button
                 type="button"
                 onClick={() => setDetailModalItem(null)}
-                className="px-3.5 py-1.5 text-xs font-semibold bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-semibold bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
               >
                 Close
               </button>
@@ -1007,7 +1007,7 @@ export function DashboardApprovalsTasks({
               <button
                 type="submit"
                 disabled={savingTask}
-                className="px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 {savingTask ? 'Saving...' : editingTask ? 'Save Changes' : 'Create Task'}
               </button>

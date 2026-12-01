@@ -1,16 +1,19 @@
 import {
   AlertTriangle,
-  Building2,
   Calendar,
   Car,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   FileCheck2,
   Fuel,
   Gauge,
+  Globe2,
+  Heart,
   ImageOff,
+  Info,
+  LayoutGrid,
+  List,
   Lock,
   LogIn,
   MapPin,
@@ -36,9 +39,35 @@ import { submitBuyerInquiry } from '../services/firestoreService';
 import type {
   CarapisListingsResponse,
   CarapisPublicListing,
+  CarapisSourceMeta,
   CompanySettings,
   UserProfile,
 } from '../types/portal';
+
+import {
+  PRICE_TIERS,
+  type CatalogFilterState,
+} from './SearchFilterBanner';
+import {
+  extractEngineCcFromText,
+  matchesAuctionDay,
+  matchesBodyType,
+  matchesDrivetrain,
+  matchesEngineCcRange,
+  matchesFuelType,
+  matchesPriceJpyRange,
+  matchesPriceTierUsd,
+  matchesSearchTokens,
+  matchesTransmission,
+  normalizeBodyTypeLabel,
+} from '../utils/catalogFilterUtils';
+
+export interface DealerStockCatalogSummary {
+  total: number;
+  makeCounts: Record<string, number>;
+  bodyCounts: Record<string, number>;
+  modelsByMake: Record<string, { name: string; count: number }[]>;
+}
 
 interface CarapisDealerStockProps {
   settings: CompanySettings;
@@ -47,32 +76,44 @@ interface CarapisDealerStockProps {
   selectedPortId: string;
   canViewDealerPrices: boolean;
   userProfile?: UserProfile | null;
+  externalFilters?: CatalogFilterState;
+  resetNonce?: number;
+  onExternalFilterChange?: (patch: Partial<CatalogFilterState>) => void;
+  onResetAllFilters?: () => void;
   onOpenLogin: (mode?: 'login' | 'signup') => void;
   onInquirySubmitted?: (trackingCode: string) => void;
   onCountLoaded?: (count: number) => void;
+  onFilteredCountChange?: (count: number) => void;
+  onCatalogSummary?: (summary: DealerStockCatalogSummary) => void;
 }
 
-interface FilterState {
-  make: string;
-  model: string;
-  yearMin: string;
-  yearMax: string;
-  maxMileageKm: string;
+type RegionTab = 'ALL' | 'JAPAN' | 'INTERNATIONAL';
+
+interface LocalDealerFilterState {
+  regionTab: RegionTab;
+  source: string;
   maxPriceGbp: string;
-  source: 'ALL' | 'carsensor' | 'goonet' | 'goonet_exchange';
 }
 
-const INITIAL_FILTERS: FilterState = {
-  make: 'ALL',
-  model: 'ALL',
-  yearMin: '',
-  yearMax: '',
-  maxMileageKm: '',
-  maxPriceGbp: '',
+const INITIAL_LOCAL_FILTERS: LocalDealerFilterState = {
+  regionTab: 'ALL',
   source: 'ALL',
+  maxPriceGbp: '',
 };
 
 const PAGE_SIZE = 18;
+
+function formatOriginalVehiclePrice(car: CarapisPublicListing): string {
+  const origCurrency = (car.originalCurrency || car.currency || 'JPY').toUpperCase();
+  const origAmount =
+    typeof car.priceOriginal === 'number' && car.priceOriginal > 0
+      ? car.priceOriginal
+      : car.priceJpy;
+  if (origCurrency === 'JPY') {
+    return formatJpyAmount(car.priceJpy);
+  }
+  return `${origCurrency} ${Math.round(origAmount).toLocaleString('en-US')}`;
+}
 
 export function CarapisDealerStock({
   settings,
@@ -81,15 +122,44 @@ export function CarapisDealerStock({
   selectedPortId,
   canViewDealerPrices,
   userProfile,
+  externalFilters,
+  resetNonce = 0,
+  onExternalFilterChange,
+  onResetAllFilters,
   onOpenLogin,
   onInquirySubmitted,
   onCountLoaded,
+  onFilteredCountChange,
+  onCatalogSummary,
 }: CarapisDealerStockProps) {
   const [data, setData] = useState<CarapisListingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [filters, setFilters] = useState<FilterState>(INITIAL_FILTERS);
+  const [localFilters, setLocalFilters] = useState<LocalDealerFilterState>(INITIAL_LOCAL_FILTERS);
+  const [showAllDealers, setShowAllDealers] = useState(false);
   const [page, setPage] = useState(1);
+  const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc' | 'year_desc' | 'mileage_asc'>('newest');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [savedIds, setSavedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('auzio_saved_dealer_cars_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const toggleSaved = (id: string) => {
+    setSavedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        localStorage.setItem('auzio_saved_dealer_cars_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const [detailCar, setDetailCar] = useState<CarapisPublicListing | null>(null);
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
@@ -112,6 +182,17 @@ export function CarapisDealerStock({
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
 
   useEffect(() => {
+    setPage(1);
+  }, [externalFilters]);
+
+  useEffect(() => {
+    if (resetNonce > 0) {
+      setLocalFilters(INITIAL_LOCAL_FILTERS);
+      setPage(1);
+    }
+  }, [resetNonce]);
+
+  useEffect(() => {
     if (userProfile) {
       setInqName((prev) => prev || userProfile.displayName || '');
       setInqCompany((prev) => prev || userProfile.companyName || '');
@@ -132,7 +213,7 @@ export function CarapisDealerStock({
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setError('Unable to load cached Japanese dealer stock from server.');
+        setError('Unable to load cached dealer stock from server.');
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -142,6 +223,42 @@ export function CarapisDealerStock({
   }, [onCountLoaded]);
 
   const listings = useMemo(() => data?.listings || [], [data]);
+  const availableSources = useMemo<CarapisSourceMeta[]>(
+    () => data?.availableSources || [],
+    [data]
+  );
+
+  const japanSources = useMemo(
+    () => availableSources.filter((s) => s.isJapan),
+    [availableSources]
+  );
+  const internationalSources = useMemo(
+    () => availableSources.filter((s) => !s.isJapan),
+    [availableSources]
+  );
+
+  const japanCachedTotal = useMemo(
+    () => listings.filter((c) => c.isJapan !== false).length,
+    [listings]
+  );
+  const internationalCachedTotal = useMemo(
+    () => listings.filter((c) => c.isJapan === false).length,
+    [listings]
+  );
+
+  const visibleSourcesForRegion = useMemo(() => {
+    const base =
+      localFilters.regionTab === 'JAPAN'
+        ? japanSources
+        : localFilters.regionTab === 'INTERNATIONAL'
+          ? internationalSources
+          : availableSources;
+    return [...base].sort((a, b) => {
+      if (b.cachedCount !== a.cachedCount) return b.cachedCount - a.cachedCount;
+      if (a.isJapan !== b.isJapan) return a.isJapan ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+  }, [availableSources, japanSources, internationalSources, localFilters.regionTab]);
 
   // Pre-compute final GBP price for every cached listing using single editable config + live FX
   const pricedListings = useMemo(() => {
@@ -151,39 +268,64 @@ export function CarapisDealerStock({
     }));
   }, [listings, effectiveUsdRates, jpyFxRates]);
 
-  // Dynamic Make & Model dropdown options extracted strictly from cached listings
-  const makeOptions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of listings) {
-      counts.set(item.make, (counts.get(item.make) || 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }));
-  }, [listings]);
+  // Scope Make / Model / Body Type / Total counts strictly to the selected Region & Dealer Source
+  const sourceScopedListings = useMemo(() => {
+    return listings.filter((car) => {
+      if (localFilters.regionTab === 'JAPAN' && car.isJapan === false) return false;
+      if (localFilters.regionTab === 'INTERNATIONAL' && car.isJapan !== false) return false;
+      if (localFilters.source !== 'ALL' && car.source !== localFilters.source) return false;
+      return true;
+    });
+  }, [listings, localFilters.regionTab, localFilters.source]);
 
-  const modelOptions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of listings) {
-      if (filters.make !== 'ALL' && item.make !== filters.make) continue;
-      counts.set(item.model, (counts.get(item.model) || 0) + 1);
+  useEffect(() => {
+    if (!data || !onCatalogSummary) return;
+    const makeCounts: Record<string, number> = {};
+    const bodyCounts: Record<string, number> = {};
+    const modelMap = new Map<string, Map<string, number>>();
+    for (const item of sourceScopedListings) {
+      makeCounts[item.make] = (makeCounts[item.make] || 0) + 1;
+      const normBody = normalizeBodyTypeLabel(item.bodyType);
+      bodyCounts[normBody] = (bodyCounts[normBody] || 0) + 1;
+      let mMap = modelMap.get(item.make);
+      if (!mMap) {
+        mMap = new Map<string, number>();
+        modelMap.set(item.make, mMap);
+      }
+      mMap.set(item.model, (mMap.get(item.model) || 0) + 1);
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }));
-  }, [listings, filters.make]);
+    const modelsByMake: Record<string, { name: string; count: number }[]> = {};
+    for (const [mk, mMap] of modelMap.entries()) {
+      modelsByMake[mk] = Array.from(mMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ name, count }));
+    }
+    onCatalogSummary({
+      total: sourceScopedListings.length,
+      makeCounts,
+      bodyCounts,
+      modelsByMake,
+    });
+  }, [data, sourceScopedListings, onCatalogSummary]);
 
-  // Filter strictly in-memory against cached listings (zero API requests)
+  // Filter strictly in-memory against cached listings (zero API requests) using unified filter state
   const filteredListings = useMemo(() => {
-    const yMin = filters.yearMin ? Number(filters.yearMin) : null;
-    const yMax = filters.yearMax ? Number(filters.yearMax) : null;
-    const maxKm = filters.maxMileageKm ? Number(filters.maxMileageKm) : null;
-    const maxGbp = filters.maxPriceGbp ? Number(filters.maxPriceGbp) : null;
+    const ext = externalFilters;
+    const extMake = ext?.make && ext.make !== 'ALL' ? ext.make.toLowerCase() : null;
+    const extModel = ext?.model && ext.model !== 'ALL' ? ext.model.toLowerCase() : null;
+    const yMin = ext?.yearMin ? Number(ext.yearMin) : null;
+    const yMax = ext?.yearMax ? Number(ext.yearMax) : null;
+    const maxKm = ext?.maxMileageKm ? Number(ext.maxMileageKm) : null;
+    const maxGbp = localFilters.maxPriceGbp ? Number(localFilters.maxPriceGbp) : null;
+    const jpyPerUsd = effectiveUsdRates.JPY || 154;
 
     return pricedListings.filter(({ car, pricing }) => {
-      if (filters.source !== 'ALL' && car.source !== filters.source) return false;
-      if (filters.make !== 'ALL' && car.make !== filters.make) return false;
-      if (filters.model !== 'ALL' && car.model !== filters.model) return false;
+      if (localFilters.regionTab === 'JAPAN' && car.isJapan === false) return false;
+      if (localFilters.regionTab === 'INTERNATIONAL' && car.isJapan !== false) return false;
+      if (localFilters.source !== 'ALL' && car.source !== localFilters.source) return false;
+
+      if (extMake && car.make.toLowerCase() !== extMake) return false;
+      if (extModel && car.model.toLowerCase() !== extModel) return false;
       if (yMin && Number.isFinite(yMin) && car.year < yMin) return false;
       if (yMax && Number.isFinite(yMax) && car.year > yMax) return false;
       if (maxKm && Number.isFinite(maxKm) && car.mileageKm !== null && car.mileageKm > maxKm) {
@@ -192,32 +334,219 @@ export function CarapisDealerStock({
       if (maxGbp && Number.isFinite(maxGbp) && pricing.rateAvailable && pricing.finalGbp > maxGbp) {
         return false;
       }
+
+      if (ext?.priceRange && ext.priceRange !== 'ALL') {
+        const refUsd = car.priceUsdRef || Math.round(car.priceJpy / jpyPerUsd);
+        if (!matchesPriceTierUsd(refUsd, ext.priceRange)) return false;
+      }
+      if (ext?.priceJpyRange && ext.priceJpyRange !== 'ALL') {
+        if (!matchesPriceJpyRange(car.priceJpy, ext.priceJpyRange)) return false;
+      }
+      if (ext?.bodyType && ext.bodyType !== 'ALL') {
+        if (!matchesBodyType(car.bodyType, ext.bodyType)) return false;
+      }
+      if (ext?.fuel && ext.fuel !== 'ALL') {
+        if (!matchesFuelType(car.fuelType, ext.fuel)) return false;
+      }
+      if (ext?.transmission && ext.transmission !== 'ALL') {
+        if (!matchesTransmission(car.transmission, ext.transmission)) return false;
+      }
+      if (ext?.drivetrain && ext.drivetrain !== 'ALL') {
+        const driveHay = `${car.trim || ''} ${car.model || ''}`;
+        if (!matchesDrivetrain(driveHay, ext.drivetrain)) return false;
+      }
+      if (ext?.engineCcRange && ext.engineCcRange !== 'ALL') {
+        const parsedCc = extractEngineCcFromText(`${car.trim || ''} ${car.model || ''}`);
+        if (!matchesEngineCcRange(parsedCc, ext.engineCcRange)) return false;
+      }
+      if (ext?.steering && ext.steering !== 'ALL') {
+        const isRhd = car.isJapan !== false;
+        if (ext.steering === 'RHD' && !isRhd) return false;
+        if (ext.steering === 'LHD' && isRhd) return false;
+      }
+      if (ext?.highGradeOnly) {
+        const hasAccident = car.accidentHistory?.hasAccident === true;
+        const lowKm = car.mileageKm === null || car.mileageKm <= 60000;
+        if (hasAccident || (!car.isNewVehicle && !lowKm)) return false;
+      }
+      if (ext?.uhdPhotosOnly && car.photos.length < 2) return false;
+      if (ext?.auctionDay && ext.auctionDay !== 'ALL') {
+        if (!matchesAuctionDay(car.lastSeenAt || car.cachedAt, ext.auctionDay)) return false;
+      }
+      if (ext?.searchQuery?.trim()) {
+        const hay = `${car.id} ${car.make} ${car.model} ${car.trim || ''} ${car.year} ${car.location || ''} ${car.sourceLabel} ${car.bodyType || ''} ${car.fuelType || ''} ${car.color || ''}`;
+        if (!matchesSearchTokens(hay, ext.searchQuery)) return false;
+      }
       return true;
     });
-  }, [pricedListings, filters]);
+  }, [pricedListings, localFilters, externalFilters, effectiveUsdRates.JPY]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredListings.length / PAGE_SIZE));
+  useEffect(() => {
+    onFilteredCountChange?.(filteredListings.length);
+  }, [filteredListings.length, onFilteredCountChange]);
+
+  const sortedListings = useMemo(() => {
+    if (sortBy === 'newest') return filteredListings;
+    const copy = [...filteredListings];
+    if (sortBy === 'price_asc') {
+      copy.sort((a, b) => a.pricing.finalJpy - b.pricing.finalJpy);
+    } else if (sortBy === 'price_desc') {
+      copy.sort((a, b) => b.pricing.finalJpy - a.pricing.finalJpy);
+    } else if (sortBy === 'year_desc') {
+      copy.sort((a, b) => b.car.year - a.car.year);
+    } else if (sortBy === 'mileage_asc') {
+      copy.sort((a, b) => (a.car.mileageKm ?? 9999999) - (b.car.mileageKm ?? 9999999));
+    }
+    return copy;
+  }, [filteredListings, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedListings.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageItems = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
-    return filteredListings.slice(start, start + PAGE_SIZE);
-  }, [filteredListings, safePage]);
+    return sortedListings.slice(start, start + PAGE_SIZE);
+  }, [sortedListings, safePage]);
 
-  const updateFilter = (patch: Partial<FilterState>) => {
-    setFilters((prev) => {
+  const updateLocalFilter = (patch: Partial<LocalDealerFilterState>) => {
+    setLocalFilters((prev) => {
       const next = { ...prev, ...patch };
-      if (patch.make && patch.make !== prev.make) {
-        next.model = 'ALL';
+      if (patch.regionTab && patch.regionTab !== prev.regionTab) {
+        next.source = 'ALL';
       }
       return next;
     });
     setPage(1);
   };
 
-  const resetFilters = () => {
-    setFilters(INITIAL_FILTERS);
+  const resetAllFilters = () => {
+    setLocalFilters(INITIAL_LOCAL_FILTERS);
     setPage(1);
+    onResetAllFilters?.();
   };
+
+  const activeDealerChips = useMemo(() => {
+    const chips: { label: string; clear: () => void }[] = [];
+    if (localFilters.regionTab !== 'ALL') {
+      chips.push({
+        label: localFilters.regionTab === 'JAPAN' ? 'Region: Japan' : 'Region: Global',
+        clear: () => updateLocalFilter({ regionTab: 'ALL', source: 'ALL' }),
+      });
+    }
+    if (localFilters.source !== 'ALL') {
+      const srcMeta = availableSources.find((s) => s.slug === localFilters.source);
+      chips.push({
+        label: `Source: ${srcMeta?.name || localFilters.source}`,
+        clear: () => updateLocalFilter({ source: 'ALL' }),
+      });
+    }
+    if (localFilters.maxPriceGbp) {
+      chips.push({
+        label: `Max £${Number(localFilters.maxPriceGbp).toLocaleString()}`,
+        clear: () => updateLocalFilter({ maxPriceGbp: '' }),
+      });
+    }
+    const ext = externalFilters;
+    if (ext && onExternalFilterChange) {
+      if (ext.make !== 'ALL') {
+        chips.push({
+          label: `Make: ${ext.make}`,
+          clear: () => onExternalFilterChange({ make: 'ALL', model: 'ALL' }),
+        });
+      }
+      if (ext.model !== 'ALL') {
+        chips.push({
+          label: `Model: ${ext.model}`,
+          clear: () => onExternalFilterChange({ model: 'ALL' }),
+        });
+      }
+      if (ext.bodyType !== 'ALL') {
+        chips.push({
+          label: `Type: ${ext.bodyType}`,
+          clear: () => onExternalFilterChange({ bodyType: 'ALL' }),
+        });
+      }
+      if (ext.priceRange !== 'ALL') {
+        const tier = PRICE_TIERS.find((t) => t.id === ext.priceRange);
+        chips.push({
+          label: `Price: ${tier?.label || ext.priceRange}`,
+          clear: () => onExternalFilterChange({ priceRange: 'ALL' }),
+        });
+      }
+      if (ext.priceJpyRange && ext.priceJpyRange !== 'ALL') {
+        chips.push({
+          label: `JPY: ${ext.priceJpyRange.replace(/_/g, ' ')}`,
+          clear: () => onExternalFilterChange({ priceJpyRange: 'ALL' }),
+        });
+      }
+      if (ext.yearMin || ext.yearMax) {
+        chips.push({
+          label: `Year: ${ext.yearMin || 'Any'} – ${ext.yearMax || 'Any'}`,
+          clear: () => onExternalFilterChange({ yearMin: '', yearMax: '' }),
+        });
+      }
+      if (ext.maxMileageKm) {
+        chips.push({
+          label: `Max ${Number(ext.maxMileageKm).toLocaleString()} km`,
+          clear: () => onExternalFilterChange({ maxMileageKm: '' }),
+        });
+      }
+      if (ext.fuel !== 'ALL') {
+        chips.push({
+          label: `Fuel: ${ext.fuel}`,
+          clear: () => onExternalFilterChange({ fuel: 'ALL' }),
+        });
+      }
+      if (ext.transmission !== 'ALL') {
+        chips.push({
+          label: `Trans: ${ext.transmission}`,
+          clear: () => onExternalFilterChange({ transmission: 'ALL' }),
+        });
+      }
+      if (ext.drivetrain && ext.drivetrain !== 'ALL') {
+        chips.push({
+          label: `Drive: ${ext.drivetrain}`,
+          clear: () => onExternalFilterChange({ drivetrain: 'ALL' }),
+        });
+      }
+      if (ext.engineCcRange && ext.engineCcRange !== 'ALL') {
+        chips.push({
+          label: `Engine: ${ext.engineCcRange.replace(/_/g, ' ')} cc`,
+          clear: () => onExternalFilterChange({ engineCcRange: 'ALL' }),
+        });
+      }
+      if (ext.highGradeOnly) {
+        chips.push({
+          label: 'Grade 4.5+ Clean',
+          clear: () => onExternalFilterChange({ highGradeOnly: false }),
+        });
+      }
+      if (ext.uhdPhotosOnly) {
+        chips.push({
+          label: 'Multi-Photo UHD',
+          clear: () => onExternalFilterChange({ uhdPhotosOnly: false }),
+        });
+      }
+      if (ext.steering !== 'ALL') {
+        chips.push({
+          label: `Steering: ${ext.steering}`,
+          clear: () => onExternalFilterChange({ steering: 'ALL' }),
+        });
+      }
+      if (ext.auctionDay && ext.auctionDay !== 'ALL') {
+        chips.push({
+          label: `Day: ${ext.auctionDay}`,
+          clear: () => onExternalFilterChange({ auctionDay: 'ALL' }),
+        });
+      }
+      if (ext.searchQuery.trim()) {
+        chips.push({
+          label: `"${ext.searchQuery.trim()}"`,
+          clear: () => onExternalFilterChange({ searchQuery: '' }),
+        });
+      }
+    }
+    return chips;
+  }, [localFilters, availableSources, externalFilters, onExternalFilterChange]);
 
   const openDetail = (car: CarapisPublicListing) => {
     setDetailCar(car);
@@ -229,7 +558,7 @@ export function CarapisDealerStock({
     setInqError('');
     setInqSuccess(null);
     setInqMessage(
-      `Hello Auzio Traders team, please confirm current availability and UK landed pricing for the ${car.year} ${car.make} ${car.model}${car.trim ? ` ${car.trim}` : ''} (Ref: ${car.id.slice(0, 8).toUpperCase()}).`
+      `Hello Auzio Traders team, please confirm current availability and UK landed pricing for the ${car.year} ${car.make} ${car.model}${car.trim ? ` ${car.trim}` : ''} (${car.sourceLabel}, Ref: ${car.id.slice(0, 8).toUpperCase()}).`
     );
   };
 
@@ -264,7 +593,7 @@ export function CarapisDealerStock({
       `Vehicle: ${carTitle}`,
       `Company: ${cleanCompany || 'N/A'}`,
       `WhatsApp: ${cleanWhatsapp || 'N/A'}`,
-      `Quoted Landed UK Price: ${pricing.rateAvailable ? formatGbpAmount(pricing.finalGbp) : 'TBC'} (Original: ${formatJpyAmount(inquiryCar.priceJpy)})`,
+      `Quoted Landed UK Price: ${pricing.rateAvailable ? formatGbpAmount(pricing.finalGbp) : 'TBC'} (Original: ${formatOriginalVehiclePrice(inquiryCar)})`,
       `Buyer Message: ${cleanMessage}`,
     ].join('\n');
 
@@ -274,7 +603,7 @@ export function CarapisDealerStock({
         type: 'inquiry',
         vehicleId: 'GENERAL',
         isVehiclePersisted: false,
-        vehicleStockCode: `JP-${inquiryCar.source.slice(0, 3).toUpperCase()}-${inquiryCar.id.slice(0, 6).toUpperCase()}`,
+        vehicleStockCode: `DS-${inquiryCar.source.slice(0, 3).toUpperCase()}-${inquiryCar.id.slice(0, 6).toUpperCase()}`,
         vehicleTitle: carTitle.slice(0, 120),
         buyerName: cleanName,
         buyerEmail: cleanEmail,
@@ -335,197 +664,220 @@ export function CarapisDealerStock({
     ? calculateDealerGbpPrice(detailCar.priceJpy, effectiveUsdRates, jpyFxRates)
     : null;
 
+  const displayedDealerButtons = showAllDealers
+    ? visibleSourcesForRegion
+    : visibleSourcesForRegion.slice(0, 8);
+
+  const selectedSourceMeta =
+    localFilters.source !== 'ALL'
+      ? availableSources.find((s) => s.slug === localFilters.source) || null
+      : null;
+
   return (
-    <div className="space-y-5">
-      {/* Section Header — Strictly titled "Cars We Can Source From Japan" */}
-      <div className="bg-slate-950 text-white rounded-xl p-5 border border-slate-800 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400">
-              <Building2 className="w-3.5 h-3.5" />
-              <span>Japanese Dealer Marketplace Feed · Carsensor &amp; Goo-net</span>
-            </div>
-            <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-1">
-              Cars We Can Source From Japan
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-              Browse verified Japanese dealer vehicles sourced on your behalf by Auzio Traders.
-              All UK landed quotes include our sourcing fee, Japan-to-UK shipping, and margin.
-            </p>
-          </div>
-
-          <div className="flex flex-col items-start md:items-end gap-1.5 shrink-0 text-xs">
-            <div className="font-mono text-amber-300 font-semibold">
-              {filteredListings.length.toLocaleString()} of {listings.length.toLocaleString()} cached cars
-            </div>
-            {data?.lastSyncedAt && (
-              <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-                <Clock className="w-3 h-3" />
-                <span>
-                  Daily cache updated {new Date(data.lastSyncedAt).toLocaleDateString()}{' '}
-                  {new Date(data.lastSyncedAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-            )}
-            {!canViewDealerPrices && (
-              <button
-                type="button"
-                onClick={() => onOpenLogin('login')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors cursor-pointer mt-1"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Log in to see dealer prices</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Client-Side Filter Bar (Filters strictly from saved cache — 0 API calls) */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+    <div className="space-y-4">
+      {/* Compact Multi-Dealer Source & UK Budget Bar (Synced with Tokyo Auction Search & Sidebar) */}
+      <div className="bg-white border border-[#dce6f4] rounded-2xl p-3.5 sm:p-4 shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)] space-y-3">
+        {/* Region Switcher + Quick UK Price Ceiling + Reset */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="inline-flex flex-wrap items-center bg-[#f1f6fd] border border-[#dce6f4] rounded-xl p-1 text-xs gap-1">
             {(
               [
-                { id: 'ALL', label: 'All Sources', count: listings.length },
-                { id: 'carsensor', label: 'Carsensor', count: data?.sourceCounts?.carsensor || 0 },
-                { id: 'goonet', label: 'Goo-net', count: data?.sourceCounts?.goonet || 0 },
+                { id: 'ALL', label: `All Dealers (${availableSources.length})`, count: listings.length },
+                { id: 'JAPAN', label: `Japan Dealers (${japanSources.length})`, count: japanCachedTotal },
                 {
-                  id: 'goonet_exchange',
-                  label: 'Goo-net Exchange',
-                  count: data?.sourceCounts?.goonet_exchange || 0,
+                  id: 'INTERNATIONAL',
+                  label: `Other Global (${internationalSources.length})`,
+                  count: internationalCachedTotal,
                 },
               ] as const
-            ).map((src) => (
+            ).map((tab) => (
               <button
-                key={src.id}
+                key={tab.id}
                 type="button"
-                onClick={() => updateFilter({ source: src.id })}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                  filters.source === src.id
-                    ? 'bg-slate-950 text-amber-400 border-slate-950'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-amber-500'
+                onClick={() => updateLocalFilter({ regionTab: tab.id })}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                  localFilters.regionTab === tab.id
+                    ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white shadow-xs'
+                    : 'text-[#1e3554] hover:text-[#0c0f16] hover:bg-white/80'
                 }`}
               >
-                {src.label}{' '}
-                <span className="font-mono text-[11px] opacity-80">
-                  ({src.count.toLocaleString()})
-                </span>
+                {tab.id === 'INTERNATIONAL' && <Globe2 className="w-3.5 h-3.5" />}
+                <span>{tab.label}</span>
               </button>
             ))}
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5">
+              <label
+                htmlFor="dealer-max-gbp"
+                className="text-[11px] font-bold text-[#354c6b] whitespace-nowrap"
+              >
+                Max UK £:
+              </label>
+              <input
+                id="dealer-max-gbp"
+                type="number"
+                min={0}
+                step={1000}
+                placeholder="e.g. 15000"
+                value={localFilters.maxPriceGbp}
+                onChange={(e) => updateLocalFilter({ maxPriceGbp: e.target.value })}
+                className="w-28 px-2.5 py-1.5 text-xs bg-[#f8fbff] border border-[#cddcf0] rounded-lg text-[#0c0f16] focus:outline-none focus:border-[#1557c0] focus:bg-white"
+              />
+            </div>
+
+            {activeDealerChips.length > 0 && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#0c3c78] bg-[#edf4ff] hover:bg-[#dceafb] transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset All</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Dealer Marketplace Selector Row */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#ebf1fa]">
           <button
             type="button"
-            onClick={resetFilters}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-amber-700 cursor-pointer"
+            onClick={() => updateLocalFilter({ source: 'ALL' })}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              localFilters.source === 'ALL'
+                ? 'bg-[#090b10] text-white border-[#090b10] shadow-2xs'
+                : 'bg-[#f6f9fe] text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0]'
+            }`}
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Filters</span>
+            All Sources{' '}
+            <span className={`font-mono text-[11px] ${localFilters.source === 'ALL' ? 'text-red-300' : 'text-slate-500'}`}>
+              (
+              {(localFilters.regionTab === 'JAPAN'
+                ? japanCachedTotal
+                : localFilters.regionTab === 'INTERNATIONAL'
+                  ? internationalCachedTotal
+                  : listings.length
+              ).toLocaleString()}
+              )
+            </span>
           </button>
+
+          {displayedDealerButtons.map((src) => (
+            <button
+              key={src.slug}
+              type="button"
+              onClick={() => updateLocalFilter({ source: src.slug })}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                localFilters.source === src.slug
+                  ? 'bg-[#090b10] text-white border-[#090b10] shadow-2xs'
+                  : src.cachedCount > 0
+                    ? 'bg-[#f6f9fe] text-[#0c0f16] border-[#dce6f4] hover:border-[#1557c0]'
+                    : 'bg-white text-slate-500 border-[#e5edf7] hover:border-[#b7cce8]'
+              }`}
+            >
+              {src.name}
+              {!src.isJapan && (
+                <span className="text-[10px] font-normal opacity-75 ml-1">· {src.country}</span>
+              )}{' '}
+              <span className={`font-mono text-[11px] ${localFilters.source === src.slug ? 'text-red-300' : 'opacity-75'}`}>
+                ({src.cachedCount.toLocaleString()})
+              </span>
+            </button>
+          ))}
+
+          {visibleSourcesForRegion.length > 8 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDealers((v) => !v)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#0c3c78] bg-[#e8f1fd] border border-[#c7dcf7] hover:bg-[#dceafb] transition-colors cursor-pointer"
+            >
+              {showAllDealers
+                ? 'Show Fewer Sources'
+                : `+${visibleSourcesForRegion.length - 8} More Sources`}
+            </button>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2 border-t border-slate-100">
-          {/* Make */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Make</label>
-            <select
-              aria-label="Filter dealer stock by make"
-              value={filters.make}
-              onChange={(e) => updateFilter({ make: e.target.value })}
-              className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
-            >
-              <option value="ALL">All Makes ({makeOptions.length})</option>
-              {makeOptions.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} ({m.count})
-                </option>
-              ))}
-            </select>
+        {/* Active Filter Chips (Clear any filter in 1 click) */}
+        {activeDealerChips.length > 0 && (
+          <div className="pt-2.5 border-t border-[#ebf1fa] flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#4a6280] mr-1">Active Filters:</span>
+            {activeDealerChips.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={chip.clear}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#e8f1fd] text-[#0c3c78] border border-[#bfd7f8] rounded-lg text-[11px] font-bold hover:bg-[#d7e7fb] transition-colors cursor-pointer"
+              >
+                <span>{chip.label}</span>
+                <X className="w-3 h-3" />
+              </button>
+            ))}
           </div>
-
-          {/* Model */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Model</label>
-            <select
-              aria-label="Filter dealer stock by model"
-              value={filters.model}
-              onChange={(e) => updateFilter({ model: e.target.value })}
-              className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
-            >
-              <option value="ALL">All Models ({modelOptions.length})</option>
-              {modelOptions.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} ({m.count})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Year Min */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Year From</label>
-            <input
-              type="number"
-              min={1985}
-              max={2027}
-              placeholder="e.g. 2016"
-              value={filters.yearMin}
-              onChange={(e) => updateFilter({ yearMin: e.target.value })}
-              className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
-            />
-          </div>
-
-          {/* Year Max */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Year To</label>
-            <input
-              type="number"
-              min={1985}
-              max={2027}
-              placeholder="e.g. 2026"
-              value={filters.yearMax}
-              onChange={(e) => updateFilter({ yearMax: e.target.value })}
-              className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
-            />
-          </div>
-
-          {/* Max Mileage (km) */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-              Max Mileage (km)
-            </label>
-            <input
-              type="number"
-              min={0}
-              step={10000}
-              placeholder="e.g. 80000"
-              value={filters.maxMileageKm}
-              onChange={(e) => updateFilter({ maxMileageKm: e.target.value })}
-              className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
-            />
-          </div>
-
-          {/* Max Price (GBP) */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-              Max Price (GBP £)
-            </label>
-            <input
-              type="number"
-              min={0}
-              step={1000}
-              placeholder="e.g. 18000"
-              value={filters.maxPriceGbp}
-              onChange={(e) => updateFilter({ maxPriceGbp: e.target.value })}
-              className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
-            />
-          </div>
-        </div>
+        )}
       </div>
+
+      {/* Results Toolbar: Vehicle Count + Sort By + Grid/List Toggle */}
+      {!loading && !error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+          <div className="text-base sm:text-lg font-extrabold text-[#0c0f16] tracking-tight tabular-nums">
+            {sortedListings.length.toLocaleString()}{' '}
+            <span className="font-bold text-[#1e3554]">
+              {sortedListings.length === 1 ? 'Vehicle Found' : 'Vehicles Found'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-500">Sort By:</span>
+              <select
+                aria-label="Sort dealer stock vehicles"
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value as typeof sortBy);
+                  setPage(1);
+                }}
+                className="px-3 py-2 text-xs font-semibold bg-white border border-[#cddcf0] rounded-xl text-[#0c0f16] focus:outline-none focus:border-[#1557c0] cursor-pointer shadow-2xs"
+              >
+                <option value="newest">Newest Listed</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+                <option value="year_desc">Year: Newest First</option>
+                <option value="mileage_asc">Mileage: Lowest First</option>
+              </select>
+            </div>
+
+            <div className="inline-flex items-center bg-white border border-[#cddcf0] rounded-xl p-0.5 shadow-2xs">
+              <button
+                type="button"
+                aria-label="Grid view"
+                onClick={() => setViewMode('grid')}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-[#1557c0] text-white'
+                    : 'text-slate-500 hover:text-[#0c0f16]'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="List view"
+                onClick={() => setViewMode('list')}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-[#1557c0] text-white'
+                    : 'text-slate-500 hover:text-[#0c0f16]'
+                }`}
+              >
+                <List className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Loading State */}
       {loading && (
@@ -533,13 +885,13 @@ export function CarapisDealerStock({
           {[1, 2, 3, 4, 5, 6].map((idx) => (
             <div
               key={idx}
-              className="bg-white border border-slate-200 rounded-xl overflow-hidden animate-pulse"
+              className="bg-white border border-[#dce6f4] rounded-2xl overflow-hidden animate-pulse"
             >
-              <div className="aspect-[4/3] bg-slate-200" />
+              <div className="aspect-[4/3] bg-[#e5eef9]" />
               <div className="p-4 space-y-3">
-                <div className="h-3 bg-slate-200 rounded w-1/3" />
-                <div className="h-4 bg-slate-200 rounded w-3/4" />
-                <div className="h-10 bg-slate-100 rounded-lg" />
+                <div className="h-3 bg-[#e5eef9] rounded w-1/3" />
+                <div className="h-4 bg-[#e5eef9] rounded w-3/4" />
+                <div className="h-14 bg-[#f2f7fe] rounded-xl" />
               </div>
             </div>
           ))}
@@ -548,11 +900,11 @@ export function CarapisDealerStock({
 
       {/* Error State */}
       {!loading && error && (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
-          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-start gap-2.5 text-xs text-red-950">
+          <AlertTriangle className="w-4 h-4 text-[#c8102e] shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">{error}</p>
-            <p className="text-amber-900/80 mt-0.5">
+            <p className="text-red-900/80 mt-0.5">
               Dealer Stock is served from our daily server cache. Please retry shortly or contact
               our Yokohama export desk.
             </p>
@@ -560,47 +912,66 @@ export function CarapisDealerStock({
         </div>
       )}
 
-      {/* Empty Cache / No Filter Match */}
-      {!loading && !error && filteredListings.length === 0 && (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
-          <Car className="w-10 h-10 text-slate-400 mx-auto" />
-          <div className="text-base font-bold text-slate-950">
-            {listings.length === 0
-              ? 'No cached Japanese dealer vehicles available yet'
-              : 'No dealer vehicles match your current filters'}
+      {/* Empty Cache / Source Awaiting Next Daily Sync / No Filter Match */}
+      {!loading && !error && sortedListings.length === 0 && (
+        <div className="bg-white border border-[#dce6f4] rounded-2xl p-10 text-center space-y-3 shadow-2xs">
+          <Car className="w-10 h-10 text-[#9db4d4] mx-auto" />
+          <div className="text-base font-bold text-[#0c0f16]">
+            {selectedSourceMeta && selectedSourceMeta.cachedCount === 0
+              ? `${selectedSourceMeta.name} (${selectedSourceMeta.country}) is queued for the next daily round-robin sync`
+              : listings.length === 0
+                ? 'No cached dealer vehicles available yet'
+                : 'No dealer vehicles match your current filters'}
           </div>
           <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto">
-            {listings.length === 0
-              ? data?.syncStatus?.message ||
-                'Add CARAPIS_API_KEY in server environment secrets so the daily cache job can populate Carsensor and Goo-net listings.'
-              : 'Try broadening your make, year range, mileage, or GBP price filter to view more cached vehicles.'}
+            {selectedSourceMeta && selectedSourceMeta.cachedCount === 0
+              ? data?.rateLimitResetAt
+                ? `Our free Carapis plan (100 requests/day) is currently waiting for its daily quota reset at ${new Date(data.rateLimitResetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. As soon as it resets, round-robin sync will populate ${selectedSourceMeta.name} automatically.`
+                : `${selectedSourceMeta.name} is registered in the round-robin sync queue and will populate on the next daily server cache run.`
+              : listings.length === 0
+                ? data?.syncStatus?.message ||
+                  'Add CARAPIS_API_KEY in server environment secrets so the daily cache job can populate dealer listings.'
+                : 'Try broadening your dealer source, make, year range, mileage, or GBP price filter to view more cached vehicles.'}
           </p>
           {listings.length > 0 && (
             <button
               type="button"
-              onClick={resetFilters}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-950 hover:bg-slate-800 rounded-lg cursor-pointer"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#090b10] to-[#1557c0] hover:opacity-95 rounded-xl cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Filters</span>
+              <span>View All {listings.length.toLocaleString()} Cached Vehicles</span>
             </button>
           )}
         </div>
       )}
 
-      {/* Vehicle Grid */}
+      {/* Vehicle Grid / List */}
       {!loading && !error && pageItems.length > 0 && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div
+            className={
+              viewMode === 'grid'
+                ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4'
+                : 'space-y-4'
+            }
+          >
             {pageItems.map(({ car, pricing }) => {
               const coverPhoto = car.photos[0] || '';
+              const isSaved = savedIds.includes(car.id);
               return (
                 <article
                   key={car.id}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col hover:border-amber-500/70 hover:shadow-md transition-all"
+                  className={`bg-white border border-[#dce6f4] rounded-2xl overflow-hidden flex hover:border-[#9dc0ef] hover:shadow-[0_12px_28px_-10px_rgba(12,42,94,0.16)] transition-all ${
+                    viewMode === 'list' ? 'flex-col sm:flex-row' : 'flex-col'
+                  }`}
                 >
                   {/* First Photo */}
-                  <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
+                  <div
+                    className={`relative bg-[#e9f1fb] overflow-hidden shrink-0 ${
+                      viewMode === 'list' ? 'sm:w-72 aspect-[4/3]' : 'aspect-[4/3]'
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={() => openDetail(car)}
@@ -611,23 +982,38 @@ export function CarapisDealerStock({
                           src={coverPhoto}
                           alt={`${car.year} ${car.make} ${car.model}`}
                           loading="lazy"
-                          className="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-300"
+                          className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
                         />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400 gap-1.5">
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-[#edf4fc] text-[#8ba5c9] gap-1.5">
                           <ImageOff className="w-7 h-7" />
                           <span className="text-[11px] font-medium">Photos on request</span>
                         </div>
                       )}
                     </button>
 
-                    {/* Source Label */}
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-0.5 bg-slate-950/90 text-amber-400 text-[11px] font-bold rounded">
+                    {/* Source + Country Label */}
+                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#0b2347]/92 text-red-300 text-[11px] font-bold rounded-lg backdrop-blur-xs shadow-xs">
                       {car.sourceLabel}
+                      {car.country && car.country !== 'Japan' ? ` · ${car.country}` : ''}
                     </div>
 
+                    {/* Save / Favorite Toggle */}
+                    <button
+                      type="button"
+                      aria-label={isSaved ? 'Remove from saved vehicles' : 'Save vehicle'}
+                      onClick={() => toggleSaved(car.id)}
+                      className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center border shadow-xs transition-colors cursor-pointer ${
+                        isSaved
+                          ? 'bg-rose-500 border-rose-500 text-white'
+                          : 'bg-white/95 border-[#dce6f4] text-[#0b2347] hover:bg-white'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${isSaved ? 'fill-white' : ''}`} />
+                    </button>
+
                     {car.photos.length > 1 && (
-                      <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 bg-slate-950/80 text-white font-mono text-[10px] font-semibold rounded">
+                      <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 bg-[#0b2347]/80 text-white font-mono text-[10px] font-semibold rounded-md">
                         {car.photos.length} photos
                       </div>
                     )}
@@ -635,73 +1021,85 @@ export function CarapisDealerStock({
 
                   {/* Card Body */}
                   <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <div>
                         <button
                           type="button"
                           onClick={() => openDetail(car)}
-                          className="text-left text-sm font-bold text-slate-950 hover:text-amber-700 leading-snug cursor-pointer"
+                          className="text-left text-[15px] font-extrabold text-[#0c0f16] hover:text-[#1557c0] leading-snug cursor-pointer line-clamp-2"
                         >
                           {car.make} {car.model}
                           {car.trim ? ` ${car.trim}` : ''}
                         </button>
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
-                          <MapPin className="w-3 h-3 text-amber-600 shrink-0" />
+                        <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 mt-1">
+                          <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0" />
                           <span className="truncate">{car.location}</span>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 text-[11px] text-slate-700 font-mono border-t border-slate-100">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-2 text-[11px] text-[#354c6b] font-medium border-t border-[#eef3fa]">
                         <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-slate-400" />
-                          {car.year}
+                          <Calendar className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <span className="font-mono tabular-nums">{car.year}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <Gauge className="w-3 h-3 text-slate-400" />
-                          {car.mileageKm !== null
-                            ? `${car.mileageKm.toLocaleString()} km`
-                            : 'Mileage TBC'}
+                          <Gauge className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <span className="font-mono tabular-nums">
+                            {car.mileageKm !== null
+                              ? `${car.mileageKm.toLocaleString()} km`
+                              : 'TBC'}
+                          </span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <Fuel className="w-3 h-3 text-slate-400" />
-                          {car.fuelType}
+                          <Fuel className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <span>{car.fuelType}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <Settings2 className="w-3 h-3 text-slate-400" />
-                          {car.transmission}
+                          <Settings2 className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <span>{car.transmission}</span>
                         </span>
                       </div>
                     </div>
 
                     {/* One Final Price Block (Gated by Dealer Login) */}
-                    <div className="pt-2.5 border-t border-slate-200 space-y-2">
+                    <div className="space-y-2.5">
                       {canViewDealerPrices ? (
-                        <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                            Estimated UK Landed Price
+                        <div className="bg-[#f2f7fe] border border-[#dce8fa] rounded-xl px-3.5 py-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#546e91]">
+                              Estimated UK Landed Price
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openDetail(car)}
+                              title="Includes vehicle price, Auzio export fee, UK ocean freight & FX"
+                              className="text-[#1557c0] hover:text-[#090b10] cursor-pointer"
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          <div className="text-xl font-extrabold font-mono tabular-nums text-slate-950 mt-0.5">
+                          <div className="text-[22px] leading-tight font-extrabold font-mono tabular-nums text-[#0c0f16] mt-0.5">
                             {pricing.rateAvailable
                               ? formatGbpAmount(pricing.finalGbp)
                               : 'FX Loading...'}
                           </div>
-                          <div className="text-[11px] font-mono text-slate-500 tabular-nums">
-                            Original Japan price: {formatJpyAmount(car.priceJpy)}
+                          <div className="text-[11px] font-mono text-[#546e91] tabular-nums mt-0.5">
+                            Original dealer price: {formatOriginalVehiclePrice(car)}
                           </div>
                           <div className="text-[10px] text-slate-500 mt-1">
                             Price and availability to be confirmed.
                           </div>
                         </div>
                       ) : (
-                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-center space-y-2">
-                          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                            <Lock className="w-3.5 h-3.5 text-amber-600" />
+                        <div className="bg-[#f2f7fe] border border-[#dce8fa] rounded-xl p-3 text-center space-y-2">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0c0f16]">
+                            <Lock className="w-3.5 h-3.5 text-[#c8102e]" />
                             <span>Dealer Price Hidden</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => onOpenLogin('login')}
-                            className="w-full py-1.5 px-3 rounded-md bg-slate-950 hover:bg-slate-800 text-amber-400 text-xs font-bold transition-colors cursor-pointer"
+                            className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#090b10] to-[#1557c0] hover:opacity-95 text-white text-xs font-bold transition-opacity cursor-pointer"
                           >
                             Log in to see price
                           </button>
@@ -716,17 +1114,17 @@ export function CarapisDealerStock({
                         <button
                           type="button"
                           onClick={() => openDetail(car)}
-                          className="py-2 px-2.5 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                          className="py-2.5 px-3 text-xs font-bold text-[#0c3c78] bg-white border border-[#c7d9f5] hover:bg-[#edf4ff] rounded-xl transition-colors cursor-pointer"
                         >
                           View Details
                         </button>
                         <button
                           type="button"
                           onClick={() => openInquiry(car)}
-                          className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs transition-all cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
-                          <span>Send Inquiry</span>
+                          <span>Send Enquiry</span>
                         </button>
                       </div>
                     </div>
@@ -738,18 +1136,18 @@ export function CarapisDealerStock({
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
-              <span className="font-mono text-slate-600">
-                Page <strong className="text-slate-950">{safePage}</strong> of{' '}
-                <strong className="text-slate-950">{totalPages}</strong> (
-                {filteredListings.length.toLocaleString()} vehicles)
+            <div className="bg-white border border-[#dce6f4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs shadow-2xs">
+              <span className="font-mono text-[#4a6280]">
+                Page <strong className="text-[#0c0f16]">{safePage}</strong> of{' '}
+                <strong className="text-[#0c0f16]">{totalPages}</strong> (
+                {sortedListings.length.toLocaleString()} vehicles)
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 font-bold text-[#0c3c78] bg-[#f1f6fd] border border-[#dce6f4] hover:bg-[#e5effc] disabled:opacity-40 rounded-xl cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   Prev
@@ -758,7 +1156,7 @@ export function CarapisDealerStock({
                   type="button"
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-white bg-slate-950 hover:bg-slate-800 disabled:opacity-40 rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 font-bold text-white bg-gradient-to-r from-[#090b10] to-[#1557c0] hover:opacity-95 disabled:opacity-40 rounded-xl cursor-pointer"
                 >
                   Next
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -775,18 +1173,19 @@ export function CarapisDealerStock({
       =================================================================== */}
       {detailCar && detailPricing && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#090b10]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
           onClick={() => setDetailCar(null)}
         >
           <div
-            className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl"
+            className="bg-white rounded-2xl border border-[#dce6f4] max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="sticky top-0 z-10 bg-slate-950 text-white px-5 py-4 flex items-center justify-between gap-3">
+            <div className="sticky top-0 z-10 bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white px-5 py-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                  {detailCar.sourceLabel} · Cars We Can Source From Japan
+                <div className="text-[11px] font-bold uppercase tracking-wider text-red-300">
+                  {detailCar.sourceLabel} ({detailCar.country || 'Japan'}) · Cars We Can Source From
+                  Japan
                 </div>
                 <h4 className="text-lg font-extrabold truncate">
                   {detailCar.year} {detailCar.make} {detailCar.model}
@@ -863,7 +1262,7 @@ export function CarapisDealerStock({
                         onClick={() => setActivePhotoIdx(idx)}
                         className={`shrink-0 w-20 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${
                           idx === activePhotoIdx
-                            ? 'border-amber-600'
+                            ? 'border-[#c8102e]'
                             : 'border-slate-200 opacity-75 hover:opacity-100'
                         }`}
                       >
@@ -892,7 +1291,7 @@ export function CarapisDealerStock({
                           : 'FX Loading...'}
                       </div>
                       <div className="text-xs font-mono text-slate-600 mt-0.5">
-                        Original Japan vehicle price: {formatJpyAmount(detailCar.priceJpy)}
+                        Original dealer vehicle price: {formatOriginalVehiclePrice(detailCar)}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-1">
                         Price and availability to be confirmed.
@@ -901,7 +1300,7 @@ export function CarapisDealerStock({
                   ) : (
                     <div className="space-y-2">
                       <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                        <Lock className="w-4 h-4 text-amber-600" />
+                        <Lock className="w-4 h-4 text-[#c8102e]" />
                         <span>Dealer Login Required to View Full Pricing</span>
                       </div>
                       <p className="text-xs text-slate-600">
@@ -914,7 +1313,7 @@ export function CarapisDealerStock({
                           setDetailCar(null);
                           onOpenLogin('login');
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-amber-400 text-xs font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-red-400 text-xs font-bold cursor-pointer"
                       >
                         <LogIn className="w-3.5 h-3.5" />
                         <span>Log in to see price</span>
@@ -931,7 +1330,7 @@ export function CarapisDealerStock({
                       setDetailCar(null);
                       openInquiry(target);
                     }}
-                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#c8102e] hover:bg-[#a30d25] text-white text-sm font-bold transition-colors cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
                     <span>Send Inquiry About This Car</span>
@@ -961,8 +1360,11 @@ export function CarapisDealerStock({
                     ['Transmission', detailCar.transmission],
                     ['Body Type', detailCar.bodyType],
                     ['Exterior Color', detailCar.color],
-                    ['Japan Location', detailCar.location],
-                    ['Marketplace Source', detailCar.sourceLabel],
+                    ['Location', detailCar.location],
+                    [
+                      'Marketplace Source',
+                      `${detailCar.sourceLabel}${detailCar.country ? ` (${detailCar.country})` : ''}`,
+                    ],
                     ['Reference ID', detailCar.id.slice(0, 12).toUpperCase()],
                   ].map(([label, val]) => (
                     <div
@@ -1017,7 +1419,7 @@ export function CarapisDealerStock({
                         <ShieldCheck
                           className={`w-4 h-4 ${
                             detailCar.accidentHistory.hasAccident === true
-                              ? 'text-amber-600'
+                              ? 'text-[#c8102e]'
                               : 'text-emerald-700'
                           }`}
                         />
@@ -1040,7 +1442,7 @@ export function CarapisDealerStock({
                   {detailCar.priceHistory && detailCar.priceHistory.length > 0 && (
                     <div className="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-slate-950">
-                        <TrendingDown className="w-4 h-4 text-amber-600" />
+                        <TrendingDown className="w-4 h-4 text-[#c8102e]" />
                         <span>Recorded Price History</span>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -1080,7 +1482,7 @@ export function CarapisDealerStock({
           >
             <div className="bg-slate-950 text-white px-5 py-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-red-400">
                   Sourcing Inquiry · {inquiryCar.sourceLabel}
                 </div>
                 <h4 className="text-base font-extrabold truncate">
@@ -1142,7 +1544,7 @@ export function CarapisDealerStock({
                         )}
                       </div>
                       <div className="font-mono text-[10px] text-slate-500">
-                        {formatJpyAmount(inquiryCar.priceJpy)}
+                        {formatOriginalVehiclePrice(inquiryCar)}
                       </div>
                     </div>
                   )}
@@ -1165,7 +1567,7 @@ export function CarapisDealerStock({
                       value={inqName}
                       onChange={(e) => setInqName(e.target.value)}
                       placeholder="Your name"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                     />
                   </div>
                   <div>
@@ -1177,7 +1579,7 @@ export function CarapisDealerStock({
                       value={inqCompany}
                       onChange={(e) => setInqCompany(e.target.value)}
                       placeholder="Company name"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                     />
                   </div>
                 </div>
@@ -1193,7 +1595,7 @@ export function CarapisDealerStock({
                       value={inqEmail}
                       onChange={(e) => setInqEmail(e.target.value)}
                       placeholder="dealer@company.co.uk"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                     />
                   </div>
                   <div>
@@ -1205,7 +1607,7 @@ export function CarapisDealerStock({
                       value={inqWhatsapp}
                       onChange={(e) => setInqWhatsapp(e.target.value)}
                       placeholder="+44 7700 900000"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                     />
                   </div>
                 </div>
@@ -1218,7 +1620,7 @@ export function CarapisDealerStock({
                     rows={3}
                     value={inqMessage}
                     onChange={(e) => setInqMessage(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
                   />
                 </div>
 
@@ -1233,7 +1635,7 @@ export function CarapisDealerStock({
                   <button
                     type="submit"
                     disabled={inqSubmitting}
-                    className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] disabled:opacity-60 rounded-lg cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>{inqSubmitting ? 'Sending...' : 'Send Inquiry'}</span>

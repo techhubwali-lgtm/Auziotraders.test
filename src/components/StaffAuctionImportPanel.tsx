@@ -134,10 +134,10 @@ export function StaffAuctionImportPanel({
     make !== 'ALL' && meta?.modelsByMake?.[make] ? meta.modelsByMake[make] : [];
 
   return (
-    <div className="bg-white border border-amber-300 rounded-xl overflow-hidden shadow-xs">
+    <div className="bg-white border border-red-300 rounded-xl overflow-hidden shadow-xs">
       <div className="px-5 py-4 bg-slate-950 text-white flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="text-[11px] font-mono text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+          <div className="text-[11px] font-mono text-red-400 uppercase tracking-wider flex items-center gap-1.5">
             <Gavel className="w-3.5 h-3.5" />
             {meta?.mode === 'ajes_api'
               ? 'Official AJES SQL Feed · Live Import Bridge'
@@ -156,7 +156,7 @@ export function StaffAuctionImportPanel({
                 void runSearch(undefined, 'main');
               }}
               className={`px-2.5 py-1 font-semibold rounded-md cursor-pointer ${
-                table === 'main' ? 'bg-amber-600 text-white' : 'text-slate-300 hover:text-white'
+                table === 'main' ? 'bg-[#c8102e] text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
               Live Auctions
@@ -168,7 +168,7 @@ export function StaffAuctionImportPanel({
                 void runSearch(undefined, 'stats');
               }}
               className={`px-2.5 py-1 font-semibold rounded-md cursor-pointer ${
-                table === 'stats' ? 'bg-amber-600 text-white' : 'text-slate-300 hover:text-white'
+                table === 'stats' ? 'bg-[#c8102e] text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
               Sold Stats
@@ -177,7 +177,9 @@ export function StaffAuctionImportPanel({
           <div className="text-right text-[11px] font-mono text-slate-300">
             {meta?.ok ? (
               <span>
-                {meta.totalEstimatedLots.toLocaleString()} active lots · {meta.makes.length} makes
+                {meta.totalEstimatedLots > 0
+                  ? `${meta.totalEstimatedLots.toLocaleString()} active lots · ${meta.makes.length} makes`
+                  : `${meta.makes.length} makes indexed`}
               </span>
             ) : (
               <span>Connecting to auction feed...</span>
@@ -189,7 +191,7 @@ export function StaffAuctionImportPanel({
       {/* Staff Search Bar */}
       <form
         onSubmit={(e) => void runSearch(e)}
-        className="p-4 bg-amber-50/60 border-b border-amber-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
+        className="p-4 bg-red-50/60 border-b border-red-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
       >
         <div>
           <label className="block text-[11px] font-semibold text-slate-700 mb-1">Make</label>
@@ -204,7 +206,7 @@ export function StaffAuctionImportPanel({
             <option value="ALL">All Makes</option>
             {(meta?.makes || []).slice(0, 40).map((m) => (
               <option key={m.id} value={m.name}>
-                {m.name} ({m.totalLots.toLocaleString()})
+                {m.totalLots > 0 ? `${m.name} (${m.totalLots.toLocaleString()})` : m.name}
               </option>
             ))}
           </select>
@@ -220,7 +222,7 @@ export function StaffAuctionImportPanel({
             <option value="ALL">Any Model</option>
             {modelsForSelectedMake.slice(0, 80).map((mod) => (
               <option key={mod.name} value={mod.name}>
-                {mod.name} ({mod.count})
+                {mod.count > 0 ? `${mod.name} (${mod.count})` : mod.name}
               </option>
             ))}
           </select>
@@ -279,15 +281,20 @@ export function StaffAuctionImportPanel({
       <div className="p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <span className="font-mono">
-            Showing <strong className="text-slate-950">{results.length}</strong> of{' '}
-            <strong className="text-slate-950">{totalMatches.toLocaleString()}</strong>{' '}
+            Showing <strong className="text-slate-950">{results.length}</strong>
+            {totalMatches > results.length ? (
+              <>
+                {' '}
+                of <strong className="text-slate-950">{totalMatches.toLocaleString()}</strong>
+              </>
+            ) : null}{' '}
             {table === 'stats' ? 'sold stats records' : 'live lots'}
             {syncedAt ? ` · Synced ${new Date(syncedAt).toLocaleTimeString()}` : ''}
           </span>
           <button
             type="button"
             onClick={() => void runSearch()}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:text-amber-950 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-red-800 hover:text-red-950 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -295,8 +302,8 @@ export function StaffAuctionImportPanel({
         </div>
 
         {errorMsg && (
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-950 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-[#c8102e] shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -322,7 +329,7 @@ export function StaffAuctionImportPanel({
               return (
                 <div
                   key={lot.id}
-                  className="border border-slate-200 rounded-lg p-3 flex gap-3 hover:border-amber-500 transition-colors bg-white"
+                  className="border border-slate-200 rounded-lg p-3 flex gap-3 hover:border-[#c8102e] transition-colors bg-white"
                 >
                   <div className="w-24 h-20 rounded-md overflow-hidden bg-slate-100 shrink-0">
                     <VehicleImage
@@ -332,7 +339,7 @@ export function StaffAuctionImportPanel({
                   </div>
                   <div className="min-w-0 flex-1 flex flex-col justify-between space-y-1.5">
                     <div>
-                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-amber-800">
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-red-800">
                         <span className="truncate font-semibold">
                           Lot #{lot.auctionReport.lotNumber} · {lot.auctionReport.auctionHouse}
                         </span>
@@ -378,7 +385,7 @@ export function StaffAuctionImportPanel({
                           type="button"
                           disabled={enrichingId === lot.id}
                           onClick={() => void handlePrepareImport(lot)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded disabled:opacity-60 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded disabled:opacity-60 cursor-pointer"
                         >
                           {enrichingId === lot.id ? (
                             <Loader2 className="w-3 h-3 animate-spin" />

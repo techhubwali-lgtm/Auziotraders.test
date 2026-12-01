@@ -246,7 +246,7 @@ export function CrmSalesPanel({
               onClick={() => setCrmSubTab('leads')}
               className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
                 crmSubTab === 'leads'
-                  ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
               }`}
             >
@@ -257,7 +257,7 @@ export function CrmSalesPanel({
               onClick={() => setCrmSubTab('customers')}
               className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
                 crmSubTab === 'customers'
-                  ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
               }`}
             >
@@ -283,7 +283,7 @@ export function CrmSalesPanel({
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               New Unworked Leads
             </div>
-            <div className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1 font-mono">
+            <div className="text-2xl font-bold text-[#c8102e] dark:text-red-400 mt-1 font-mono">
               {newLeadsCount}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -346,13 +346,13 @@ export function CrmSalesPanel({
                       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
+                            <span className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
                               {inq.trackingCode}
                             </span>
                             <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                               {inq.type}
                             </span>
-                            <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300">
+                            <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300">
                               {INQUIRY_STATUSES.find((s) => s.value === inq.status)?.label ||
                                 inq.status}
                             </span>
@@ -400,7 +400,7 @@ export function CrmSalesPanel({
                                 `Draft a professional, concise follow-up email and WhatsApp message to ${inq.buyerName} (${inq.buyerCountry}) regarding their inquiry ${inq.trackingCode} for ${inq.vehicleTitle} shipping to ${inq.destinationPortName}. Quoted CIF: $${inq.quotedCifUsd.toLocaleString()} USD. Buyer notes: "${inq.message || 'Interested in export quotation'}".`
                               )
                             }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-lg hover:bg-amber-100 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 cursor-pointer"
                           >
                             <Bot className="w-3.5 h-3.5" />
                             AI Follow-up
@@ -477,7 +477,7 @@ export function CrmSalesPanel({
                           <button
                             type="submit"
                             disabled={savingInq}
-                            className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer disabled:opacity-60"
+                            className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer disabled:opacity-60"
                           >
                             {savingInq ? 'Saving...' : 'Save CRM Update'}
                           </button>
@@ -587,7 +587,7 @@ export function CrmSalesPanel({
             onClick={() => setSalesSubTab('quotations')}
             className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               salesSubTab === 'quotations'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
             }`}
           >
@@ -598,7 +598,7 @@ export function CrmSalesPanel({
             onClick={() => setSalesSubTab('targets')}
             className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               salesSubTab === 'targets'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
             }`}
           >
@@ -609,7 +609,7 @@ export function CrmSalesPanel({
             onClick={() => setSalesSubTab('commission')}
             className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               salesSubTab === 'commission'
-                ? 'bg-slate-950 dark:bg-amber-500 text-white dark:text-slate-950'
+                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
             }`}
           >
@@ -649,7 +649,7 @@ export function CrmSalesPanel({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
+                        <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
                           {q.quoteNumber} · {q.customerCompany}
                         </div>
                         <div className="font-bold text-sm text-slate-950 dark:text-white mt-0.5">
@@ -665,7 +665,7 @@ export function CrmSalesPanel({
                             ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
                             : q.status === 'declined'
                               ? 'bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-300'
-                              : 'bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300'
+                              : 'bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300'
                         }`}
                       >
                         {q.status}
@@ -675,7 +675,7 @@ export function CrmSalesPanel({
                       <button
                         type="button"
                         onClick={() => void onConvertQuoteToOrder(q)}
-                        className="w-full py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 hover:bg-slate-800 rounded-lg cursor-pointer"
+                        className="w-full py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white hover:bg-slate-800 rounded-lg cursor-pointer"
                       >
                         Convert Approved Quote → Export Order
                       </button>
@@ -724,7 +724,7 @@ export function CrmSalesPanel({
             >
               <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
                 <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                  <FilePlus2 className="w-4 h-4 text-amber-600" />
+                  <FilePlus2 className="w-4 h-4 text-[#c8102e]" />
                   Issue Itemized CIF Quotation
                 </h3>
                 {sourcingRequests.length > 0 && (
@@ -838,9 +838,9 @@ export function CrmSalesPanel({
                 ))}
               </div>
 
-              <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <div className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                 <div>
-                  <label className="block text-xs font-bold text-amber-950 dark:text-amber-300 mb-1">
+                  <label className="block text-xs font-bold text-red-950 dark:text-red-300 mb-1">
                     Authorized Max Bid Ceiling (USD) *
                   </label>
                   <input
@@ -849,7 +849,7 @@ export function CrmSalesPanel({
                     min={0}
                     value={qMaxBid}
                     onChange={(e) => setQMaxBid(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white dark:bg-slate-950 border border-amber-400 dark:border-amber-700 rounded-lg text-slate-950 dark:text-white"
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white dark:bg-slate-950 border border-red-400 dark:border-red-700 rounded-lg text-slate-950 dark:text-white"
                   />
                 </div>
                 <div className="text-right">
@@ -877,7 +877,7 @@ export function CrmSalesPanel({
               <button
                 type="submit"
                 disabled={savingQuote}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer disabled:opacity-60"
+                className="px-5 py-2.5 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-60"
               >
                 {savingQuote ? 'Issuing...' : 'Issue Quotation to Buyer Portal'}
               </button>
@@ -899,7 +899,7 @@ export function CrmSalesPanel({
               <button
                 type="button"
                 onClick={() => setShowTargetForm((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 {showTargetForm ? 'Close Form' : 'Assign Sales Target'}
@@ -935,7 +935,7 @@ export function CrmSalesPanel({
               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
             >
               <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                <Target className="w-4 h-4 text-amber-600" />
+                <Target className="w-4 h-4 text-[#c8102e]" />
                 New Sales Target Plan
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1053,7 +1053,7 @@ export function CrmSalesPanel({
               <button
                 type="submit"
                 disabled={savingTarget}
-                className="px-5 py-2 text-sm font-semibold text-white bg-slate-950 dark:bg-amber-500 dark:text-slate-950 rounded-lg cursor-pointer"
+                className="px-5 py-2 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
               >
                 {savingTarget ? 'Saving...' : 'Save Sales Target'}
               </button>
@@ -1088,7 +1088,7 @@ export function CrmSalesPanel({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs font-mono font-semibold text-amber-600 dark:text-amber-400">
+                        <div className="text-xs font-mono font-semibold text-[#c8102e] dark:text-red-400">
                           {t.period}
                         </div>
                         <div className="text-base font-bold text-slate-950 dark:text-white">
@@ -1123,7 +1123,7 @@ export function CrmSalesPanel({
                       </div>
                       <div className="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-amber-500 rounded-full transition-all"
+                          className="h-full bg-[#c8102e] rounded-full transition-all"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -1162,7 +1162,7 @@ export function CrmSalesPanel({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
             <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <Calculator className="w-5 h-5 text-amber-600" />
+              <Calculator className="w-5 h-5 text-[#c8102e]" />
               <h3 className="text-base font-bold text-slate-950 dark:text-white">
                 Sales Commission Calculator
               </h3>
@@ -1252,7 +1252,7 @@ export function CrmSalesPanel({
 
           <div className="lg:col-span-5 bg-slate-950 text-white rounded-xl p-6 flex flex-col justify-between space-y-6">
             <div className="space-y-4">
-              <div className="text-xs font-mono uppercase tracking-wider text-amber-400">
+              <div className="text-xs font-mono uppercase tracking-wider text-red-400">
                 Projected Payout Breakdown
               </div>
               <div>

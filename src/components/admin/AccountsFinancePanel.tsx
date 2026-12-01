@@ -228,7 +228,7 @@ export function AccountsFinancePanel({
             <button
               type="button"
               onClick={() => setShowForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold hover:bg-slate-800 dark:hover:bg-amber-400 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-[#a30d25] cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{showForm ? 'Close Form' : 'Record Transaction'}</span>
@@ -259,7 +259,7 @@ export function AccountsFinancePanel({
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500 dark:text-slate-400">Outstanding Invoices</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
+          <div className="text-xl font-bold font-mono tabular-nums text-[#c8102e] dark:text-red-400 mt-1">
             {fmt(summary.outstanding)}
           </div>
         </div>
@@ -406,7 +406,7 @@ export function AccountsFinancePanel({
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-bold hover:bg-slate-800 dark:hover:bg-amber-400 cursor-pointer disabled:opacity-60"
+              className="px-5 py-2 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white text-xs font-bold hover:bg-slate-800 dark:hover:bg-[#a30d25] cursor-pointer disabled:opacity-60"
             >
               {saving ? 'Saving...' : 'Save Entry'}
             </button>
@@ -448,7 +448,7 @@ export function AccountsFinancePanel({
                 onClick={() => setTypeFilter(f)}
                 className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer ${
                   typeFilter === f
-                    ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950'
+                    ? 'bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white'
                     : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -526,7 +526,7 @@ export function AccountsFinancePanel({
                               ? 'text-emerald-600 dark:text-emerald-400'
                               : rec.status === 'overdue'
                                 ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-amber-600 dark:text-amber-400'
+                                : 'text-[#c8102e] dark:text-red-400'
                           }`}
                         >
                           {rec.status}

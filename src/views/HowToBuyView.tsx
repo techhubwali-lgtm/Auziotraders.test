@@ -104,51 +104,51 @@ export function HowToBuyView({
   };
 
   return (
-    <div className="bg-slate-50 text-slate-900">
+    <div className="bg-[#f3f5f9] text-[#0c0f16]">
       {/* Unified Header Banner + In-Page Jump Navigation */}
-      <section className="bg-slate-950 text-white border-b border-slate-800">
+      <section className="bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white border-b border-white/15">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-6">
           <div className="max-w-3xl space-y-3">
-            <div className="text-xs font-bold uppercase tracking-[0.18em] text-amber-400">
+            <div className="text-xs font-bold uppercase tracking-[0.18em] text-red-300">
               Our Services · How to Buy · About Auzio Traders
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
               Everything You Need to Source, Inspect &amp; Import Vehicles from Japan
             </h1>
-            <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+            <p className="text-sm sm:text-base text-sky-100/90 leading-relaxed">
               Explore our end-to-end Japanese vehicle export services, step-by-step international
               purchasing procedure, corporate banking details, and company background—all in one
               place.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-white/15">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => scrollToSection('services')}
-                className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 font-semibold text-white cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 font-semibold text-white cursor-pointer"
               >
                 Our Services
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('how-to-buy')}
-                className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 font-semibold text-white cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 font-semibold text-white cursor-pointer"
               >
                 How to Buy
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('about')}
-                className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 font-semibold text-white cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 font-semibold text-white cursor-pointer"
               >
                 About Us
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('faq')}
-                className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 font-semibold text-white cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 font-semibold text-white cursor-pointer"
               >
                 FAQ
               </button>
@@ -158,7 +158,7 @@ export function HowToBuyView({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white font-bold shadow-xs cursor-pointer"
               >
                 <Building2 className="w-4 h-4" />
                 <span>Sign In / Register Buyer Account</span>
@@ -168,7 +168,7 @@ export function HowToBuyView({
                 onClick={() =>
                   onNavigateView('home', { sourceMode: 'curated', anchor: 'vehicle-catalog' })
                 }
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/25 text-white font-semibold cursor-pointer"
               >
                 <span>Browse Stock &amp; Live Auctions</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -181,16 +181,16 @@ export function HowToBuyView({
       {/* =====================================================================
           SECTION 1: OUR SERVICES (8 Core Automotive Export Services)
       ====================================================================== */}
-      <section id="services" className="py-14 sm:py-18 bg-white border-b border-slate-200 scroll-mt-24">
+      <section id="services" className="py-14 sm:py-18 bg-white border-b border-[#dce6f4] scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl mb-10">
-            <div className="text-xs font-bold uppercase tracking-wider text-amber-600">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#c8102e]">
               End-to-End Automotive Trade
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight mt-1">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0c0f16] tracking-tight mt-1">
               Our Services
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 mt-2">
+            <p className="text-sm sm:text-base text-[#4a6280] mt-2">
               Comprehensive vehicle sourcing, live Japanese auction bidding, pre-shipment
               inspections, and global ocean freight tailored for individual buyers and dealerships.
             </p>
@@ -203,11 +203,11 @@ export function HowToBuyView({
               return (
                 <div
                   key={svc.id}
-                  className="bg-slate-50 rounded-2xl border border-slate-200 overflow-hidden flex flex-col justify-between hover:border-slate-300 hover:shadow-md transition-all"
+                  className="bg-[#f4f8ff] rounded-2xl border border-[#dce6f4] overflow-hidden flex flex-col justify-between hover:bg-white hover:border-[#9dc0ef] hover:shadow-[0_10px_24px_-10px_rgba(12,42,94,0.14)] transition-all"
                 >
                   <div>
                     {showPhoto ? (
-                      <div className="aspect-[16/10] bg-slate-200 overflow-hidden">
+                      <div className="aspect-[16/10] bg-[#e5eef9] overflow-hidden">
                         <img
                           src={imgSrc}
                           alt={svc.title}
@@ -217,7 +217,7 @@ export function HowToBuyView({
                       </div>
                     ) : (
                       <div className="px-5 pt-5">
-                        <div className="w-10 h-10 rounded-lg bg-slate-950 text-amber-400 flex items-center justify-center">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#090b10] to-[#1557c0] text-red-300 flex items-center justify-center shadow-xs">
                           {idx === 4 && <ShieldCheck className="w-5 h-5" />}
                           {idx === 5 && <Ship className="w-5 h-5" />}
                           {idx === 6 && <FileCheck2 className="w-5 h-5" />}
@@ -226,8 +226,8 @@ export function HowToBuyView({
                       </div>
                     )}
                     <div className="p-5">
-                      <h3 className="text-base font-bold text-slate-950">{svc.title}</h3>
-                      <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
+                      <h3 className="text-base font-bold text-[#0c0f16]">{svc.title}</h3>
+                      <p className="text-xs sm:text-sm text-[#4a6280] mt-2 leading-relaxed">
                         {svc.description}
                       </p>
                     </div>
@@ -236,7 +236,7 @@ export function HowToBuyView({
                     <button
                       type="button"
                       onClick={() => handleServiceAction(svc.ctaTarget)}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:text-amber-600 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1557c0] hover:text-[#090b10] cursor-pointer"
                     >
                       <span>{svc.ctaLabel}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -255,7 +255,7 @@ export function HowToBuyView({
       <section id="how-to-buy" className="py-14 sm:py-18 bg-slate-50 scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
           <div className="max-w-2xl">
-            <div className="text-xs font-bold uppercase tracking-wider text-amber-600">
+            <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e]">
               International Export Procedure
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight mt-1">
@@ -275,7 +275,7 @@ export function HowToBuyView({
                 aria-hidden="true"
               >
                 <div
-                  className="h-full bg-amber-500 transition-all duration-500"
+                  className="h-full bg-[#c8102e] transition-all duration-500"
                   style={{ width: `${(activeStepIdx / (PROCESS_STEPS.length - 1)) * 100}%` }}
                 />
               </div>
@@ -292,14 +292,14 @@ export function HowToBuyView({
                       onMouseEnter={() => setActiveStepIdx(idx)}
                       className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                         isActive
-                          ? 'bg-slate-900 border-amber-500 shadow-lg shadow-amber-500/10'
+                          ? 'bg-slate-900 border-[#c8102e] shadow-lg shadow-amber-500/10'
                           : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
                       }`}
                     >
                       <div
                         className={`w-10 h-10 rounded-lg font-mono text-xs font-extrabold flex items-center justify-center mb-3 transition-colors ${
                           isActive
-                            ? 'bg-amber-500 text-slate-950'
+                            ? 'bg-[#c8102e] text-white'
                             : isDone
                               ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/40'
                               : 'bg-slate-800 text-slate-300'
@@ -328,7 +328,7 @@ export function HowToBuyView({
                   className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 flex flex-col shadow-xs"
                 >
                   <div className="flex items-center justify-between">
-                    <div className="w-10 h-10 rounded-lg bg-slate-950 text-amber-400 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-lg bg-slate-950 text-red-400 flex items-center justify-center">
                       <Icon className="w-5 h-5" />
                     </div>
                     <span className="font-mono text-2xl font-extrabold text-slate-200">
@@ -347,7 +347,7 @@ export function HowToBuyView({
           {/* Official Banking & Honest Workflow Reference */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-slate-950 text-white rounded-2xl p-6 space-y-3">
-              <div className="text-xs font-mono text-amber-400 uppercase tracking-wider">
+              <div className="text-xs font-mono text-red-400 uppercase tracking-wider">
                 Official Remittance Bank (Bank TT Only)
               </div>
               <h3 className="text-lg font-bold">{settings.bankName}</h3>
@@ -358,14 +358,14 @@ export function HowToBuyView({
                 <div>SWIFT / BIC: {settings.swiftCode}</div>
                 <div>Bank Address: {settings.bankAddress}</div>
               </div>
-              <p className="text-xs text-amber-300 pt-2">
+              <p className="text-xs text-red-300 pt-2">
                 Always verify the beneficiary name matches {settings.accountName} and quote your
                 exact Proforma Invoice number on every Bank TT transfer slip.
               </p>
             </div>
 
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 space-y-3">
-              <div className="text-xs font-mono font-semibold text-amber-900 uppercase tracking-wider">
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-6 space-y-3">
+              <div className="text-xs font-mono font-semibold text-red-900 uppercase tracking-wider">
                 Transparent Operations Commitment
               </div>
               <h3 className="text-lg font-bold text-slate-950">Staff-Managed Trade Governance</h3>
@@ -397,7 +397,7 @@ export function HowToBuyView({
             </div>
 
             <div className="lg:col-span-6 space-y-5">
-              <div className="text-xs font-bold uppercase tracking-wider text-amber-600">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e]">
                 About Auzio Traders
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight">
@@ -442,7 +442,7 @@ export function HowToBuyView({
       <section id="faq" className="py-14 sm:py-18 bg-slate-50 scroll-mt-24">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-10">
-            <div className="text-xs font-bold uppercase tracking-wider text-amber-600">
+            <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e]">
               Export Clarity
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight mt-1">
@@ -470,7 +470,7 @@ export function HowToBuyView({
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
-                        isOpen ? 'rotate-180 text-amber-600' : ''
+                        isOpen ? 'rotate-180 text-[#c8102e]' : ''
                       }`}
                     />
                   </button>

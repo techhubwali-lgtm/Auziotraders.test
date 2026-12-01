@@ -50,7 +50,7 @@ interface DashboardFinancialSalesProps {
   onNavigateSection: (section: string, opts?: { filter?: string; search?: string }) => void;
 }
 
-const CHART_COLORS = ['#0f172a', '#d97706', '#0ea5e9', '#10b981', '#6366f1', '#f43f5e', '#8b5cf6'];
+const CHART_COLORS = ['#0f172a', '#c8102e', '#0ea5e9', '#10b981', '#6366f1', '#f43f5e', '#8b5cf6'];
 
 export function DashboardFinancialSales({
   analytics,
@@ -214,7 +214,7 @@ export function DashboardFinancialSales({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <DollarSign className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <DollarSign className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Financial Intelligence & Cash Flow
                 </h3>
@@ -282,7 +282,7 @@ export function DashboardFinancialSales({
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Outstanding Balances
               </div>
-              <div className="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1">
+              <div className="text-lg font-bold text-[#c8102e] dark:text-red-400 tabular-nums mt-1">
                 {fmt(analytics.accountingSummary.outstandingReceivablesUsd)}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -324,7 +324,7 @@ export function DashboardFinancialSales({
                     />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     <Bar dataKey="Revenue" fill="#0f172a" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="Expenses" fill="#d97706" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="Expenses" fill="#c8102e" radius={[4, 4, 0, 0]} />
                     {canSeeProfit && (
                       <Line
                         type="monotone"
@@ -579,7 +579,7 @@ export function DashboardFinancialSales({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <TrendingUp className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   Sales Performance Analytics & Team Leaderboard
                 </h3>
@@ -596,7 +596,7 @@ export function DashboardFinancialSales({
                   onClick={() => setSalesGranularity(g)}
                   className={`px-2.5 py-1 rounded-md font-semibold capitalize cursor-pointer ${
                     salesGranularity === g
-                      ? 'bg-slate-950 text-white dark:bg-amber-500 dark:text-slate-950'
+                      ? 'bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                   }`}
                 >
@@ -673,7 +673,7 @@ export function DashboardFinancialSales({
                     {analytics.bestModels.slice(0, 4).map((m) => (
                       <div key={m.name} className="flex items-center justify-between">
                         <span className="text-slate-700 dark:text-slate-300 truncate max-w-[165px]">{m.name}</span>
-                        <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
+                        <span className="font-mono font-semibold text-[#c8102e] dark:text-red-400">
                           {m.units} sold
                         </span>
                       </div>
@@ -790,7 +790,7 @@ export function DashboardFinancialSales({
                                 row.achievementPct >= 100
                                   ? 'text-emerald-600 dark:text-emerald-400'
                                   : row.achievementPct >= 60
-                                  ? 'text-amber-600 dark:text-amber-400'
+                                  ? 'text-[#c8102e] dark:text-red-400'
                                   : 'text-rose-600 dark:text-rose-400'
                               }
                             >
@@ -802,7 +802,7 @@ export function DashboardFinancialSales({
                         </td>
                         <td className="px-3 py-2.5 tabular-nums">
                           {row.pendingFollowUps > 0 ? (
-                            <span className="font-semibold text-amber-600 dark:text-amber-400">
+                            <span className="font-semibold text-[#c8102e] dark:text-red-400">
                               {row.pendingFollowUps}
                             </span>
                           ) : (
@@ -827,7 +827,7 @@ export function DashboardFinancialSales({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <BarChart3 className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
                 <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
                   CRM Sales Pipeline & Follow-Up Queue
                 </h3>
@@ -852,10 +852,10 @@ export function DashboardFinancialSales({
                 key={stage.id}
                 type="button"
                 onClick={() => onNavigateSection('crm', { filter: stage.filterStatus })}
-                className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-amber-500/70 dark:hover:border-amber-500/70 bg-slate-50/50 dark:bg-slate-950/40 transition-colors cursor-pointer group"
+                className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#c8102e]/70 dark:hover:border-[#c8102e]/70 bg-slate-50/50 dark:bg-slate-950/40 transition-colors cursor-pointer group"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 group-hover:text-amber-600 dark:group-hover:text-amber-400 truncate">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 group-hover:text-[#c8102e] dark:group-hover:text-red-400 truncate">
                     {stage.label}
                   </span>
                   <span
@@ -926,7 +926,7 @@ export function DashboardFinancialSales({
                               f.priority === 'urgent' || f.priority === 'high'
                                 ? 'text-rose-600 dark:text-rose-400'
                                 : f.priority === 'medium'
-                                ? 'text-amber-600 dark:text-amber-400'
+                                ? 'text-[#c8102e] dark:text-red-400'
                                 : 'text-slate-500'
                             }`}
                           >

@@ -1,4 +1,5 @@
 import {
+  Clock,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -9,7 +10,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { buildDynamicCurrencyList } from '../data/currencies';
 import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import { isStaffRole } from '../data/permissions';
@@ -83,6 +84,52 @@ export function Navbar({
   onSignOut,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [jstClock, setJstClock] = useState(() => {
+    try {
+      const now = new Date();
+      const dateStr = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Tokyo',
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(now);
+      const timeStr = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Tokyo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(now);
+      return { dateStr, timeStr };
+    } catch {
+      return { dateStr: 'Tokyo', timeStr: 'JST' };
+    }
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      try {
+        const now = new Date();
+        const dateStr = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Tokyo',
+          weekday: 'short',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }).format(now);
+        const timeStr = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Tokyo',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).format(now);
+        setJstClock({ dateStr, timeStr });
+      } catch {
+        // Ignore Intl error
+      }
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const selectedCountry = useMemo(
     () => getWorldCountryByCode(selectedCountryCode),
@@ -145,7 +192,7 @@ export function Navbar({
           href="https://www.exchangerate-api.com"
           target="_blank"
           rel="noopener noreferrer"
-          className="underline hover:text-amber-700 transition-colors"
+          className="underline hover:text-[#c8102e] transition-colors"
         >
           Rates By Exchange Rate API
         </a>
@@ -188,24 +235,24 @@ export function Navbar({
   ];
 
   return (
-    <header className="sticky top-0 z-50 no-print shadow-xs">
-      {/* Top Utility Bar: Currency, Country, Port & Verified Contact */}
-      <div className="bg-slate-950 text-slate-200 border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <header className="sticky top-0 z-50 no-print shadow-md">
+      {/* Top Utility Bar: Carbon Black with Crimson Red Accents */}
+      <div className="bg-[#090b10] text-slate-200 border-b border-red-600/35">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           {/* Contact Information */}
           <div className="hidden md:flex items-center gap-4 text-slate-300">
             <a
               href={`tel:${landingContent.contactPhone.replace(/\s+/g, '')}`}
-              className="inline-flex items-center gap-1.5 hover:text-amber-400 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 hover:text-red-400 transition-colors whitespace-nowrap"
             >
-              <Phone className="w-3.5 h-3.5 text-amber-500" />
+              <Phone className="w-3.5 h-3.5 text-[#dc2626]" />
               <span className="font-mono text-[11px]">{landingContent.contactPhone}</span>
             </a>
             <a
               href={`mailto:${landingContent.contactEmail}`}
-              className="inline-flex items-center gap-1.5 hover:text-amber-400 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 hover:text-red-400 transition-colors whitespace-nowrap"
             >
-              <Mail className="w-3.5 h-3.5 text-amber-500" />
+              <Mail className="w-3.5 h-3.5 text-[#dc2626]" />
               <span>{landingContent.contactEmail}</span>
             </a>
           </div>
@@ -258,7 +305,7 @@ export function Navbar({
                     : 'Refresh live exchange rates'
                 }
                 aria-label="Refresh live exchange rates"
-                className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-slate-700 bg-slate-900 text-slate-300 hover:text-amber-400 hover:border-slate-500 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-white/15 bg-[#121621] text-slate-300 hover:text-red-400 hover:border-red-500/50 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${liveFx.loading ? 'animate-spin' : ''}`} />
                 {liveFx.ok && liveFx.updatedAt && (
@@ -272,47 +319,62 @@ export function Navbar({
         </div>
       </div>
 
-      {/* Main Navigation Bar */}
-      <div className="bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      {/* Main Navigation Bar — Carbon Black & Royal Blue with Crimson Red Accent */}
+      <div className="bg-gradient-to-r from-[#090b10] via-[#0d1c3a] to-[#123d8a] text-white border-b-2 border-[#c8102e]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[68px] flex items-center justify-between gap-4">
           {/* Official Brand Logo */}
           <button
             type="button"
             onClick={() => onNavigateView('home')}
-            className="flex items-center gap-2.5 shrink-0 cursor-pointer group focus:outline-none"
+            aria-label="Auzio Traders Home"
+            className="flex items-center gap-3 shrink-0 cursor-pointer group focus:outline-none"
           >
-            <img
-              src={OFFICIAL_LOGO_URL}
-              alt="Auzio Traders official logo"
-              className="w-11 h-11 rounded-full object-cover border border-slate-200 shadow-xs bg-white transition-transform group-hover:scale-[1.03]"
-            />
-            <div className="text-left leading-tight">
-              <div className="text-sm sm:text-base font-extrabold tracking-tight text-slate-950">
-                AUZIO <span className="text-amber-600">TRADERS</span>
+            <span className="h-11 sm:h-12 w-[108px] sm:w-[120px] rounded-xl bg-white px-2 flex items-center justify-center overflow-hidden shadow-sm ring-1 ring-white/25 group-hover:ring-red-500/80 transition-all">
+              <img
+                src={OFFICIAL_LOGO_URL}
+                alt="Auzio Traders official logo"
+                className="w-[100px] sm:w-[112px] max-w-none h-auto object-contain transition-transform group-hover:scale-[1.03]"
+              />
+            </span>
+            <div className="hidden sm:block text-left leading-tight">
+              <div className="text-sm font-extrabold tracking-tight text-white">
+                <span className="text-[#ef4444]">AUZIO</span> TRADERS
               </div>
-              <div className="text-[10px] font-medium text-slate-500 tracking-wide uppercase">
+              <div className="text-[10px] font-medium text-blue-200/85 tracking-wide uppercase">
                 Japan Auto Export
               </div>
             </div>
           </button>
 
-          {/* Desktop Primary Navigation (4 Clean Consolidated Links) */}
-          <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1">
+          {/* Desktop Primary Navigation (Clean Single-Line Links with Royal Blue Active State) */}
+          <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1.5">
             {navLinks.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={item.onClick}
-                className={`px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                className={`px-3.5 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${
                   item.active
-                    ? 'text-amber-600 bg-amber-50'
-                    : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
+                    ? 'bg-[#1557c0] text-white shadow-sm ring-1 ring-blue-300/35'
+                    : 'text-slate-200 hover:text-white hover:bg-white/10'
                 }`}
               >
                 {item.label}
               </button>
             ))}
           </nav>
+
+          {/* Live Japan Time (JST) Indicator */}
+          <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#090b10]/85 border border-blue-400/30 text-[11px] shrink-0">
+            <Clock className="w-3.5 h-3.5 text-[#ef4444] shrink-0" />
+            <div className="leading-tight">
+              <div className="text-[9.5px] font-medium text-blue-200/80">Japan Time (JST)</div>
+              <div className="font-semibold text-white tabular-nums whitespace-nowrap">
+                {jstClock.dateStr}{' '}
+                <span className="text-red-400 font-mono font-bold">{jstClock.timeStr}</span>
+              </div>
+            </div>
+          </div>
 
           {/* Single Universal Login CTA (or authenticated Dashboard + Sign Out) */}
           <div className="flex items-center gap-2 shrink-0">
@@ -321,10 +383,10 @@ export function Navbar({
                 <button
                   type="button"
                   onClick={() => onNavigateView(dashboardView)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     activeView === dashboardView
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-slate-950 hover:bg-slate-800 text-white'
+                      ? 'bg-[#c8102e] text-white shadow-xs'
+                      : 'bg-white text-[#090b10] hover:bg-blue-50'
                   }`}
                 >
                   <LayoutDashboard className="w-3.5 h-3.5" />
@@ -335,7 +397,7 @@ export function Navbar({
                   onClick={onSignOut}
                   title="Sign out"
                   aria-label="Sign out"
-                  className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                  className="p-2 rounded-xl border border-white/20 bg-white/10 text-slate-200 hover:text-white hover:bg-[#c8102e] hover:border-red-400/60 transition-colors cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -345,15 +407,15 @@ export function Navbar({
                 <button
                   type="button"
                   onClick={() => onOpenLogin('login')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 border border-slate-200 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white hover:bg-white/15 border border-white/25 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 >
-                  <LogIn className="w-4 h-4 text-slate-600" />
+                  <LogIn className="w-4 h-4 text-blue-300" />
                   <span>Login</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenLogin('signup')}
-                  className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 whitespace-nowrap shrink-0 transition-colors shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white whitespace-nowrap shrink-0 transition-colors shadow-xs cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Sign Up</span>
@@ -367,7 +429,7 @@ export function Navbar({
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="lg:hidden p-2 rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 cursor-pointer"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -377,7 +439,7 @@ export function Navbar({
 
       {/* Mobile / Tablet Responsive Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-white border-b border-slate-200 shadow-xl">
+        <div className="lg:hidden bg-white border-b border-[#dce6f4] shadow-xl">
           <div className="max-w-7xl mx-auto px-4 py-4 space-y-1">
             {navLinks.map((item) => (
               <button
@@ -387,9 +449,9 @@ export function Navbar({
                   item.onClick();
                   setMobileMenuOpen(false);
                 }}
-                className={`w-full text-left px-3.5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
                   item.active
-                    ? 'bg-amber-50 text-amber-700'
+                    ? 'bg-[#e8f0fe] text-[#0c3c78]'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
                 }`}
               >
@@ -416,7 +478,7 @@ export function Navbar({
                     onOpenLogin('signup');
                     setMobileMenuOpen(false);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#c8102e] hover:bg-[#a30d25] text-white font-bold text-sm cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Sign Up</span>
@@ -427,16 +489,16 @@ export function Navbar({
             <div className="pt-3 mt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-2">
               <a
                 href={`tel:${landingContent.contactPhone.replace(/\s+/g, '')}`}
-                className="inline-flex items-center gap-1.5 hover:text-amber-600"
+                className="inline-flex items-center gap-1.5 hover:text-[#c8102e]"
               >
-                <Phone className="w-3.5 h-3.5 text-amber-600" />
+                <Phone className="w-3.5 h-3.5 text-[#c8102e]" />
                 <span className="font-mono">{landingContent.contactPhone}</span>
               </a>
               <a
                 href={`mailto:${landingContent.contactEmail}`}
-                className="inline-flex items-center gap-1.5 hover:text-amber-600"
+                className="inline-flex items-center gap-1.5 hover:text-[#c8102e]"
               >
-                <Mail className="w-3.5 h-3.5 text-amber-600" />
+                <Mail className="w-3.5 h-3.5 text-[#c8102e]" />
                 <span>{landingContent.contactEmail}</span>
               </a>
             </div>

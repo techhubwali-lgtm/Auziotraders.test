@@ -128,7 +128,7 @@ export function SearchableSelect({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1557c0]"
               />
             </div>
           </div>
@@ -152,7 +152,7 @@ export function SearchableSelect({
                     }}
                     className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-amber-50 text-slate-950'
+                        ? 'bg-red-50 text-slate-950'
                         : 'hover:bg-slate-50 text-slate-800'
                     }`}
                   >
@@ -175,7 +175,7 @@ export function SearchableSelect({
                         <div className="text-[11px] text-slate-500 truncate">{opt.sublabel}</div>
                       )}
                     </div>
-                    {active && <Check className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+                    {active && <Check className="w-3.5 h-3.5 text-[#c8102e] shrink-0" />}
                   </button>
                 );
               })

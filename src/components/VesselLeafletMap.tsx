@@ -329,10 +329,10 @@ export function VesselLeafletMap({
         className={`relative rounded-xl overflow-hidden border border-slate-200 bg-slate-950 text-white flex items-center justify-center p-6 text-center ${heightClass}`}
       >
         <div className="max-w-md space-y-2">
-          <Layers className="w-8 h-8 text-amber-400 mx-auto" />
+          <Layers className="w-8 h-8 text-red-400 mx-auto" />
           <div className="text-sm font-bold">Google Maps Satellite API Key Required</div>
           <p className="text-xs text-slate-300">
-            Configure <span className="font-mono text-amber-300">VITE_GOOGLE_MAPS_API_KEY</span> in
+            Configure <span className="font-mono text-red-300">VITE_GOOGLE_MAPS_API_KEY</span> in
             your environment secrets to load live Google Maps satellite imagery.
           </p>
         </div>
@@ -397,7 +397,7 @@ export function VesselLeafletMap({
               onClick={() => setMapTypeId(id)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
                 active
-                  ? 'bg-amber-400 text-slate-950 shadow-xs'
+                  ? 'bg-[#c8102e] text-white shadow-xs'
                   : 'text-slate-200 hover:bg-white/10 hover:text-white'
               }`}
             >
@@ -416,7 +416,7 @@ export function VesselLeafletMap({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold bg-slate-950/85 backdrop-blur-md text-white border border-white/15 hover:bg-slate-900 rounded-lg shadow-lg cursor-pointer"
           title="Fit all tracked vessels in view"
         >
-          <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+          <Maximize2 className="w-3.5 h-3.5 text-red-400" />
           Fit Fleet
         </button>
       </div>
@@ -424,7 +424,7 @@ export function VesselLeafletMap({
       {/* Empty Coordinates Overlay */}
       {positionedVessels.length === 0 && (
         <div className="absolute bottom-7 left-3 z-10 max-w-md bg-slate-950/90 backdrop-blur text-white px-3.5 py-2.5 rounded-lg border border-slate-700 text-xs">
-          <div className="font-semibold text-amber-400">Live Satellite Map Ready</div>
+          <div className="font-semibold text-red-400">Live Satellite Map Ready</div>
           <p className="text-[11px] text-slate-300 mt-0.5">
             Enter a vessel IMO number, MMSI, or ship name above to locate and zoom directly onto
             its live ocean position in Google Satellite view.
