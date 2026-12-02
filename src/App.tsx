@@ -1,6 +1,7 @@
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -25,22 +26,16 @@ import { WorkflowStatusModal } from './components/WorkflowStatusModal';
 import { DEFAULT_LANDING_CONTENT } from './data/landingDefaults';
 import { hasModulePermission, isStaffRole } from './data/permissions';
 import { calculateCif } from './data/ports';
-import {
-  DEFAULT_COMPANY_SETTINGS,
-  DEMO_USERS,
-  SEED_AUDIT_LOGS,
-  SEED_DOCUMENTS,
-  SEED_MESSAGES,
-  SEED_ORDERS,
-  SEED_QUOTATIONS,
-  SEED_SOURCING_REQUESTS,
-  SEED_VEHICLES,
-} from './data/seedData';
+import { DEFAULT_COMPANY_SETTINGS } from './data/seedData';
 import {
   getWorldCountryByCode,
   getWorldCountryByPortId,
 } from './data/worldCountriesPorts';
 import { auth, googleProvider } from './lib/firebase';
+import {
+  toggleSavedVehicleForCustomer,
+  updateExtendedCustomerProfile,
+} from './services/enterpriseService';
 import {
   applyExchangeMargins,
   fetchLiveExchangeRates,
@@ -111,7 +106,6 @@ import {
   subscribeVehicles,
   subscribeVessels,
   toggleDocumentVisibility,
-  updateCustomerProfile,
   updateFinanceRecordStatus,
   updateInquiryStaff,
   updateOrderLogistics,
@@ -228,9 +222,9 @@ function formatFirebaseAuthError(err: unknown): string {
 }
 
 export default function App() {
-  // Navigation & Global Trade Preferences (persisted in localStorage)
+  // Navigation & Global Trade Preferences (persisted in localStorage, UK/GBP defaults)
   const [activeView, setActiveView] = useState<AppView>('home');
-  const [catalogSourceMode, setCatalogSourceMode] = useState<CatalogSourceMode>('dealer_stock');
+  const [catalogSourceMode, setCatalogSourceMode] = useState<CatalogSourceMode>('curated');
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
@@ -239,15 +233,15 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  const [customerTab, setCustomerTab] = useState<CustomerPortalTab>('profile');
+  const [customerTab, setCustomerTab] = useState<CustomerPortalTab>('overview');
   const [currency, setCurrencyState] = useState<CurrencyCode>(() =>
-    readStorage(STORAGE_CURRENCY_KEY, 'USD')
+    readStorage(STORAGE_CURRENCY_KEY, 'GBP')
   );
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>(() =>
-    readStorage(STORAGE_COUNTRY_KEY, 'KE')
+    readStorage(STORAGE_COUNTRY_KEY, 'GB')
   );
   const [selectedPortId, setSelectedPortIdState] = useState<string>(() =>
-    readStorage(STORAGE_PORT_KEY, 'mombasa-ke')
+    readStorage(STORAGE_PORT_KEY, 'southampton-uk')
   );
 
   // Live Exchange Rates State (zero fake fallback rates)
@@ -303,15 +297,6 @@ export default function App() {
   const [cloudTeamMessages, setCloudTeamMessages] = useState<TeamChannelMessage[]>([]);
   const [cloudSalesTargets, setCloudSalesTargets] = useState<SalesTarget[]>([]);
   const [cloudStaffInvitations, setCloudStaffInvitations] = useState<StaffInvitation[]>([]);
-
-  // Local fallback datasets for non-populated collections
-  const [localUsers, setLocalUsers] = useState<UserProfile[]>(DEMO_USERS);
-  const [localRequests, setLocalRequests] = useState<SourcingRequest[]>(SEED_SOURCING_REQUESTS);
-  const [localQuotations, setLocalQuotations] = useState<Quotation[]>(SEED_QUOTATIONS);
-  const [localOrders, setLocalOrders] = useState<ExportOrder[]>(SEED_ORDERS);
-  const [localMessages, setLocalMessages] = useState<OrderMessage[]>(SEED_MESSAGES);
-  const [localDocs, setLocalDocs] = useState<ExportDocument[]>(SEED_DOCUMENTS);
-  const [localAuditLogs, setLocalAuditLogs] = useState<AuditLogEntry[]>(SEED_AUDIT_LOGS);
 
   // Modals & Overlays
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -371,7 +356,7 @@ export default function App() {
     (countryCode: string) => {
       const country = getWorldCountryByCode(countryCode);
       setSelectedCountryCode(country.code);
-      const defaultPort = country.ports[0]?.id || 'mombasa-ke';
+      const defaultPort = country.ports[0]?.id || 'southampton-uk';
       setSelectedPortIdState(defaultPort);
       try {
         localStorage.setItem(STORAGE_COUNTRY_KEY, country.code);
@@ -514,17 +499,17 @@ export default function App() {
         setCloudProfile({
           uid: user.uid,
           email: user.email,
-          displayName: user.displayName || 'Auzio Trade Director',
+          displayName: user.displayName || 'Auzio Owner',
           role: 'admin',
           department: 'Owner & Management',
           designationLevel: 'director',
           accountStatus: 'active',
           twoFactorRequired: true,
-          companyName: 'AUZIO TRADERS HQ',
-          country: 'Japan',
-          defaultPortId: 'mombasa-ke',
-          phone: '+81-45-550-8924',
-          consigneeAddress: 'Yokohama, Japan',
+          companyName: 'Auzio Traders',
+          country: 'United Kingdom',
+          defaultPortId: 'southampton-uk',
+          phone: '',
+          consigneeAddress: '',
           assignedRepName: '',
           assignedRepEmail: '',
           verified: true,
@@ -620,6 +605,15 @@ export default function App() {
   const realCustomerUid =
     isAuthenticated && isBuyerRole(effectiveRole) && firebaseUser ? firebaseUser.uid : null;
 
+  // Enforce RBAC route guards: never allow unauthorized access to Staff Console or Buyer Portal
+  useEffect(() => {
+    if (activeView === 'staff_console' && !realStaff) {
+      setActiveView('home');
+    } else if (activeView === 'customer_portal' && !isAuthenticated) {
+      setActiveView('home');
+    }
+  }, [activeView, realStaff, isAuthenticated]);
+
   // Subscribe to testimonials (public gets approved only; staff gets all for moderation)
   useEffect(() => {
     const unsubT = subscribeTestimonials(realStaff, setTestimonials);
@@ -628,10 +622,15 @@ export default function App() {
 
   useEffect(() => {
     const unsubs: (() => void)[] = [];
+    const salesScope =
+      realStaff && (effectiveRole === 'sales' || effectiveRole === 'team_lead') && firebaseUser?.uid
+        ? { uid: firebaseUser.uid, email: firebaseUser.email || activeProfile?.email || '' }
+        : null;
+
     if (realStaff || realCustomerUid) {
-      unsubs.push(subscribeSourcingRequests(realStaff, realCustomerUid, setCloudRequests));
-      unsubs.push(subscribeQuotations(realStaff, realCustomerUid, setCloudQuotations));
-      unsubs.push(subscribeOrders(realStaff, realCustomerUid, setCloudOrders));
+      unsubs.push(subscribeSourcingRequests(realStaff, realCustomerUid, setCloudRequests, salesScope));
+      unsubs.push(subscribeQuotations(realStaff, realCustomerUid, setCloudQuotations, salesScope));
+      unsubs.push(subscribeOrders(realStaff, realCustomerUid, setCloudOrders, salesScope));
       unsubs.push(subscribeOrderMessages(realStaff, realCustomerUid, setCloudMessages));
       unsubs.push(subscribeDocuments(realStaff, realCustomerUid, setCloudDocs));
     } else {
@@ -643,12 +642,16 @@ export default function App() {
     }
 
     if (realStaff) {
-      unsubs.push(subscribeUsers(true, setCloudUsers));
-      unsubs.push(subscribeInquiries(true, setCloudInquiries));
+      unsubs.push(subscribeUsers(true, setCloudUsers, salesScope));
+      unsubs.push(subscribeInquiries(true, setCloudInquiries, salesScope));
       unsubs.push(subscribeTeamTasks(true, setCloudTeamTasks));
       unsubs.push(subscribeTeamMessages(true, setCloudTeamMessages));
-      unsubs.push(subscribeSalesTargets(true, setCloudSalesTargets));
-      unsubs.push(subscribeApiIntegrationConfig(true, setIntegrationConfig));
+      unsubs.push(subscribeSalesTargets(true, setCloudSalesTargets, salesScope));
+      if (effectiveRole !== 'sales') {
+        unsubs.push(subscribeApiIntegrationConfig(true, setIntegrationConfig));
+      } else {
+        setIntegrationConfig(DEFAULT_API_INTEGRATION_CONFIG);
+      }
     } else {
       setCloudUsers([]);
       setCloudInquiries([]);
@@ -671,8 +674,21 @@ export default function App() {
     }
 
     if (canViewHr) {
-      unsubs.push(subscribeHrEmployees(true, setCloudHrEmployees));
-      unsubs.push(subscribeHrLeaveRequests(true, setCloudHrLeaveRequests));
+      const canViewAllHrEmployees =
+        effectiveRole === 'owner' ||
+        effectiveRole === 'admin' ||
+        effectiveRole === 'sub_admin' ||
+        effectiveRole === 'manager' ||
+        effectiveRole === 'management' ||
+        effectiveRole === 'sales_manager' ||
+        effectiveRole === 'hr';
+      const canViewAllLeave = canViewAllHrEmployees || effectiveRole === 'team_lead';
+      const selfEmail = canViewAllHrEmployees
+        ? null
+        : firebaseUser?.email || activeProfile?.email || null;
+      const selfUid = canViewAllLeave ? null : firebaseUser?.uid || null;
+      unsubs.push(subscribeHrEmployees(true, setCloudHrEmployees, selfEmail));
+      unsubs.push(subscribeHrLeaveRequests(true, setCloudHrLeaveRequests, selfUid));
     } else {
       setCloudHrEmployees([]);
       setCloudHrLeaveRequests([]);
@@ -687,7 +703,18 @@ export default function App() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [realStaff, canViewUsers, canViewFinance, canViewHr, canViewAudit, realCustomerUid]);
+  }, [
+    realStaff,
+    effectiveRole,
+    firebaseUser?.uid,
+    firebaseUser?.email,
+    activeProfile?.email,
+    canViewUsers,
+    canViewFinance,
+    canViewHr,
+    canViewAudit,
+    realCustomerUid,
+  ]);
 
   // Staff capability checks for ExchangeRate cache writes & Vessel AIS persistence
   const canPersistFxCache = Boolean(
@@ -865,23 +892,20 @@ export default function App() {
     void handlePersistLiveAisToFirestore();
   }, [canPersistVessels, liveAisPositions, handlePersistLiveAisToFirestore]);
 
-  // Resolved datasets
-  const vehicles = useMemo(
-    () => (cloudVehicles.length > 0 ? cloudVehicles : SEED_VEHICLES),
-    [cloudVehicles]
-  );
+  // Live Firestore datasets only (zero fake seed fallbacks)
+  const vehicles = cloudVehicles;
   const persistedVehicleIds = useMemo(
     () => new Set(cloudVehicles.map((v) => v.id)),
     [cloudVehicles]
   );
 
-  const users = isLiveFirestoreMode && cloudUsers.length > 0 ? cloudUsers : localUsers;
-  const sourcingRequests = isLiveFirestoreMode ? cloudRequests : localRequests;
-  const quotations = isLiveFirestoreMode ? cloudQuotations : localQuotations;
-  const orders = isLiveFirestoreMode ? cloudOrders : localOrders;
-  const messages = isLiveFirestoreMode ? cloudMessages : localMessages;
-  const documents = isLiveFirestoreMode ? cloudDocs : localDocs;
-  const auditLogs = isLiveFirestoreMode ? cloudAuditLogs : localAuditLogs;
+  const users = cloudUsers;
+  const sourcingRequests = cloudRequests;
+  const quotations = cloudQuotations;
+  const orders = cloudOrders;
+  const messages = cloudMessages;
+  const documents = cloudDocs;
+  const auditLogs = cloudAuditLogs;
 
   // Universal Login Flow — automatically identifies assigned role & routes user
   const handleUniversalGoogleSignIn = async () => {
@@ -936,17 +960,17 @@ export default function App() {
         const adminProfile: UserProfile = {
           uid: user.uid,
           email: user.email || BOOTSTRAP_ADMIN_EMAIL,
-          displayName: user.displayName || 'Auzio Trade Director',
+          displayName: user.displayName || 'Auzio Owner',
           role: 'admin',
           department: 'Owner & Management',
           designationLevel: 'director',
           accountStatus: 'active',
           twoFactorRequired: true,
-          companyName: 'AUZIO TRADERS HQ',
-          country: 'Japan',
-          defaultPortId: 'mombasa-ke',
-          phone: '+81-45-550-8924',
-          consigneeAddress: 'Yokohama, Japan',
+          companyName: 'Auzio Traders',
+          country: 'United Kingdom',
+          defaultPortId: 'southampton-uk',
+          phone: '',
+          consigneeAddress: '',
           assignedRepName: '',
           assignedRepEmail: '',
           verified: true,
@@ -987,7 +1011,7 @@ export default function App() {
     }
   };
 
-  // Open Email & Password Registration — anyone can sign up; default role is customer until Admin defines department role
+  // Open Email & Password Registration — anyone can sign up; triggers email verification
   const handleEmailSignUp = async (input: {
     fullName: string;
     email: string;
@@ -998,6 +1022,7 @@ export default function App() {
     try {
       const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
       await updateProfile(cred.user, { displayName: input.fullName.trim() });
+      await sendEmailVerification(cred.user).catch(() => {});
 
       const country = getWorldCountryByCode(selectedCountryCode);
       const created = await registerCustomerProfile({
@@ -1016,7 +1041,9 @@ export default function App() {
       setNeedsProfileCompletion(false);
       setLoginModalOpen(false);
       setActiveView('customer_portal');
-      notify(`Welcome, ${created.displayName}! Your account has been created.`);
+      notify(
+        `Welcome, ${created.displayName}! Please check your email to verify your account.`
+      );
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
     } finally {
@@ -1173,6 +1200,25 @@ export default function App() {
     });
   };
 
+  // Save / bookmark vehicle toggle (persisted to customer Firestore profile)
+  const handleToggleSavedVehicle = async (vehicleId: string) => {
+    if (!isAuthenticated || !activeProfile) {
+      openAuthModal('login');
+      notify('Sign in to save vehicles to your shortlist.');
+      return;
+    }
+    const current = activeProfile.savedVehicleIds || [];
+    try {
+      const next = await toggleSavedVehicleForCustomer(activeProfile.uid, current, vehicleId);
+      setCloudProfile((prev) => (prev ? { ...prev, savedVehicleIds: next } : prev));
+      notify(
+        next.includes(vehicleId) ? 'Saved to your shortlist' : 'Removed from saved vehicles'
+      );
+    } catch {
+      notify('Could not update saved vehicles right now.');
+    }
+  };
+
   // Proforma Invoice trigger (preserves confirmed invoice exchange rates when locked)
   const openProformaForVehicle = (params: {
     vehicle: Vehicle;
@@ -1260,7 +1306,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen flex flex-col bg-[#f3f5f9] text-[#0c0f16]">
+      <div className="min-h-screen flex flex-col bg-[#F7F8FA] text-[#111827]">
         {gmpQuotaExceeded && (
           <div className="bg-red-50 border-b border-red-200 text-red-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
             <span>
@@ -1284,6 +1330,7 @@ export default function App() {
             selectedCountryCode={selectedCountryCode}
             selectedPortId={selectedPortId}
             liveFx={effectiveLiveFx}
+            settings={effectiveSettings}
             landingContent={landingContent}
             isAuthenticated={isAuthenticated}
             userRole={effectiveRole}
@@ -1292,7 +1339,6 @@ export default function App() {
             onCurrencyChange={handleCurrencyChange}
             onCountryChange={handleCountryChange}
             onPortChange={(pid) => handlePortChange(pid)}
-            onRefreshFx={() => void handleManualFxRefresh()}
             onOpenLogin={openAuthModal}
             onSignOut={() => void handleSignOut()}
           />
@@ -1300,10 +1346,10 @@ export default function App() {
 
         {/* Floating Compare Tray when buyer selects vehicles to compare */}
         {activeView !== 'staff_console' && compareIds.length > 0 && (
-          <div className="bg-[#0a295c] text-white border-b border-white/15 no-print">
+          <div className="bg-[#0B1B33] text-white border-b border-white/15 no-print">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
-                <GitCompare className="w-4 h-4 text-red-300" />
+                <GitCompare className="w-4 h-4 text-red-400" />
                 <span>
                   <strong>{compareIds.length}</strong> vehicle{compareIds.length === 1 ? '' : 's'}{' '}
                   selected for side-by-side comparison
@@ -1313,14 +1359,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCompareOpen(true)}
-                  className="px-3.5 py-1 rounded-lg bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white font-bold cursor-pointer"
+                  className="px-3.5 py-1 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold cursor-pointer"
                 >
                   Compare Now
                 </button>
                 <button
                   type="button"
                   onClick={() => setCompareIds([])}
-                  className="text-sky-200 hover:text-white cursor-pointer"
+                  className="text-slate-300 hover:text-white cursor-pointer"
                 >
                   Clear
                 </button>
@@ -1333,6 +1379,7 @@ export default function App() {
           {(activeView === 'home' || activeView === 'catalog') && (
             <LandingView
               vehicles={vehicles}
+              orders={orders}
               currency={currency}
               liveFx={effectiveLiveFx}
               settings={effectiveSettings}
@@ -1342,6 +1389,7 @@ export default function App() {
               landingContent={landingContent}
               testimonials={testimonials}
               compareIds={compareIds}
+              savedVehicleIds={activeProfile?.savedVehicleIds || []}
               canImportToFirestore={canImportToFirestore}
               isAuthenticated={isAuthenticated}
               userProfile={activeProfile}
@@ -1352,6 +1400,7 @@ export default function App() {
               onCountryChange={handleCountryChange}
               onPortChange={(pid) => handlePortChange(pid)}
               onSourceModeChange={setCatalogSourceMode}
+              onToggleSavedVehicle={(vid) => void handleToggleSavedVehicle(vid)}
               onDealerInquirySubmitted={(code) =>
                 notify(`Dealer stock inquiry saved — Reference ${code}`)
               }
@@ -1456,9 +1505,13 @@ export default function App() {
               vessels={mergedVessels}
               messages={messages}
               documents={documents}
+              savedVehicleIds={activeProfile?.savedVehicleIds || []}
               prefillVehicle={prefillSourcingVehicle}
               isLiveFirestoreMode={isLiveFirestoreMode}
               onClearPrefillVehicle={() => setPrefillSourcingVehicle(null)}
+              onToggleSavedVehicle={(vid) => void handleToggleSavedVehicle(vid)}
+              onSelectVehicle={(v) => setSelectedVehicle(v)}
+              onNotify={notify}
               onOpenVesselTracking={() => handleNavigateView('track')}
               onOpenCustomerLogin={() => {
                 setAuthError('');
@@ -1485,70 +1538,30 @@ export default function App() {
               }
               onSaveProfile={async (updates) => {
                 if (!activeProfile) return;
-                if (isLiveFirestoreMode) {
-                  await updateCustomerProfile(activeProfile.uid, updates);
-                  setCloudProfile({ ...activeProfile, ...updates });
-                } else {
-                  setLocalUsers((prev) =>
-                    prev.map((u) => (u.uid === activeProfile.uid ? { ...u, ...updates } : u))
-                  );
-                }
+                await updateExtendedCustomerProfile(activeProfile.uid, updates);
+                setCloudProfile({ ...activeProfile, ...updates });
                 handlePortChange(updates.defaultPortId, true);
-                notify('Buyer profile & preferred shipping port saved');
+                notify('Buyer profile & consignee details saved');
               }}
               onCreateSourcingRequest={async (input) => {
                 if (!activeProfile) throw new Error('Not signed in');
-                if (isLiveFirestoreMode) {
-                  const code = await createSourcingRequest({
-                    ...input,
-                    customerId: activeProfile.uid,
-                    customerName: activeProfile.displayName,
-                    customerCompany: activeProfile.companyName,
-                  });
-                  notify(`Sourcing Request ${code} saved to Yokohama Sourcing Queue`);
-                  return code;
-                }
-                const code = `SR-AUZ-2026-${Math.floor(300 + Math.random() * 699)}`;
-                const newReq: SourcingRequest = {
-                  id: `sr-${Date.now()}`,
-                  requestCode: code,
+                const code = await createSourcingRequest({
+                  ...input,
                   customerId: activeProfile.uid,
                   customerName: activeProfile.displayName,
                   customerCompany: activeProfile.companyName,
-                  assignedStaffId: 'staff-sales-01',
-                  assignedStaffName: 'Kenji Takahashi',
-                  ...input,
-                  status: 'new',
-                  options: [],
-                };
-                setLocalRequests((prev) => [newReq, ...prev]);
-                notify(`Sourcing Request ${code} submitted`);
+                });
+                notify(`Sourcing Request ${code} saved to Sourcing Queue`);
                 return code;
               }}
               onRespondQuotation={async ({ quotation, decision, declineReason }) => {
                 if (!activeProfile) return;
-                if (isLiveFirestoreMode) {
-                  await respondToQuotation({
-                    quotation,
-                    decision,
-                    actorUid: activeProfile.uid,
-                    declineReason,
-                  });
-                } else {
-                  setLocalQuotations((prev) =>
-                    prev.map((q) =>
-                      q.id === quotation.id
-                        ? {
-                            ...q,
-                            status: decision,
-                            approvedAt: decision === 'approved' ? new Date().toISOString() : '',
-                            approvedByUid: activeProfile.uid,
-                            declineReason: declineReason || '',
-                          }
-                        : q
-                    )
-                  );
-                }
+                await respondToQuotation({
+                  quotation,
+                  decision,
+                  actorUid: activeProfile.uid,
+                  declineReason,
+                });
                 notify(
                   decision === 'approved'
                     ? `Quotation ${quotation.quoteNumber} approved & Max Bid Ceiling authorized`
@@ -1557,32 +1570,16 @@ export default function App() {
               }}
               onSendOrderMessage={async (orderId, body) => {
                 if (!activeProfile) return;
-                if (isLiveFirestoreMode) {
-                  await postOrderMessage({
-                    orderId,
-                    customerId: activeProfile.uid,
-                    senderUid: activeProfile.uid,
-                    senderName: activeProfile.displayName,
-                    senderRole: activeProfile.role,
-                    body,
-                    isInternalStaffOnly: false,
-                  });
-                } else {
-                  setLocalMessages((prev) => [
-                    ...prev,
-                    {
-                      id: `msg-${Date.now()}`,
-                      orderId,
-                      customerId: activeProfile.uid,
-                      senderUid: activeProfile.uid,
-                      senderName: activeProfile.displayName,
-                      senderRole: activeProfile.role,
-                      body,
-                      isInternalStaffOnly: false,
-                    },
-                  ]);
-                }
-                notify('Message sent to Yokohama Export Desk');
+                await postOrderMessage({
+                  orderId,
+                  customerId: activeProfile.uid,
+                  senderUid: activeProfile.uid,
+                  senderName: activeProfile.displayName,
+                  senderRole: activeProfile.role,
+                  body,
+                  isInternalStaffOnly: false,
+                });
+                notify('Message sent to Export Desk');
               }}
             />
           )}
@@ -1787,21 +1784,13 @@ export default function App() {
               }}
               onAttachSourcingOption={async (req, opt: SourcingOption) => {
                 const nextOptions = [...(req.options || []), opt];
-                if (isLiveFirestoreMode) {
-                  await updateSourcingRequestStaff(req.id, {
-                    assignedStaffId: activeProfile?.uid || 'staff-sales-01',
-                    assignedStaffName: activeProfile?.displayName || 'Kenji Takahashi',
-                    status: 'options_sent',
-                    options: nextOptions,
-                    notes: req.notes,
-                  });
-                } else {
-                  setLocalRequests((prev) =>
-                    prev.map((r) =>
-                      r.id === req.id ? { ...r, status: 'options_sent', options: nextOptions } : r
-                    )
-                  );
-                }
+                await updateSourcingRequestStaff(req.id, {
+                  assignedStaffId: activeProfile?.uid || '',
+                  assignedStaffName: activeProfile?.displayName || 'Export Desk',
+                  status: 'options_sent',
+                  options: nextOptions,
+                  notes: req.notes,
+                });
                 notify(`Shortlisted option attached to ${req.requestCode}`);
               }}
               onCreateQuotation={async (input) => {
@@ -1809,46 +1798,15 @@ export default function App() {
                   effectiveSettings.exchangeRates[input.currency] ||
                   (input.currency === 'USD' ? 1 : undefined);
                 const lockedRateDate = effectiveLiveFx.updatedAt || new Date().toISOString();
-                if (isLiveFirestoreMode) {
-                  const qNum = await createQuotation({
-                    ...input,
-                    lockedExchangeRate: lockedRate,
-                    lockedCurrency: input.currency,
-                    lockedRateDate,
-                    preparedByStaffId: activeProfile?.uid || 'staff-sales-01',
-                    preparedByName: activeProfile?.displayName || 'Kenji Takahashi',
-                  });
-                  notify(`Issued Quotation ${qNum} to ${input.customerCompany}`);
-                } else {
-                  const qNum = `QT-AUZ-2026-${Math.floor(600 + Math.random() * 399)}`;
-                  const totalCifUsd =
-                    input.fobVehicleUsd +
-                    input.auctionFeeUsd +
-                    input.exportDocsUsd +
-                    input.jevicInspectionUsd +
-                    input.seaFreightUsd +
-                    input.marineInsuranceUsd;
-                  setLocalQuotations((prev) => [
-                    {
-                      id: `qt-${Date.now()}`,
-                      quoteNumber: qNum,
-                      ...input,
-                      lockedExchangeRate: lockedRate,
-                      lockedCurrency: input.currency,
-                      lockedRateDate,
-                      preparedByStaffId: activeProfile?.uid || 'staff-sales-01',
-                      preparedByName: activeProfile?.displayName || 'Kenji Takahashi',
-                      totalCifUsd,
-                      status: 'sent',
-                      approvedAt: '',
-                      approvedByUid: '',
-                      declineReason: '',
-                      validUntil: addDaysIso(7),
-                    },
-                    ...prev,
-                  ]);
-                  notify(`Issued Quotation ${qNum} to ${input.customerCompany}`);
-                }
+                const qNum = await createQuotation({
+                  ...input,
+                  lockedExchangeRate: lockedRate,
+                  lockedCurrency: input.currency,
+                  lockedRateDate,
+                  preparedByStaffId: activeProfile?.uid || '',
+                  preparedByName: activeProfile?.displayName || 'Export Desk',
+                });
+                notify(`Issued Quotation ${qNum} to ${input.customerCompany}`);
               }}
               onConvertQuoteToOrder={async (quotation) => {
                 const fallbackRate =
@@ -1858,57 +1816,14 @@ export default function App() {
                 const lockedCurrency = quotation.lockedCurrency || quotation.currency;
                 const lockedRateDate =
                   quotation.lockedRateDate || effectiveLiveFx.updatedAt || new Date().toISOString();
-                if (isLiveFirestoreMode) {
-                  const orderNumber = await convertQuotationToOrder(
-                    quotation,
-                    'auction_listing',
-                    lockedRate
-                      ? { rate: lockedRate, currency: lockedCurrency, date: lockedRateDate }
-                      : undefined
-                  );
-                  notify(`Converted ${quotation.quoteNumber} into Export Order ${orderNumber}`);
-                } else {
-                  const orderNumber = `ORD-AUZ-2026-${Math.floor(300 + Math.random() * 699)}`;
-                  setLocalOrders((prev) => [
-                    {
-                      id: `ord-${Date.now()}`,
-                      orderNumber,
-                      trackingCode: `AUZ-2026-${Math.floor(100000 + Math.random() * 899999)}`,
-                      quotationId: quotation.id,
-                      customerId: quotation.customerId,
-                      customerName: quotation.customerName,
-                      customerCompany: quotation.customerCompany,
-                      vehicleId: quotation.vehicleId,
-                      vehicleStockCode: quotation.stockCode,
-                      vehicleTitle: quotation.vehicleTitle,
-                      listingType: 'auction_listing',
-                      destinationCountry: '',
-                      destinationPortId: quotation.destinationPortId,
-                      destinationPortName: quotation.destinationPortName,
-                      shippingMethod: 'roro',
-                      fobUsd: quotation.fobVehicleUsd,
-                      freightUsd: quotation.seaFreightUsd,
-                      inspectionUsd: quotation.jevicInspectionUsd,
-                      insuranceUsd: quotation.marineInsuranceUsd,
-                      totalCifUsd: quotation.totalCifUsd,
-                      currency: quotation.currency,
-                      lockedExchangeRate: lockedRate,
-                      lockedCurrency,
-                      lockedRateDate,
-                      authorizedMaxBidUsd: quotation.authorizedMaxBidUsd,
-                      placedBidUsd: 0,
-                      milestone: 'customer_approved',
-                      vesselName: '',
-                      voyageNumber: '',
-                      blNumber: '',
-                      etdDate: '',
-                      etaDate: '',
-                      scheduleIsEstimate: true,
-                    },
-                    ...prev,
-                  ]);
-                  notify(`Export Order ${orderNumber} created`);
-                }
+                const orderNumber = await convertQuotationToOrder(
+                  quotation,
+                  'auction_listing',
+                  lockedRate
+                    ? { rate: lockedRate, currency: lockedCurrency, date: lockedRateDate }
+                    : undefined
+                );
+                notify(`Converted ${quotation.quoteNumber} into Export Order ${orderNumber}`);
               }}
               onPlaceAuctionBid={async (order, bidAmountUsd) => {
                 if (order.authorizedMaxBidUsd > 0 && bidAmountUsd > order.authorizedMaxBidUsd) {
@@ -1917,21 +1832,11 @@ export default function App() {
                     error: `BLOCKED: Bid $${bidAmountUsd.toLocaleString()} exceeds customer-authorized Max Bid Ceiling ($${order.authorizedMaxBidUsd.toLocaleString()} USD).`,
                   };
                 }
-                if (isLiveFirestoreMode) {
-                  return placeAuctionBidWithGuard({
-                    order,
-                    bidAmountUsd,
-                    actorRole: effectiveRole,
-                  });
-                }
-                setLocalOrders((prev) =>
-                  prev.map((o) =>
-                    o.id === order.id
-                      ? { ...o, placedBidUsd: bidAmountUsd, milestone: 'bid_placed' }
-                      : o
-                  )
-                );
-                return { ok: true };
+                return placeAuctionBidWithGuard({
+                  order,
+                  bidAmountUsd,
+                  actorRole: effectiveRole,
+                });
               }}
               onUpdateOrderLogistics={async ({
                 order,
@@ -1943,64 +1848,30 @@ export default function App() {
                 etaDate,
                 scheduleIsEstimate,
               }) => {
-                if (isLiveFirestoreMode) {
-                  await updateOrderLogistics({
-                    order,
-                    milestone,
-                    vesselName,
-                    voyageNumber,
-                    blNumber,
-                    etdDate,
-                    etaDate,
-                    scheduleIsEstimate,
-                    actorRole: effectiveRole,
-                  });
-                } else {
-                  setLocalOrders((prev) =>
-                    prev.map((o) =>
-                      o.id === order.id
-                        ? {
-                            ...o,
-                            milestone,
-                            vesselName,
-                            voyageNumber,
-                            blNumber,
-                            etdDate,
-                            etaDate,
-                            scheduleIsEstimate,
-                          }
-                        : o
-                    )
-                  );
-                }
+                await updateOrderLogistics({
+                  order,
+                  milestone,
+                  vesselName,
+                  voyageNumber,
+                  blNumber,
+                  etdDate,
+                  etaDate,
+                  scheduleIsEstimate,
+                  actorRole: effectiveRole,
+                });
                 notify(`Updated vessel & milestone for ${order.orderNumber}`);
               }}
               onPostOrderMessage={async ({ order, body, isInternalStaffOnly }) => {
-                if (isLiveFirestoreMode && activeProfile) {
-                  await postOrderMessage({
-                    orderId: order.id,
-                    customerId: order.customerId,
-                    senderUid: activeProfile.uid,
-                    senderName: activeProfile.displayName,
-                    senderRole: activeProfile.role,
-                    body,
-                    isInternalStaffOnly,
-                  });
-                } else {
-                  setLocalMessages((prev) => [
-                    ...prev,
-                    {
-                      id: `msg-${Date.now()}`,
-                      orderId: order.id,
-                      customerId: order.customerId,
-                      senderUid: activeProfile?.uid || 'staff-ops-01',
-                      senderName: activeProfile?.displayName || 'Operations Team',
-                      senderRole: activeProfile?.role || 'operations',
-                      body,
-                      isInternalStaffOnly,
-                    },
-                  ]);
-                }
+                if (!activeProfile) return;
+                await postOrderMessage({
+                  orderId: order.id,
+                  customerId: order.customerId,
+                  senderUid: activeProfile.uid,
+                  senderName: activeProfile.displayName,
+                  senderRole: activeProfile.role,
+                  body,
+                  isInternalStaffOnly,
+                });
                 notify(
                   isInternalStaffOnly
                     ? 'Internal staff note posted (hidden from customer)'
@@ -2009,7 +1880,7 @@ export default function App() {
               }}
               onArchiveVehicle={async (vehicle) => {
                 const nextStatus = vehicle.status === 'archived' ? 'available' : 'archived';
-                if (isLiveFirestoreMode && persistedVehicleIds.has(vehicle.id)) {
+                if (persistedVehicleIds.has(vehicle.id)) {
                   await updateVehicleStatus(vehicle, nextStatus);
                 }
                 notify(
@@ -2019,39 +1890,20 @@ export default function App() {
                 );
               }}
               onDeleteVehicle={async (vehicleId) => {
-                if (isLiveFirestoreMode && persistedVehicleIds.has(vehicleId)) {
+                if (persistedVehicleIds.has(vehicleId)) {
                   await deleteVehicle(vehicleId);
                 }
-                notify('Vehicle record deleted');
+                notify('Vehicle archived');
               }}
               onCreateDocument={async (input) => {
-                if (isLiveFirestoreMode) {
-                  await createExportDocument({
-                    ...input,
-                    uploadedByName: activeProfile?.displayName || 'Operations Desk',
-                  });
-                } else {
-                  setLocalDocs((prev) => [
-                    {
-                      id: `doc-${Date.now()}`,
-                      ...input,
-                      uploadedByName: activeProfile?.displayName || 'Operations Desk',
-                    },
-                    ...prev,
-                  ]);
-                }
+                await createExportDocument({
+                  ...input,
+                  uploadedByName: activeProfile?.displayName || 'Operations Desk',
+                });
                 notify(`Uploaded ${input.title}`);
               }}
               onToggleDocVisibility={async (docRecord, nextVisible) => {
-                if (isLiveFirestoreMode) {
-                  await toggleDocumentVisibility(docRecord, nextVisible);
-                } else {
-                  setLocalDocs((prev) =>
-                    prev.map((d) =>
-                      d.id === docRecord.id ? { ...d, isCustomerVisible: nextVisible } : d
-                    )
-                  );
-                }
+                await toggleDocumentVisibility(docRecord, nextVisible);
                 notify(
                   nextVisible
                     ? `Released "${docRecord.title}" to Customer Vault`
@@ -2059,21 +1911,11 @@ export default function App() {
                 );
               }}
               onDeleteDocument={async (docId) => {
-                if (isLiveFirestoreMode) {
-                  await deleteExportDocument(docId);
-                } else {
-                  setLocalDocs((prev) => prev.filter((d) => d.id !== docId));
-                }
-                notify('Document deleted');
+                await deleteExportDocument(docId);
+                notify('Document archived');
               }}
               onUpdateUserRole={async (uid, updates) => {
-                if (isLiveFirestoreMode) {
-                  await adminUpdateUser(uid, updates);
-                } else {
-                  setLocalUsers((prev) =>
-                    prev.map((u) => (u.uid === uid ? { ...u, ...updates } : u))
-                  );
-                }
+                await adminUpdateUser(uid, updates);
                 notify(
                   updates.accountStatus === 'suspended'
                     ? 'Employee account immediately suspended'
@@ -2089,21 +1931,16 @@ export default function App() {
                 notify('Employee invitation revoked');
               }}
               onSaveSettings={async (next) => {
-                if (isLiveFirestoreMode) {
-                  await saveCompanySettings(next);
-                } else {
-                  setSettings(next);
-                }
-                notify('Company banking & FX settings saved');
+                await saveCompanySettings(next);
+                notify('Company settings saved');
               }}
               onSeedDatabase={async () => {
                 await seedFullTradeDatabase();
-                notify('Full trade database seeded in Firestore');
+                notify('Database initialized');
               }}
               onClearSampleData={async () => {
                 await clearSampleTradeData();
-                setLocalAuditLogs([]);
-                notify('Sample trade data cleared from Firestore');
+                notify('Sample records archived');
               }}
             />
           )}
@@ -2112,13 +1949,20 @@ export default function App() {
         {activeView !== 'staff_console' && (
           <>
             <Footer
+              settings={effectiveSettings}
               landingContent={landingContent}
-              liveFxUpdatedAt={effectiveLiveFx.updatedAt}
               onNavigateView={handleNavigateView}
               onOpenPolicy={(policy) => setActivePolicy(policy)}
             />
 
-            <FloatingUtilities whatsappPhone={landingContent.contactWhatsapp} />
+            <FloatingUtilities
+              whatsappPhone={
+                effectiveSettings.whatsappNumber ||
+                effectiveSettings.whatsappPhone ||
+                landingContent.contactWhatsapp ||
+                ''
+              }
+            />
           </>
         )}
 
@@ -2251,6 +2095,7 @@ export default function App() {
         {activePolicy && (
           <LegalPolicyModal
             policy={activePolicy}
+            settings={effectiveSettings}
             contactEmail={landingContent.contactEmail}
             contactAddress={landingContent.contactAddress}
             onClose={() => setActivePolicy(null)}
@@ -2283,14 +2128,14 @@ export default function App() {
 
         {/* Non-blocking Toast */}
         {toast && (
-          <div className="no-print fixed bottom-20 right-5 z-50 max-w-md bg-[#08224c] text-white border border-[#1d54a0] rounded-xl shadow-xl px-4 py-3 flex items-center gap-3 text-xs">
-            <CheckCircle2 className="w-4 h-4 text-red-300 shrink-0" />
+          <div className="no-print fixed bottom-20 right-5 z-50 max-w-md bg-[#0B1B33] text-white border border-slate-700 rounded-xl shadow-xl px-4 py-3 flex items-center gap-3 text-xs">
+            <CheckCircle2 className="w-4 h-4 text-red-400 shrink-0" />
             <span className="leading-snug">{toast}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
-              className="text-sky-200 hover:text-white cursor-pointer"
+              className="text-slate-300 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

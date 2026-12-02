@@ -35,6 +35,7 @@ import {
   syncAisFilters,
   testAisStreamConnection,
 } from '../../services/vesselTrackingService';
+import { formatDateTime } from '../../utils/formatters';
 import type {
   AisServiceStatusResponse,
   AisTestConnectionResponse,
@@ -113,12 +114,11 @@ export function ApiIntegrationsPanel({
   const [customMargins, setCustomMargins] = useState<Record<string, number>>(
     fxCache?.currencyMargins ?? liveFx.currencyMargins ?? {}
   );
-  const [newMarginCurrency, setNewMarginCurrency] = useState('JPY');
+  const [newMarginCurrency, setNewMarginCurrency] = useState('GBP');
   const [newMarginPct, setNewMarginPct] = useState('1.5');
   const [fxSearch, setFxSearch] = useState('');
   const [savingMargins, setSavingMargins] = useState(false);
 
-  // Sync admin margin form when Firestore exchangeRates/latest cache loads or updates
   useEffect(() => {
     if (typeof fxCache?.globalMarginPct === 'number') {
       setGlobalMarginInput(fxCache.globalMarginPct);
@@ -134,7 +134,7 @@ export function ApiIntegrationsPanel({
   const [aisPersisting, setAisPersisting] = useState(false);
   const [aisTestResult, setAisTestResult] = useState<AisTestConnectionResponse | null>(null);
 
-  // Vessel Registration Form State
+  // Vessel Registration Form State (UK default destination)
   const [editingVesselId, setEditingVesselId] = useState<string | null>(null);
   const [vName, setVName] = useState('');
   const [vMmsi, setVMmsi] = useState('');
@@ -143,7 +143,7 @@ export function ApiIntegrationsPanel({
   const [vCarrier, setVCarrier] = useState('');
   const [vVoyage, setVVoyage] = useState('');
   const [vOrigin, setVOrigin] = useState('Yokohama, Japan');
-  const [vDestination, setVDestination] = useState('Mombasa, Kenya');
+  const [vDestination, setVDestination] = useState('Southampton, United Kingdom');
   const [vEtaManual, setVEtaManual] = useState('');
   const [vTrackingEnabled, setVTrackingEnabled] = useState(true);
   const [savingVessel, setSavingVessel] = useState(false);
@@ -185,7 +185,9 @@ export function ApiIntegrationsPanel({
     );
   }, [rawUsdRates, fxSearch]);
 
+  // Auto-filter logs older than 30 days
   const combinedLogs = useMemo(() => {
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
     const serverAisLogs = (aisStatus?.errorLogs || []).map((entry, idx) => ({
       id: `srv-ais-${idx}-${entry.timestamp}`,
       provider: 'aisstream' as const,
@@ -198,9 +200,12 @@ export function ApiIntegrationsPanel({
       ...entry,
       source: 'Firestore Log',
     }));
-    const merged = [...serverAisLogs, ...savedLogs].sort(
-      (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)
-    );
+    const merged = [...serverAisLogs, ...savedLogs]
+      .filter((entry) => {
+        const ts = Date.parse(entry.timestamp);
+        return Number.isNaN(ts) || ts >= cutoff;
+      })
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
     if (logFilter === 'all') return merged;
     return merged.filter((l) => l.provider === logFilter);
   }, [aisStatus?.errorLogs, integrationConfig.errorLogs, logFilter]);
@@ -219,6 +224,10 @@ export function ApiIntegrationsPanel({
     message: string
   ) => {
     if (!canEditSettings) return;
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const recent = (integrationConfig.errorLogs || []).filter(
+      (l) => Number.isNaN(Date.parse(l.timestamp)) || Date.parse(l.timestamp) >= cutoff
+    );
     const nextLogs = [
       {
         id: `log-${Date.now().toString(36)}`,
@@ -227,7 +236,7 @@ export function ApiIntegrationsPanel({
         message,
         timestamp: new Date().toISOString(),
       },
-      ...(integrationConfig.errorLogs || []),
+      ...recent,
     ].slice(0, 60);
     try {
       await onSaveIntegrationConfig({
@@ -235,7 +244,7 @@ export function ApiIntegrationsPanel({
         errorLogs: nextLogs,
       });
     } catch {
-      // Non-blocking log persistence
+      // Non-blocking
     }
   };
 
@@ -304,13 +313,12 @@ export function ApiIntegrationsPanel({
       const activeMmsis = vessels.filter((v) => v.trackingEnabled).map((v) => v.mmsi);
       const res = await testAisStreamConnection(token, activeMmsis);
       setAisTestResult(res);
-      if (res.ok) {
-        onNotify(res.message);
-        await appendConfigLog('aisstream', 'info', `Test OK (${res.latencyMs}ms): ${res.message}`);
-      } else {
-        onNotify(res.message);
-        await appendConfigLog('aisstream', 'warning', `Test check: ${res.message}`);
-      }
+      onNotify(res.message);
+      await appendConfigLog(
+        'aisstream',
+        res.ok ? 'info' : 'warning',
+        `Test (${res.latencyMs}ms): ${res.message}`
+      );
       await onRefreshAisStatus();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AISStream test failed';
@@ -373,7 +381,7 @@ export function ApiIntegrationsPanel({
         await syncAisFilters(token, { enabled: value, mmsis: activeMmsis });
         await onRefreshAisStatus();
       } catch {
-        // Ignore if not yet configured
+        // ignore if not configured
       }
     }
     onNotify('API integration settings updated.');
@@ -388,7 +396,7 @@ export function ApiIntegrationsPanel({
     setVCarrier('');
     setVVoyage('');
     setVOrigin('Yokohama, Japan');
-    setVDestination('Mombasa, Kenya');
+    setVDestination('Southampton, United Kingdom');
     setVEtaManual('');
     setVTrackingEnabled(true);
   };
@@ -411,7 +419,7 @@ export function ApiIntegrationsPanel({
     e.preventDefault();
     const cleanMmsi = vMmsi.replace(/\D/g, '');
     if (!/^\d{9}$/.test(cleanMmsi)) {
-      onNotify('MMSI must be exactly 9 numeric digits (e.g. 371234000).');
+      onNotify('MMSI must be exactly 9 numeric digits.');
       return;
     }
     setSavingVessel(true);
@@ -520,22 +528,27 @@ export function ApiIntegrationsPanel({
     }
   };
 
+  const aisWithBackoff = aisStatus as (AisServiceStatusResponse & {
+    stoppedAfterFailures?: boolean;
+    ownerAlert?: string | null;
+    consecutiveFailures?: number;
+  }) | null;
+
   return (
     <div className="space-y-6">
       {/* Header & Sub-Navigation */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-950 dark:text-white flex items-center gap-2">
-            <Activity className="w-5 h-5 text-[#c8102e]" />
-            API Integrations &amp; Maritime Telemetry
+          <h2 className="text-[24px] font-bold text-[#111827] flex items-center gap-2 tracking-tight">
+            <Activity className="w-5 h-5 text-[#C8102E]" />
+            API Integrations &amp; Telemetry
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Manage real ExchangeRate-API (USD/JPY 24h Firestore cache + margins) and AISStream
-            WebSocket vessel tracking.
+          <p className="text-[14px] text-[#6B7280] mt-0.5">
+            Live ExchangeRate-API (24h Firestore cache), AISStream vessel tracking with 1m/2m/4m/8m backoff, and 30-day auto-purged logs.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+        <div className="flex flex-wrap gap-1.5 bg-white border border-[#E5E7EB] p-1 rounded-xl">
           {(
             [
               { id: 'overview', label: 'Status & Keys' },
@@ -548,10 +561,10 @@ export function ApiIntegrationsPanel({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 text-[12px] font-semibold rounded-lg transition-colors cursor-pointer ${
                 subTab === tab.id
-                  ? 'bg-slate-950 text-white dark:bg-[#c8102e]'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                  ? 'bg-[#0B1B33] text-white'
+                  : 'text-[#6B7280] hover:text-[#111827]'
               }`}
             >
               {tab.label}
@@ -560,77 +573,95 @@ export function ApiIntegrationsPanel({
         </div>
       </div>
 
-      {/* SUB-TAB 1: OVERVIEW, CONNECTION STATUS, TOGGLES & TEST BUTTONS */}
+      {/* Owner Alert Banner if AISStream halted after 5 consecutive failures */}
+      {aisWithBackoff?.stoppedAfterFailures && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
+            <div>
+              <div className="text-[14px] font-bold text-[#DC2626]">
+                Owner Alert: AISStream Reconnect Paused After 5 Consecutive Failures
+              </div>
+              <p className="text-[12px] text-[#111827] mt-0.5">
+                {aisWithBackoff.ownerAlert ||
+                  'AISStream WebSocket stopped retrying to prevent server overload. Verify AISSTREAM_API_KEY in server environment secrets, then click Sync MMSI Filters to resume.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSyncAisFilters}
+            disabled={aisSyncing}
+            className="auzio-btn-primary !h-9 !px-3 !text-[12px] shrink-0"
+          >
+            Retry Connection
+          </button>
+        </div>
+      )}
+
+      {/* SUB-TAB 1: OVERVIEW */}
       {subTab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* ExchangeRate-API Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <div className="auzio-card p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-700 dark:text-emerald-400">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#16A34A]">
                     <Coins className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-                      ExchangeRate-API (Open Access)
+                    <h3 className="text-[16px] font-semibold text-[#111827]">
+                      ExchangeRate-API (24h Cache)
                     </h3>
-                    <p className="text-[11px] font-mono text-slate-500">
-                      open.er-api.com/v6/latest/USD &amp; /JPY
+                    <p className="text-[12px] text-[#6B7280]">
+                      Base USD · Supports GBP, JPY, USD, PKR, KES + 160 ISO codes
                     </p>
                   </div>
                 </div>
 
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-lg ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-semibold rounded-lg ${
                     liveFx.ok
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-red-50 text-red-800 border border-red-200'
+                      ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200'
+                      : 'bg-red-50 text-[#DC2626] border border-red-200'
                   }`}
                 >
-                  {liveFx.ok ? (
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                  ) : (
-                    <XCircle className="w-3.5 h-3.5" />
-                  )}
+                  {liveFx.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
                   {liveFx.ok ? (liveFx.stale ? 'Cached Fallback' : 'Connected') : 'Unavailable'}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-lg border border-slate-200 dark:border-slate-700">
+              <div className="grid grid-cols-2 gap-3 text-[12px] bg-[#F7F8FA] p-3.5 rounded-lg border border-[#E5E7EB]">
                 <div>
-                  <div className="text-[10px] text-slate-500 uppercase">Authentication</div>
-                  <div className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                    None (Free Open API)
-                  </div>
+                  <div className="text-[#6B7280] font-medium">Authentication</div>
+                  <div className="font-semibold text-[#111827] mt-0.5">Open Feed (No Key Required)</div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-500 uppercase">Imported Currencies</div>
-                  <div className="font-mono font-bold text-slate-900 dark:text-white mt-0.5">
+                  <div className="text-[#6B7280] font-medium">Imported Currencies</div>
+                  <div className="font-bold text-[#111827] mt-0.5 tabular-nums">
                     {Object.keys(rawUsdRates).length} ISO 4217 codes
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-500 uppercase">Last Successful Sync</div>
-                  <div className="font-mono text-slate-800 dark:text-slate-200 mt-0.5">
+                  <div className="text-[#6B7280] font-medium">Last Successful Sync</div>
+                  <div className="text-[#111827] font-medium mt-0.5 tabular-nums">
                     {fxCache?.updatedAt || liveFx.updatedAt
-                      ? new Date(fxCache?.updatedAt || liveFx.updatedAt || '').toLocaleString()
+                      ? formatDateTime(fxCache?.updatedAt || liveFx.updatedAt || '')
                       : 'Pending'}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-500 uppercase">Active Global Margin</div>
-                  <div className="font-mono font-bold text-[#c8102e] dark:text-red-400 mt-0.5">
+                  <div className="text-[#6B7280] font-medium">Active Global Margin</div>
+                  <div className="font-bold text-[#C8102E] mt-0.5 tabular-nums">
                     {(fxCache?.globalMarginPct ?? 0) >= 0 ? '+' : ''}
                     {fxCache?.globalMarginPct ?? 0}% ({Object.keys(fxCache?.currencyMargins || {}).length} overrides)
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between py-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Auto-Sync 24h Exchange Rates
-                </span>
+              <div className="flex items-center justify-between py-2 border-t border-[#E5E7EB] text-[13px]">
+                <span className="font-medium text-[#111827]">Auto-Sync 24h Exchange Rates</span>
                 <button
                   type="button"
                   disabled={!canEditSettings}
@@ -640,13 +671,13 @@ export function ApiIntegrationsPanel({
                       !integrationConfig.exchangeRateEnabled
                     )
                   }
-                  className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                  className={`px-3 py-1 rounded-lg text-[12px] font-semibold cursor-pointer disabled:opacity-50 ${
                     integrationConfig.exchangeRateEnabled
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 text-slate-700'
+                      ? 'bg-[#16A34A] text-white'
+                      : 'bg-slate-200 text-[#111827]'
                   }`}
                 >
-                  {integrationConfig.exchangeRateEnabled ? 'ENABLED' : 'DISABLED'}
+                  {integrationConfig.exchangeRateEnabled ? 'Enabled' : 'Disabled'}
                 </button>
               </div>
 
@@ -655,20 +686,16 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handleTestFx}
                   disabled={fxTesting}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B] !h-9 !px-3.5 !text-[12px]"
                 >
-                  {fxTesting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Activity className="w-3.5 h-3.5" />
-                  )}
+                  {fxTesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
                   Test Connection
                 </button>
                 <button
                   type="button"
                   onClick={handleManualFxSync}
                   disabled={fxSyncing}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-secondary !h-9 !px-3.5 !text-[12px]"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${fxSyncing ? 'animate-spin' : ''}`} />
                   Sync &amp; Cache Now
@@ -677,65 +704,58 @@ export function ApiIntegrationsPanel({
                   href="https://www.exchangerate-api.com"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-[#a30d25] underline"
+                  className="ml-auto inline-flex items-center gap-1 text-[12px] font-medium text-[#6B7280] hover:text-[#C8102E] underline"
                 >
-                  Rates By Exchange Rate API
+                  ExchangeRate-API
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
 
               {fxTestResult && (
                 <div
-                  className={`p-3 rounded-lg border text-xs ${
+                  className={`p-3 rounded-lg border text-[12px] ${
                     fxTestResult.ok
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                       : 'bg-red-50 border-red-200 text-red-950'
                   }`}
                 >
-                  <div className="font-bold">
+                  <div className="font-bold tabular-nums">
                     {fxTestResult.ok ? 'Live Connection Passed' : 'Connection Test Failed'} (
                     {fxTestResult.latencyMs} ms)
                   </div>
-                  <div className="mt-1 font-mono text-[11px]">
+                  <div className="mt-1 tabular-nums">
                     USD Endpoint: {fxTestResult.usdEndpointOk ? 'OK' : 'FAIL'} · JPY Endpoint:{' '}
-                    {fxTestResult.jpyEndpointOk ? 'OK' : 'FAIL'} · Currencies:{' '}
-                    {fxTestResult.supportedCount}
+                    {fxTestResult.jpyEndpointOk ? 'OK' : 'FAIL'} · Currencies: {fxTestResult.supportedCount}
                   </div>
-                  {fxTestResult.sampleUsdToJpy && (
-                    <div className="mt-0.5 font-mono text-[11px]">
-                      1 USD = ¥{fxTestResult.sampleUsdToJpy} JPY · 1 JPY = $
-                      {fxTestResult.sampleJpyToUsd} USD
-                    </div>
-                  )}
-                  {fxTestResult.error && <div className="mt-1 text-red-700">{fxTestResult.error}</div>}
+                  {fxTestResult.error && <div className="mt-1 text-[#DC2626]">{fxTestResult.error}</div>}
                 </div>
               )}
             </div>
 
-            {/* AISStream Vessel Tracking Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            {/* AISStream Card */}
+            <div className="auzio-card p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 flex items-center justify-center text-[#c8102e] dark:text-red-400">
+                  <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center text-[#C8102E]">
                     <Radio className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-                      AISStream Live Vessel Tracking
+                    <h3 className="text-[16px] font-semibold text-[#111827]">
+                      AISStream Vessel Telemetry
                     </h3>
-                    <p className="text-[11px] font-mono text-slate-500">
-                      wss://stream.aisstream.io/v0/stream (ws + perMessageDeflate)
+                    <p className="text-[12px] text-[#6B7280]">
+                      Backoff: 1m → 2m → 4m → 8m (stops after 5 failures) · Poll check every 3.5h
                     </p>
                   </div>
                 </div>
 
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-lg ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-semibold rounded-lg ${
                     aisStatus?.connected
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : aisStatus?.configured
-                        ? 'bg-red-50 text-red-900 border border-red-200'
-                        : 'bg-slate-100 text-slate-700 border border-slate-200'
+                      ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200'
+                      : aisWithBackoff?.stoppedAfterFailures
+                        ? 'bg-red-50 text-[#DC2626] border border-red-200'
+                        : 'bg-amber-50 text-[#D97706] border border-amber-200'
                   }`}
                 >
                   {aisStatus?.connected ? (
@@ -748,60 +768,54 @@ export function ApiIntegrationsPanel({
                     : aisStatus?.state === 'idle_no_vessels'
                       ? 'Ready (Add MMSI)'
                       : aisStatus?.state === 'unconfigured'
-                        ? 'API Key Not Set'
+                        ? 'Key Missing'
                         : aisStatus?.state === 'disabled'
                           ? 'Disabled'
                           : aisStatus?.state || 'Checking...'}
                 </span>
               </div>
 
-              {/* Secure Server-Side Key Status (Never Accepts/Exposes Key in Browser) */}
-              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+              <div className="p-3.5 rounded-lg bg-[#F7F8FA] border border-[#E5E7EB] space-y-1.5 text-[12px]">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-[#c8102e]" />
-                    Backend Secret: <code className="font-mono">AISSTREAM_API_KEY</code>
+                  <span className="font-semibold text-[#111827] flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#C8102E]" />
+                    Server Environment Secrets (Never Exposed to Browser)
                   </span>
                   <span
-                    className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded ${
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded ${
                       aisStatus?.configured
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-red-100 text-red-800'
+                        ? 'bg-emerald-100 text-[#16A34A]'
+                        : 'bg-red-100 text-[#DC2626]'
                     }`}
                   >
-                    {aisStatus?.configured ? 'CONFIGURED (SERVER-ONLY)' : 'MISSING IN ENV'}
+                    {aisStatus?.configured ? 'Configured (Masked)' : 'Not Configured'}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  For security, <code className="font-mono">AISSTREAM_API_KEY</code> is read
-                  exclusively from your Node.js server environment/Secrets (see{' '}
-                  <code className="font-mono">.env.example</code>) and is never sent to browsers or
-                  saved in Firestore.
+                <p className="text-[#6B7280]">
+                  <code>AISSTREAM_API_KEY</code> and <code>GEMINI_API_KEY</code> live strictly in server environment variables. Keys are never displayed or stored in Firestore.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <div className="text-[10px] text-slate-500 uppercase">Subscribed MMSIs</div>
-                  <div className="font-mono font-bold text-slate-900 dark:text-white mt-0.5">
+              <div className="grid grid-cols-2 gap-3 text-[12px]">
+                <div className="p-2.5 bg-[#F7F8FA] rounded-lg border border-[#E5E7EB]">
+                  <div className="text-[#6B7280] font-medium">Subscribed MMSIs</div>
+                  <div className="font-bold text-[#111827] mt-0.5 tabular-nums">
                     {aisStatus?.subscribedMmsis.length ?? 0} active vessel(s)
                   </div>
                 </div>
-                <div className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <div className="text-[10px] text-slate-500 uppercase">Last AIS Message</div>
-                  <div className="font-mono text-slate-800 dark:text-slate-200 mt-0.5">
+                <div className="p-2.5 bg-[#F7F8FA] rounded-lg border border-[#E5E7EB]">
+                  <div className="text-[#6B7280] font-medium">Last AIS Message</div>
+                  <div className="text-[#111827] font-medium mt-0.5 tabular-nums">
                     {aisStatus?.lastMessageAt
-                      ? new Date(aisStatus.lastMessageAt).toLocaleString()
+                      ? formatDateTime(aisStatus.lastMessageAt)
                       : 'Awaiting broadcast'}
                   </div>
                 </div>
               </div>
 
-              <div className="space-y-2 py-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <div className="space-y-2 py-2 border-t border-[#E5E7EB] text-[13px]">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
-                    Enable Live AISStream WebSocket Tracking
-                  </span>
+                  <span className="font-medium text-[#111827]">Enable Live AISStream Tracking</span>
                   <button
                     type="button"
                     disabled={!canEditSettings}
@@ -811,17 +825,17 @@ export function ApiIntegrationsPanel({
                         !integrationConfig.vesselTrackingEnabled
                       )
                     }
-                    className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                    className={`px-3 py-1 rounded-lg text-[12px] font-semibold cursor-pointer disabled:opacity-50 ${
                       integrationConfig.vesselTrackingEnabled
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-200 text-slate-700'
+                        ? 'bg-[#16A34A] text-white'
+                        : 'bg-slate-200 text-[#111827]'
                     }`}
                   >
-                    {integrationConfig.vesselTrackingEnabled ? 'ENABLED' : 'DISABLED'}
+                    {integrationConfig.vesselTrackingEnabled ? 'Enabled' : 'Disabled'}
                   </button>
                 </div>
 
-                <label className="flex items-start gap-2 pt-1 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer">
+                <label className="flex items-start gap-2 pt-1 text-[12px] text-[#6B7280] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={integrationConfig.commercialDisplayConfirmed}
@@ -829,12 +843,10 @@ export function ApiIntegrationsPanel({
                     onChange={(e) =>
                       handleToggleIntegration('commercialDisplayConfirmed', e.target.checked)
                     }
-                    className="mt-0.5 rounded border-slate-300 accent-[#c8102e]"
+                    className="mt-0.5 rounded border-slate-300 accent-[#C8102E]"
                   />
                   <span>
-                    <strong>AISStream Commercial Display Compliance:</strong> Confirm your
-                    AISStream account plan permits public/commercial customer portal display before
-                    enabling public tracking in production.
+                    Confirm your AISStream plan permits commercial customer portal display before enabling public tracking.
                   </span>
                 </label>
               </div>
@@ -844,20 +856,16 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handleTestAis}
                   disabled={aisTesting}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B] !h-9 !px-3.5 !text-[12px]"
                 >
-                  {aisTesting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Radio className="w-3.5 h-3.5" />
-                  )}
+                  {aisTesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
                   Test Connection
                 </button>
                 <button
                   type="button"
                   onClick={handleSyncAisFilters}
                   disabled={aisSyncing}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-secondary !h-9 !px-3.5 !text-[12px]"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${aisSyncing ? 'animate-spin' : ''}`} />
                   Sync MMSI Filters
@@ -866,22 +874,22 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handlePersistLiveAis}
                   disabled={aisPersisting}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-950 bg-red-100 hover:bg-red-200 rounded-lg cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-secondary !h-9 !px-3.5 !text-[12px]"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  Save AIS to Firestore
+                  Save AIS to DB
                 </button>
               </div>
 
               {aisTestResult && (
                 <div
-                  className={`p-3 rounded-lg border text-xs ${
+                  className={`p-3 rounded-lg border text-[12px] ${
                     aisTestResult.ok
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                       : 'bg-red-50 border-red-200 text-red-950'
                   }`}
                 >
-                  <div className="font-bold">
+                  <div className="font-bold tabular-nums">
                     {aisTestResult.ok ? 'AISStream Handshake Verified' : 'AISStream Check Result'} (
                     {aisTestResult.latencyMs} ms)
                   </div>
@@ -891,406 +899,347 @@ export function ApiIntegrationsPanel({
             </div>
           </div>
 
-          {/* Always-On Backend Hosting Architecture Note */}
-          <div className="p-4 bg-slate-900 text-slate-100 rounded-xl border border-slate-800 flex items-start gap-3 text-xs">
-            <Server className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+          <div className="p-4 bg-[#0B1B33] text-slate-100 rounded-xl flex items-start gap-3 text-[12px]">
+            <Server className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <div className="font-bold text-white">
-                Production Deployment Note — Continuous WebSocket AIS Tracking
+              <div className="font-semibold text-white text-[14px]">
+                Container &amp; Vessel Tracking Architecture
               </div>
               <p className="text-slate-300 leading-relaxed">
-                AISStream delivers live vessel positions over a persistent outbound WebSocket
-                connection. On scale-to-zero serverless platforms, idle instances suspend and close
-                open WebSockets. For uninterrupted 24/7 AIS tracking in production, run this Node.js
-                backend on always-on hosting (such as Cloud Run with{' '}
-                <code className="font-mono text-red-300">min-instances=1</code> or a dedicated
-                Node.js VPS/container).
+                AISStream tracks vessels via real 9-digit MMSI numbers. For container shipments (40ft HC / Ro-Ro), use the Logistics module to look up container/B/L updates and record carrier milestones. Error logs older than 30 days are purged automatically.
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* SUB-TAB 2: EXCHANGE RATE MANAGEMENT & ADJUSTABLE MARGINS */}
+      {/* SUB-TAB 2: EXCHANGE RATES & MARGINS */}
       {subTab === 'exchange_rates' && (
-        <div className="space-y-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                  Currency Conversion Margins &amp; 24h Firestore Cache
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Margins automatically adjust displayed vehicle and shipping prices portal-wide
-                  while confirmed Proforma Invoices and Export Orders keep their locked exchange
-                  rate snapshot.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleSaveMargins}
-                disabled={!canEditSettings || savingMargins}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-50"
-              >
-                {savingMargins ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Save className="w-3.5 h-3.5" />
-                )}
-                Save Margins to Firestore
-              </button>
+        <div className="auzio-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5E7EB] pb-4">
+            <div>
+              <h3 className="text-[18px] font-semibold text-[#111827]">
+                Currency Conversion Margins &amp; 24h Cache
+              </h3>
+              <p className="text-[12px] text-[#6B7280] mt-0.5">
+                Confirmed Proforma Invoices and Export Orders keep their locked FX snapshot at issue time.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveMargins}
+              disabled={!canEditSettings || savingMargins}
+              className="auzio-btn-primary"
+            >
+              {savingMargins ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              Save Margins
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="p-4 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl space-y-2">
+              <label className="text-[12px] font-semibold text-[#111827] block">
+                Global Default Margin (%)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min={-20}
+                max={25}
+                value={globalMarginInput}
+                disabled={!canEditSettings}
+                onChange={(e) => setGlobalMarginInput(Number(e.target.value) || 0)}
+                className="auzio-input w-full tabular-nums"
+              />
+              <p className="text-[12px] text-[#6B7280]">
+                Applied to non-USD currencies unless overridden.
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
-                <label className="text-xs font-bold text-slate-900 dark:text-white block">
-                  Global Default Margin (%)
-                </label>
+            <div className="md:col-span-2 p-4 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl space-y-3">
+              <div className="text-[12px] font-semibold text-[#111827]">
+                Per-Currency Margin Overrides (%)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Select currency for custom margin"
+                  value={newMarginCurrency}
+                  onChange={(e) => setNewMarginCurrency(e.target.value)}
+                  disabled={!canEditSettings}
+                  className="auzio-input w-56"
+                >
+                  {buildDynamicCurrencyList(rawUsdRates)
+                    .filter((c) => c.code !== 'USD')
+                    .map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol}) — {c.name}
+                      </option>
+                    ))}
+                </select>
                 <input
                   type="number"
                   step="0.1"
                   min={-20}
                   max={25}
-                  value={globalMarginInput}
-                  disabled={!canEditSettings}
-                  onChange={(e) => setGlobalMarginInput(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg"
+                  value={newMarginPct}
+                  onChange={(e) => setNewMarginPct(e.target.value)}
+                  placeholder="Margin %"
+                  className="auzio-input w-28 tabular-nums"
                 />
-                <p className="text-[11px] text-slate-500">
-                  Applied to all non-USD currencies unless overridden below (e.g. +1.5% FX spread).
+                <button
+                  type="button"
+                  disabled={!canEditSettings}
+                  onClick={handleAddCurrencyMargin}
+                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B]"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Override
+                </button>
+              </div>
+
+              {Object.keys(customMargins).length === 0 ? (
+                <p className="text-[12px] text-[#6B7280]">
+                  No per-currency overrides configured. Global margin ({globalMarginInput}%) applies.
                 </p>
-              </div>
-
-              <div className="md:col-span-2 p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
-                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  Per-Currency Margin Overrides (%)
-                </div>
+              ) : (
                 <div className="flex flex-wrap gap-2">
-                  <select
-                    aria-label="Select currency for custom margin"
-                    value={newMarginCurrency}
-                    onChange={(e) => setNewMarginCurrency(e.target.value)}
-                    disabled={!canEditSettings}
-                    className="w-52 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  >
-                    {buildDynamicCurrencyList(rawUsdRates)
-                      .filter((c) => c.code !== 'USD')
-                      .map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.flag} {c.code} ({c.symbol}) — {c.name}
-                        </option>
-                      ))}
-                  </select>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min={-20}
-                    max={25}
-                    value={newMarginPct}
-                    onChange={(e) => setNewMarginPct(e.target.value)}
-                    placeholder="Margin %"
-                    className="w-28 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  />
-                  <button
-                    type="button"
-                    disabled={!canEditSettings}
-                    onClick={handleAddCurrencyMargin}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add / Update Override
-                  </button>
+                  {Object.entries(customMargins).map(([code, pct]) => (
+                    <div
+                      key={code}
+                      className="inline-flex items-center gap-2 px-2.5 py-1 bg-white border border-[#E5E7EB] rounded-lg text-[12px] tabular-nums"
+                    >
+                      <span className="font-bold text-[#111827]">{code}</span>
+                      <span className="text-[#C8102E] font-semibold">
+                        {pct >= 0 ? `+${pct}%` : `${pct}%`}
+                      </span>
+                      {canEditSettings && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomMargins((prev) => {
+                              const next = { ...prev };
+                              delete next[code];
+                              return next;
+                            })
+                          }
+                          className="text-[#6B7280] hover:text-[#DC2626] cursor-pointer"
+                        >
+                          &times;
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
+              )}
+            </div>
+          </div>
 
-                {Object.keys(customMargins).length === 0 ? (
-                  <p className="text-[11px] text-slate-500">
-                    No per-currency overrides configured. All currencies use the Global Default
-                    Margin ({globalMarginInput}%).
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {Object.entries(customMargins).map(([code, pct]) => (
-                      <div
-                        key={code}
-                        className="inline-flex items-center gap-2 px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono"
-                      >
-                        <span className="font-bold">{code}</span>
-                        <span className="text-[#c8102e] dark:text-red-400">
-                          {pct >= 0 ? `+${pct}%` : `${pct}%`}
-                        </span>
-                        {canEditSettings && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCustomMargins((prev) => {
-                                const next = { ...prev };
-                                delete next[code];
-                                return next;
-                              })
-                            }
-                            className="text-slate-400 hover:text-red-600 cursor-pointer"
-                            title="Remove override"
-                          >
-                            &times;
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+          <div className="space-y-3">
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={fxSearch}
+                onChange={(e) => setFxSearch(e.target.value)}
+                placeholder="Filter currencies..."
+                className="auzio-input w-full !pl-9"
+              />
             </div>
 
-            {/* Live Imported Currencies Table */}
-            <div className="space-y-3 pt-2">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={fxSearch}
-                    onChange={(e) => setFxSearch(e.target.value)}
-                    placeholder="Filter 160+ currencies by code or name..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  />
-                </div>
-                <a
-                  href="https://www.exchangerate-api.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs text-slate-500 hover:text-[#a30d25] underline inline-flex items-center gap-1"
-                >
-                  Rates By Exchange Rate API
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl max-h-[420px]">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 sticky top-0">
-                    <tr>
-                      <th className="px-4 py-2.5 font-semibold">Currency</th>
-                      <th className="px-4 py-2.5 font-semibold">Symbol</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Raw (1 USD)</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Margin</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Portal Rate (1 USD)</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">JPY Base (1 JPY)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {allCurrencies.map((cur) => {
-                      const raw = rawUsdRates[cur.code];
-                      const adjusted = previewAdjustedRates[cur.code];
-                      const jpyRate = jpyRates[cur.code];
-                      const margin =
-                        cur.code === 'USD'
-                          ? 0
-                          : customMargins[cur.code] ?? globalMarginInput;
-                      return (
-                        <tr key={cur.code} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="px-4 py-2.5">
-                            <span className="mr-2">{cur.flag}</span>
-                            <span className="font-mono font-bold text-slate-950 dark:text-white">
-                              {cur.code}
-                            </span>{' '}
-                            <span className="text-slate-500">{cur.name}</span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">
-                            {cur.symbol}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-right text-slate-700 dark:text-slate-300">
-                            {typeof raw === 'number' ? raw.toFixed(4) : '—'}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-right text-[#c8102e] dark:text-red-400">
-                            {cur.code === 'USD' ? '0%' : `${margin >= 0 ? '+' : ''}${margin}%`}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono font-bold text-right text-slate-950 dark:text-white">
-                            {typeof adjusted === 'number' ? adjusted.toFixed(4) : '—'}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-right text-slate-600 dark:text-slate-400">
-                            {typeof jpyRate === 'number' ? jpyRate.toFixed(5) : '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+            <div className="overflow-x-auto border border-[#E5E7EB] rounded-xl max-h-[420px]">
+              <table className="w-full text-left text-[13px]">
+                <thead className="bg-[#F7F8FA] text-[#6B7280] sticky top-0 border-b border-[#E5E7EB] text-[12px]">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Currency</th>
+                    <th className="px-4 py-2.5 font-semibold">Symbol</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">Raw (1 USD)</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">Margin</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">Portal Rate (1 USD)</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">JPY Base (1 JPY)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5E7EB] tabular-nums">
+                  {allCurrencies.map((cur) => {
+                    const raw = rawUsdRates[cur.code];
+                    const adjusted = previewAdjustedRates[cur.code];
+                    const jpyRate = jpyRates[cur.code];
+                    const margin =
+                      cur.code === 'USD' ? 0 : customMargins[cur.code] ?? globalMarginInput;
+                    return (
+                      <tr key={cur.code} className="hover:bg-[#F7F8FA]">
+                        <td className="px-4 py-2.5">
+                          <span className="font-bold text-[#111827]">{cur.code}</span>{' '}
+                          <span className="text-[#6B7280] text-[12px]">{cur.name}</span>
+                        </td>
+                        <td className="px-4 py-2.5 text-[#111827]">{cur.symbol}</td>
+                        <td className="px-4 py-2.5 text-right text-[#111827]">
+                          {typeof raw === 'number' ? raw.toFixed(4) : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-[#C8102E] font-medium">
+                          {cur.code === 'USD' ? '0%' : `${margin >= 0 ? '+' : ''}${margin}%`}
+                        </td>
+                        <td className="px-4 py-2.5 font-bold text-right text-[#111827]">
+                          {typeof adjusted === 'number' ? adjusted.toFixed(4) : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-[#6B7280]">
+                          {typeof jpyRate === 'number' ? jpyRate.toFixed(5) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
       )}
 
-      {/* SUB-TAB 3: VESSEL MANAGEMENT, SHIPMENT ASSIGNMENT & MANUAL UPDATES */}
+      {/* SUB-TAB 3: VESSELS */}
       {subTab === 'vessels' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Register / Edit Vessel Form */}
-            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-                <h3 className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                  <Ship className="w-4 h-4 text-[#c8102e]" />
+            <div className="lg:col-span-5 auzio-card p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
+                <h3 className="text-[16px] font-semibold text-[#111827] flex items-center gap-2">
+                  <Ship className="w-4 h-4 text-[#C8102E]" />
                   {editingVesselId ? 'Edit Registered Vessel' : 'Register Export Vessel'}
                 </h3>
                 {editingVesselId && (
                   <button
                     type="button"
                     onClick={resetVesselForm}
-                    className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                    className="text-[12px] text-[#6B7280] hover:text-[#111827] cursor-pointer"
                   >
                     Cancel Edit
                   </button>
                 )}
               </div>
 
-              <form onSubmit={handleSubmitVessel} className="space-y-3 text-xs">
+              <form onSubmit={handleSubmitVessel} className="space-y-3 text-[12px]">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="col-span-2">
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Vessel Name *
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Vessel Name *</label>
                     <input
                       type="text"
                       required
                       value={vName}
                       onChange={(e) => setVName(e.target.value)}
-                      placeholder="e.g. MV HOEGH TRADER"
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      placeholder="Enter real vessel name"
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      9-Digit MMSI *
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">9-Digit MMSI *</label>
                     <input
                       type="text"
                       required
                       maxLength={9}
                       value={vMmsi}
                       onChange={(e) => setVMmsi(e.target.value.replace(/\D/g, ''))}
-                      placeholder="e.g. 257999000"
-                      className="w-full px-3 py-2 font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      placeholder="9 digits"
+                      className="auzio-input w-full tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      IMO Number
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">IMO Number</label>
                     <input
                       type="text"
                       maxLength={10}
                       value={vImo}
                       onChange={(e) => setVImo(e.target.value.replace(/\D/g, ''))}
-                      placeholder="e.g. 9420815"
-                      className="w-full px-3 py-2 font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      placeholder="7 digits"
+                      className="auzio-input w-full tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Carrier Line
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Carrier Line</label>
                     <input
                       type="text"
                       value={vCarrier}
                       onChange={(e) => setVCarrier(e.target.value)}
                       placeholder="NYK / MOL / Höegh"
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Voyage #
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Voyage #</label>
                     <input
                       type="text"
                       value={vVoyage}
                       onChange={(e) => setVVoyage(e.target.value)}
-                      placeholder="e.g. VOY-2026-114"
-                      className="w-full px-3 py-2 font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      placeholder="Voyage reference"
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Origin Port
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Origin Port</label>
                     <input
                       type="text"
                       value={vOrigin}
                       onChange={(e) => setVOrigin(e.target.value)}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Destination Port
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Destination Port</label>
                     <input
                       type="text"
                       value={vDestination}
                       onChange={(e) => setVDestination(e.target.value)}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Call Sign
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Call Sign</label>
                     <input
                       type="text"
                       value={vCallSign}
                       onChange={(e) => setVCallSign(e.target.value)}
                       placeholder="Optional"
-                      className="w-full px-3 py-2 font-mono uppercase bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      className="auzio-input w-full uppercase"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Scheduled ETA
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Scheduled ETA</label>
                     <input
                       type="date"
                       value={vEtaManual}
                       onChange={(e) => setVEtaManual(e.target.value)}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                      className="auzio-input w-full"
                     />
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+                <label className="flex items-center gap-2 text-[12px] text-[#111827] cursor-pointer pt-1">
                   <input
                     type="checkbox"
                     checked={vTrackingEnabled}
                     onChange={(e) => setVTrackingEnabled(e.target.checked)}
-                    className="accent-[#c8102e]"
+                    className="accent-[#C8102E]"
                   />
-                  Include MMSI in active AISStream WebSocket filter list
+                  Include MMSI in active AISStream filter list
                 </label>
 
                 <button
                   type="submit"
                   disabled={!canEditLogistics || savingVessel}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50"
+                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B] w-full"
                 >
-                  {savingVessel ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5" />
-                  )}
+                  {savingVessel ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                   {editingVesselId ? 'Update Vessel Record' : 'Register Vessel & Subscribe MMSI'}
                 </button>
               </form>
 
-              {/* Assign Customer Vehicle / Export Order to Vessel */}
-              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                <h4 className="text-xs font-bold text-slate-950 dark:text-white flex items-center gap-1.5">
-                  <Anchor className="w-3.5 h-3.5 text-[#c8102e]" />
-                  Assign Customer Order / Vehicle to Vessel
+              <div className="pt-4 border-t border-[#E5E7EB] space-y-3">
+                <h4 className="text-[13px] font-semibold text-[#111827] flex items-center gap-1.5">
+                  <Anchor className="w-4 h-4 text-[#C8102E]" />
+                  Assign Export Order to Vessel
                 </h4>
-                <div className="space-y-2 text-xs">
+                <div className="space-y-2">
                   <select
                     value={assignOrderId}
                     onChange={(e) => setAssignOrderId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                    className="auzio-input w-full"
                   >
                     <option value="">Select Export Order...</option>
                     {orders.map((ord) => (
@@ -1302,12 +1251,12 @@ export function ApiIntegrationsPanel({
                   <select
                     value={assignVesselId}
                     onChange={(e) => setAssignVesselId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg"
+                    className="auzio-input w-full"
                   >
                     <option value="">Select Registered Vessel...</option>
                     {vessels.map((v) => (
                       <option key={v.id} value={v.id}>
-                        {v.name} (MMSI {v.mmsi}) &rarr; {v.destinationPort}
+                        {v.name} (MMSI {v.mmsi}) → {v.destinationPort}
                       </option>
                     ))}
                   </select>
@@ -1315,73 +1264,63 @@ export function ApiIntegrationsPanel({
                     type="button"
                     disabled={!canEditLogistics || assigning || !assignOrderId || !assignVesselId}
                     onClick={handleAssignShipment}
-                    className="w-full py-2 px-3 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-50"
+                    className="auzio-btn-primary w-full"
                   >
-                    {assigning ? 'Assigning...' : 'Assign Order to Selected Vessel'}
+                    {assigning ? 'Assigning...' : 'Assign Order to Vessel'}
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Right: Registered Vessels Roster + Map Preview */}
             <div className="lg:col-span-7 space-y-4">
               <VesselLeafletMap vessels={vessels} heightClass="h-[310px]" />
 
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-bold">
+              <div className="auzio-card overflow-hidden">
+                <div className="px-4 py-3 bg-[#F7F8FA] border-b border-[#E5E7EB] flex items-center justify-between text-[13px] font-semibold text-[#111827]">
                   <span>Registered Vessels Roster ({vessels.length})</span>
                   <button
                     type="button"
                     onClick={handlePersistLiveAis}
                     disabled={aisPersisting}
-                    className="text-[#c8102e] hover:text-red-800 font-semibold cursor-pointer"
+                    className="text-[#C8102E] hover:underline font-semibold text-[12px] cursor-pointer"
                   >
                     {aisPersisting ? 'Saving...' : 'Sync Live Positions to DB'}
                   </button>
                 </div>
 
                 {vessels.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500">
-                    No vessels registered yet. Use the form on the left to add your first vessel
-                    with its real 9-digit MMSI.
+                  <div className="p-6 text-center text-[13px] text-[#6B7280]">
+                    No vessels registered yet. Use the form on the left to add a real vessel and 9-digit MMSI.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                  <div className="divide-y divide-[#E5E7EB]">
                     {vessels.map((v) => {
                       const freshness = getVesselFreshness(v);
                       const assignedCount = orders.filter(
                         (o) => o.vesselId === v.id || o.vesselMmsi === v.mmsi
                       ).length;
                       return (
-                        <div key={v.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div key={v.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[12px]">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-950 dark:text-white text-sm">
-                                {v.name}
-                              </span>
-                              <span className="font-mono text-[11px] px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                              <span className="font-bold text-[#111827] text-[14px]">{v.name}</span>
+                              <span className="px-2 py-0.5 bg-[#F7F8FA] border border-[#E5E7EB] rounded tabular-nums font-medium">
                                 MMSI {v.mmsi}
                               </span>
-                              {v.imo && (
-                                <span className="font-mono text-[11px] text-slate-500">
-                                  IMO {v.imo}
-                                </span>
-                              )}
+                              {v.imo && <span className="text-[#6B7280] tabular-nums">IMO {v.imo}</span>}
                             </div>
-                            <div className="text-slate-600 dark:text-slate-400">
-                              {v.originPort || 'Japan'} &rarr; {v.aisDestination || v.destinationPort || 'TBD'} ·{' '}
-                              <strong>{assignedCount}</strong> assigned shipment(s)
+                            <div className="text-[#6B7280]">
+                              {v.originPort || 'Japan'} → {v.aisDestination || v.destinationPort || 'TBD'} ·{' '}
+                              <strong className="text-[#111827]">{assignedCount}</strong> assigned shipment(s)
                             </div>
-                            <div className="text-[11px] text-slate-500 flex flex-wrap gap-3">
+                            <div className="text-[#6B7280] flex flex-wrap gap-3 tabular-nums">
                               <span>Signal: {freshness.label}</span>
                               {typeof v.latitude === 'number' && typeof v.longitude === 'number' && (
-                                <span className="font-mono">
+                                <span>
                                   Pos: {v.latitude.toFixed(3)}, {v.longitude.toFixed(3)}
                                 </span>
                               )}
-                              {typeof v.speedKnots === 'number' && (
-                                <span className="font-mono">{v.speedKnots} kn</span>
-                              )}
+                              {typeof v.speedKnots === 'number' && <span>{v.speedKnots} kn</span>}
                             </div>
                           </div>
 
@@ -1390,16 +1329,16 @@ export function ApiIntegrationsPanel({
                               type="button"
                               disabled={!canEditLogistics}
                               onClick={() => openManualUpdate(v)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 rounded-lg cursor-pointer"
+                              className="auzio-btn-secondary !h-8 !px-2.5 !text-[12px]"
                             >
-                              <MapPin className="w-3 h-3" />
+                              <MapPin className="w-3.5 h-3.5" />
                               Manual Update
                             </button>
                             <button
                               type="button"
                               disabled={!canEditLogistics}
                               onClick={() => startEditVessel(v)}
-                              className="p-1.5 text-slate-600 hover:text-slate-950 bg-slate-100 rounded-lg cursor-pointer"
+                              className="p-1.5 text-[#6B7280] hover:text-[#111827] bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg cursor-pointer"
                               title="Edit vessel"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
@@ -1408,8 +1347,8 @@ export function ApiIntegrationsPanel({
                               type="button"
                               disabled={!canEditLogistics}
                               onClick={() => onDeleteVessel(v.id)}
-                              className="p-1.5 text-red-600 hover:text-red-800 bg-red-50 rounded-lg cursor-pointer"
-                              title="Delete vessel"
+                              className="p-1.5 text-[#DC2626] bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
+                              title="Archive vessel"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1423,64 +1362,61 @@ export function ApiIntegrationsPanel({
             </div>
           </div>
 
-          {/* Manual Position Fallback Modal */}
           {manualVessel && (
-            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div className="fixed inset-0 z-50 bg-[#0B1B33]/60 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white border border-[#E5E7EB] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-                      Manual Shipment &amp; Position Fallback — {manualVessel.name}
+                    <h3 className="text-[16px] font-semibold text-[#111827]">
+                      Manual Position Update — {manualVessel.name}
                     </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Use when deep-ocean AIS coverage is temporarily unavailable or outdated.
+                    <p className="text-[12px] text-[#6B7280]">
+                      Use when deep-ocean AIS coverage is temporarily unavailable.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setManualVessel(null)}
-                    className="text-slate-400 hover:text-slate-700 text-lg cursor-pointer"
+                    className="text-[#6B7280] hover:text-[#111827] text-lg cursor-pointer"
                   >
                     &times;
                   </button>
                 </div>
 
-                <form onSubmit={handleSaveManualUpdate} className="space-y-3 text-xs">
+                <form onSubmit={handleSaveManualUpdate} className="space-y-3 text-[12px]">
                   <div>
-                    <label className="font-semibold block mb-1">Current Shipment Status</label>
+                    <label className="font-semibold text-[#111827] block mb-1">Current Status *</label>
                     <input
                       type="text"
                       required
                       value={manualStatus}
                       onChange={(e) => setManualStatus(e.target.value)}
                       placeholder="e.g. Departed Singapore Transshipment Hub"
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950"
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold block mb-1">
-                      Coordinator Location / Carrier Note
-                    </label>
+                    <label className="font-semibold text-[#111827] block mb-1">Carrier Location Note</label>
                     <textarea
                       rows={3}
                       value={manualNote}
                       onChange={(e) => setManualNote(e.target.value)}
-                      placeholder="Carrier confirmed vessel crossed Malacca Strait; on schedule for Mombasa berth."
-                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950"
+                      placeholder="Carrier confirmed vessel schedule for Southampton berth."
+                      className="auzio-input w-full"
                     />
                   </div>
                   <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="font-semibold block mb-1">Manual ETA</label>
+                      <label className="font-semibold text-[#111827] block mb-1">Manual ETA</label>
                       <input
                         type="date"
                         value={manualEta}
                         onChange={(e) => setManualEta(e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950"
+                        className="auzio-input w-full"
                       />
                     </div>
                     <div>
-                      <label className="font-semibold block mb-1">Manual Lat (Opt)</label>
+                      <label className="font-semibold text-[#111827] block mb-1">Lat (Opt)</label>
                       <input
                         type="number"
                         step="0.0001"
@@ -1488,12 +1424,11 @@ export function ApiIntegrationsPanel({
                         max={90}
                         value={manualLat}
                         onChange={(e) => setManualLat(e.target.value)}
-                        placeholder="e.g. 1.2644"
-                        className="w-full px-3 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950"
+                        className="auzio-input w-full tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="font-semibold block mb-1">Manual Lon (Opt)</label>
+                      <label className="font-semibold text-[#111827] block mb-1">Lon (Opt)</label>
                       <input
                         type="number"
                         step="0.0001"
@@ -1501,8 +1436,7 @@ export function ApiIntegrationsPanel({
                         max={180}
                         value={manualLon}
                         onChange={(e) => setManualLon(e.target.value)}
-                        placeholder="e.g. 103.8220"
-                        className="w-full px-3 py-2 font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950"
+                        className="auzio-input w-full tabular-nums"
                       />
                     </div>
                   </div>
@@ -1510,14 +1444,14 @@ export function ApiIntegrationsPanel({
                     <button
                       type="button"
                       onClick={() => setManualVessel(null)}
-                      className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg cursor-pointer"
+                      className="auzio-btn-secondary"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={savingManual}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer disabled:opacity-50"
+                      className="auzio-btn-primary"
                     >
                       {savingManual ? 'Saving...' : 'Save Manual Update'}
                     </button>
@@ -1529,21 +1463,21 @@ export function ApiIntegrationsPanel({
         </div>
       )}
 
-      {/* SUB-TAB 4: INTEGRATION ERROR & EVENT LOGS */}
+      {/* SUB-TAB 4: ERROR LOGS (30-day retention) */}
       {subTab === 'logs' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="auzio-card overflow-hidden">
+          <div className="px-5 py-4 bg-[#F7F8FA] border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#c8102e]" />
-              <span className="text-sm font-bold text-slate-950 dark:text-white">
-                API Integration Diagnostics &amp; Error Logs
+              <ShieldAlert className="w-4 h-4 text-[#C8102E]" />
+              <span className="text-[16px] font-semibold text-[#111827]">
+                API Diagnostics &amp; Error Logs (Auto-Purged After 30 Days)
               </span>
             </div>
             <div className="flex items-center gap-2">
               <select
                 value={logFilter}
                 onChange={(e) => setLogFilter(e.target.value as typeof logFilter)}
-                className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg"
+                className="auzio-input !h-9 !text-[12px]"
               >
                 <option value="all">All Providers</option>
                 <option value="exchange_rate">ExchangeRate-API</option>
@@ -1552,45 +1486,43 @@ export function ApiIntegrationsPanel({
               <button
                 type="button"
                 onClick={handleClearLogs}
-                className="px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
+                className="auzio-btn-danger !h-9 !px-3 !text-[12px]"
               >
-                Clear Logs
+                Clear Diagnostic Logs
               </button>
             </div>
           </div>
 
           {combinedLogs.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500 space-y-1">
-              <ShieldCheck className="w-7 h-7 text-emerald-500 mx-auto" />
-              <div className="font-semibold text-slate-700">No integration errors recorded</div>
-              <p>Connection test results, WebSocket reconnects, and sync events appear here.</p>
+            <div className="p-10 text-center text-[13px] text-[#6B7280] space-y-1">
+              <ShieldCheck className="w-7 h-7 text-[#16A34A] mx-auto" />
+              <div className="font-semibold text-[#111827]">No integration errors recorded</div>
+              <p className="text-[12px]">Connection tests, backoff retries, and sync events appear here.</p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[480px] overflow-y-auto">
+            <div className="divide-y divide-[#E5E7EB] max-h-[480px] overflow-y-auto">
               {combinedLogs.map((entry) => (
-                <div key={entry.id} className="px-5 py-3 flex items-start justify-between gap-4 text-xs">
+                <div key={entry.id} className="px-5 py-3 flex items-start justify-between gap-4 text-[12px]">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded ${
+                        className={`px-2 py-0.5 text-[11px] font-semibold uppercase rounded ${
                           entry.level === 'error'
-                            ? 'bg-red-100 text-red-800'
+                            ? 'bg-red-100 text-[#DC2626]'
                             : entry.level === 'warning'
-                              ? 'bg-red-100 text-red-900'
-                              : 'bg-emerald-100 text-emerald-800'
+                              ? 'bg-amber-100 text-[#D97706]'
+                              : 'bg-emerald-100 text-[#16A34A]'
                         }`}
                       >
                         {entry.level}
                       </span>
-                      <span className="font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300 uppercase">
-                        {entry.provider}
-                      </span>
-                      <span className="text-[10px] text-slate-400">({entry.source})</span>
+                      <span className="font-semibold text-[#111827] uppercase">{entry.provider}</span>
+                      <span className="text-[#6B7280]">({entry.source})</span>
                     </div>
-                    <p className="text-slate-800 dark:text-slate-200">{entry.message}</p>
+                    <p className="text-[#111827]">{entry.message}</p>
                   </div>
-                  <span className="font-mono text-[10px] text-slate-500 shrink-0">
-                    {new Date(entry.timestamp).toLocaleString()}
+                  <span className="text-[#6B7280] shrink-0 tabular-nums">
+                    {formatDateTime(entry.timestamp)}
                   </span>
                 </div>
               ))}

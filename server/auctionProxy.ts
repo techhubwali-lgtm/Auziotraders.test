@@ -44,19 +44,33 @@ const MAX_CACHE_ENTRIES = 250;
 
 interface ParsedMetaInternal {
   source: string;
-  mode: 'ajes_api' | 'live_proxy';
+  mode: 'ajes_api' | 'auc_vip' | 'live_proxy';
   makes: LiveAuctionMakeOption[];
   makeNameToId: Map<string, string>;
   makeNameToRawSql: Map<string, string>;
   modelsByMake: Record<string, LiveAuctionModelOption[]>;
   auctions: LiveAuctionHouseOption[];
   totalEstimatedLots: number;
+  totalSoldStatsLots: number;
+  totalFixedPriceLots: number;
+  vipAuthenticated: boolean;
   cookies: string;
   fetchedAt: string;
 }
 
+interface AucVipSession {
+  cookies: string;
+  authenticated: boolean;
+  expiresAt: number;
+  lastError?: string;
+}
+
+const VIP_SESSION_TTL_MS = 25 * 60 * 1000;
+
 let ajesMetaCache: CacheEntry<ParsedMetaInternal> | null = null;
 let proxyMetaCache: CacheEntry<ParsedMetaInternal> | null = null;
+let aucVipSessionCache: AucVipSession | null = null;
+let aucVipLoginInFlight: Promise<AucVipSession> | null = null;
 const proxySearchCache = new Map<string, CacheEntry<LiveAuctionSearchResponse>>();
 const lotDetailCache = new Map<string, CacheEntry<LiveAuctionLotDetailResponse>>();
 
@@ -64,12 +78,12 @@ function getAjesApiCode(): string {
   const raw = (process.env.AJES_API_CODE || '').trim().replace(/^['"]|['"]$/g, '');
   if (!raw) return '';
 
-  // If a full AJES API URL was pasted into the secret, safely extract only its `code` param
+  // Support pasting a full AJES API URL containing ?code=...
   if (/^https?:\/\//i.test(raw)) {
     try {
       const parsed = new URL(raw);
       const extracted = (parsed.searchParams.get('code') || '').trim();
-      if (/^[A-Za-z0-9_-]{6,64}$/.test(extracted)) {
+      if (/^[^\s/]{3,64}$/.test(extracted)) {
         return extracted;
       }
     } catch {
@@ -78,11 +92,206 @@ function getAjesApiCode(): string {
     return '';
   }
 
-  return /^[A-Za-z0-9_-]{6,64}$/.test(raw) ? raw : '';
+  // Support pasting "code=XXX" or "AJES_API_CODE=XXX"
+  const keyValMatch = raw.match(/^(?:AJES_API_CODE|code)\s*=\s*([^\s&/]{3,64})$/i);
+  if (keyValMatch?.[1]) {
+    return keyValMatch[1].trim();
+  }
+
+  // Plain API password/code (no spaces, slashes, or URL scheme)
+  return /^[^\s/]{3,64}$/.test(raw) && !raw.includes('://') ? raw : '';
 }
 
 function hasRawAjesSecretConfigured(): boolean {
   return Boolean((process.env.AJES_API_CODE || '').trim());
+}
+
+function getAucVipCredentials(): { username: string; password: string } | null {
+  const username = (process.env.AUC_USERNAME || process.env.AUC_LOGIN || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+  const password = (process.env.AUC_PASSWORD || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+  if (!username || !password) return null;
+  return { username, password };
+}
+
+function mergeResponseCookies(jar: Map<string, string>, res: Response) {
+  const rawCookies =
+    typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  for (const cookieStr of rawCookies) {
+    const pair = cookieStr.split(';')[0]?.trim();
+    if (!pair) continue;
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = pair.slice(0, eqIdx).trim();
+    const val = pair.slice(eqIdx + 1).trim();
+    if (!val || val.toLowerCase() === 'deleted') {
+      jar.delete(name);
+    } else {
+      jar.set(name, val);
+    }
+  }
+}
+
+function serializeCookieJar(jar: Map<string, string>): string {
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+function invalidateAucVipSession() {
+  aucVipSessionCache = null;
+  proxyMetaCache = null;
+}
+
+/**
+ * Authenticates server-side against https://auc.auziotraders.com using the company's
+ * VIP member credentials (AUC_USERNAME + AUC_PASSWORD from Server Secrets).
+ * Never exposes credentials or cookies to the browser.
+ */
+async function ensureAucVipSession(forceRefresh = false): Promise<AucVipSession> {
+  const creds = getAucVipCredentials();
+  if (!creds) {
+    return { cookies: '', authenticated: false, expiresAt: 0 };
+  }
+
+  if (
+    !forceRefresh &&
+    aucVipSessionCache &&
+    aucVipSessionCache.authenticated &&
+    aucVipSessionCache.expiresAt > Date.now()
+  ) {
+    return aucVipSessionCache;
+  }
+
+  if (aucVipLoginInFlight) {
+    return aucVipLoginInFlight;
+  }
+
+  aucVipLoginInFlight = (async (): Promise<AucVipSession> => {
+    const jar = new Map<string, string>();
+    try {
+      // Step 1: Visit /japan to acquire initial session cookie
+      const initRes = await fetch(`${AUC_BASE_ORIGIN}/japan`, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      mergeResponseCookies(jar, initRes);
+
+      const authBody = new URLSearchParams({
+        username: creds.username,
+        password: creds.password,
+        is_login: '1',
+        ref: 'aj_neo',
+      }).toString();
+
+      // Step 2: Run Aleado pre-check xloader (matches browser form_auth flow)
+      try {
+        const preRes = await fetch(
+          `${AUC_BASE_ORIGIN}/m?name=login&file=xloader&ajx=${Date.now()}-xml`,
+          {
+            method: 'POST',
+            headers: {
+              'User-Agent': USER_AGENT,
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Referer: `${AUC_BASE_ORIGIN}/japan`,
+              Origin: AUC_BASE_ORIGIN,
+              ...(jar.size > 0 ? { Cookie: serializeCookieJar(jar) } : {}),
+            },
+            body: authBody,
+            signal: AbortSignal.timeout(10000),
+          }
+        );
+        mergeResponseCookies(jar, preRes);
+      } catch {
+        // Proceed directly to /set even if pre-check hiccups
+      }
+
+      // Step 3: Submit /set login form and capture authenticated session cookies
+      const setRes = await fetch(`${AUC_BASE_ORIGIN}/set`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: `${AUC_BASE_ORIGIN}/japan`,
+          Origin: AUC_BASE_ORIGIN,
+          ...(jar.size > 0 ? { Cookie: serializeCookieJar(jar) } : {}),
+        },
+        body: authBody,
+        signal: AbortSignal.timeout(12000),
+      });
+      mergeResponseCookies(jar, setRes);
+
+      // Follow one same-origin redirect hop if /set returns 301/302/303
+      const location = setRes.headers.get('location');
+      if (location && setRes.status >= 300 && setRes.status < 400) {
+        const nextUrl = location.startsWith('http')
+          ? location.startsWith(AUC_BASE_ORIGIN)
+            ? location
+            : `${AUC_BASE_ORIGIN}/japan`
+          : `${AUC_BASE_ORIGIN}${location.startsWith('/') ? '' : '/'}${location}`;
+        const followRes = await fetch(nextUrl, {
+          redirect: 'manual',
+          headers: {
+            'User-Agent': USER_AGENT,
+            Referer: `${AUC_BASE_ORIGIN}/japan`,
+            ...(jar.size > 0 ? { Cookie: serializeCookieJar(jar) } : {}),
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        mergeResponseCookies(jar, followRes);
+      }
+
+      // Step 4: Verify authenticated state on /japan
+      const verifyRes = await fetch(`${AUC_BASE_ORIGIN}/japan`, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml',
+          ...(jar.size > 0 ? { Cookie: serializeCookieJar(jar) } : {}),
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      mergeResponseCookies(jar, verifyRes);
+      const verifyHtml = decodeWin1251(await verifyRes.arrayBuffer());
+
+      // Authenticated Aleado pages populate vip_dt or hide the guest login button
+      const hasVipDate = /vip_dt\s*=\s*['"][^'"]{4,}['"]/i.test(verifyHtml);
+      const hasAccBalance = /acc_balance\s*=\s*['"][^'"]+['"]/i.test(verifyHtml);
+      const hasGuestLoginBtn = /id=aj_login_but_r\b/i.test(verifyHtml);
+      const authenticated = jar.size > 0 && (hasVipDate || hasAccBalance || !hasGuestLoginBtn);
+
+      const session: AucVipSession = {
+        cookies: serializeCookieJar(jar),
+        authenticated,
+        expiresAt: authenticated ? Date.now() + VIP_SESSION_TTL_MS : Date.now() + 2 * 60 * 1000,
+        lastError: authenticated
+          ? undefined
+          : 'AUC_USERNAME / AUC_PASSWORD did not establish an active VIP session on auc.auziotraders.com.',
+      };
+      aucVipSessionCache = session;
+      return session;
+    } catch (err) {
+      const session: AucVipSession = {
+        cookies: serializeCookieJar(jar),
+        authenticated: false,
+        expiresAt: Date.now() + 60 * 1000,
+        lastError: err instanceof Error ? err.message : 'VIP login failed',
+      };
+      aucVipSessionCache = session;
+      return session;
+    } finally {
+      aucVipLoginInFlight = null;
+    }
+  })();
+
+  return aucVipLoginInFlight;
 }
 
 function pruneMapCache<T>(map: Map<string, CacheEntry<T>>) {
@@ -710,8 +919,9 @@ async function getOrFetchAjesMeta(clientIp: string): Promise<ParsedMetaInternal>
     return ajesMetaCache.value;
   }
 
-  const [countRows, makeRows, modelRows, auctionRows] = await Promise.all([
+  const [countRows, statsCountRows, makeRows, modelRows, auctionRows] = await Promise.all([
     queryAjesSql('select count(*) from main', clientIp),
+    queryAjesSql('select count(*) from stats', clientIp).catch(() => [] as AjesSqlRow[]),
     queryAjesSql('select marka_id, marka_name, count(*) from main group by marka_id', clientIp),
     queryAjesSql(
       'select marka_id, model_name, count(*) from main group by model_id limit 3000',
@@ -721,6 +931,7 @@ async function getOrFetchAjesMeta(clientIp: string): Promise<ParsedMetaInternal>
   ]);
 
   const totalFromCount = Number.parseInt(countRows[0]?.TAG0 || '0', 10) || 0;
+  const totalSoldStatsLots = Number.parseInt(statsCountRows[0]?.TAG0 || '0', 10) || 0;
 
   const makeIdToDisplay = new Map<string, string>();
   const makeNameToId = new Map<string, string>();
@@ -795,6 +1006,9 @@ async function getOrFetchAjesMeta(clientIp: string): Promise<ParsedMetaInternal>
     modelsByMake,
     auctions,
     totalEstimatedLots: totalFromCount || sumMakeLots,
+    totalSoldStatsLots,
+    totalFixedPriceLots: 0,
+    vipAuthenticated: true,
     cookies: '',
     fetchedAt: new Date().toISOString(),
   };
@@ -953,6 +1167,7 @@ interface RawAucPayload {
     rows?: string;
     page?: string;
     limit_step?: string;
+    is_user?: string;
   };
   body?: RawAucLot[];
 }
@@ -974,13 +1189,18 @@ function parseTplPoiskPayload(rawResponseText: string): RawAucPayload | null {
 function normalizeProxyLotToVehicle(
   raw: RawAucLot,
   table: AuctionFeedTable,
-  jpyPerUsd: number
+  jpyPerUsd: number,
+  fallbackMakeModel?: { make?: string; model?: string }
 ): Vehicle | null {
   const lotId = (raw.a || '').trim();
   const k1Num = Number.parseInt(raw.k1 || '0', 10);
   if (!lotId || !SAFE_LOT_ID_REGEX.test(lotId) || k1Num < 0) return null;
 
-  const fullName = stripHtmlTags(raw.b || '').trim();
+  // Aleado omits `raw.b` (make + model text) when the request already filters by a specific model.
+  let fullName = stripHtmlTags(raw.b || '').trim();
+  if (!fullName && (fallbackMakeModel?.make || fallbackMakeModel?.model)) {
+    fullName = [fallbackMakeModel?.make, fallbackMakeModel?.model].filter(Boolean).join(' ').trim();
+  }
   if (!fullName) return null;
 
   const parts = fullName.split(/\s+/);
@@ -1041,9 +1261,9 @@ function normalizeProxyLotToVehicle(
   const auctionTimeRaw = stripHtmlTags(raw.f || '').slice(0, 12);
   const auctionDateDisplay = [auctionDateRaw, auctionHouse].filter(Boolean).join(' · ').slice(0, 36);
 
-  const startJpy = Number.parseInt(raw.s || '0', 10) || 0;
-  const finishJpy = Number.parseInt(raw.t || '0', 10) || 0;
-  const avgJpyDirect = Number.parseInt(raw.o || '0', 10) || 0;
+  const startJpy = Number.parseInt((raw.s || '0').replace(/[^0-9]/g, '') || '0', 10) || 0;
+  const finishJpy = Number.parseInt((raw.t || '0').replace(/[^0-9]/g, '') || '0', 10) || 0;
+  const avgJpyDirect = Number.parseInt((raw.o || '0').replace(/[^0-9]/g, '') || '0', 10) || 0;
   const avgJpySeries = computeAvgFromCommaThousands(raw.p || '');
   const avgJpy = avgJpyDirect > 0 ? avgJpyDirect : avgJpySeries;
 
@@ -1185,26 +1405,72 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
     return proxyMetaCache.value;
   }
 
-  const res = await fetch(`${AUC_BASE_ORIGIN}/`, {
-    headers: {
-      'User-Agent': USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml',
-      'Accept-Language': 'en-US,en;q=0.9',
-    },
-    signal: AbortSignal.timeout(12000),
-  });
+  // Attempt VIP session login automatically when AUC_USERNAME + AUC_PASSWORD are set
+  const vipSession = await ensureAucVipSession();
 
-  if (!res.ok) {
-    throw new Error(`Upstream auc.auziotraders.com returned HTTP ${res.status}`);
+  const reqHeaders: Record<string, string> = {
+    'User-Agent': USER_AGENT,
+    Accept: 'text/html,application/xhtml+xml',
+    'Accept-Language': 'en-US,en;q=0.9',
+    ...(vipSession.cookies ? { Cookie: vipSession.cookies } : {}),
+  };
+
+  const [japanRes, stRes] = await Promise.all([
+    fetch(`${AUC_BASE_ORIGIN}/japan`, {
+      headers: reqHeaders,
+      signal: AbortSignal.timeout(12000),
+    }),
+    fetch(`${AUC_BASE_ORIGIN}/st`, {
+      headers: reqHeaders,
+      signal: AbortSignal.timeout(12000),
+    }).catch(() => null),
+  ]);
+
+  if (!japanRes.ok) {
+    throw new Error(`Upstream auc.auziotraders.com returned HTTP ${japanRes.status}`);
   }
 
-  const rawCookies =
-    typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
-  const cookies = rawCookies.map((c) => c.split(';')[0]).filter(Boolean).join('; ');
-  const html = decodeWin1251(await res.arrayBuffer());
+  const jar = new Map<string, string>();
+  if (vipSession.cookies) {
+    for (const part of vipSession.cookies.split(';')) {
+      const trimmed = part.trim();
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx > 0) jar.set(trimmed.slice(0, eqIdx).trim(), trimmed.slice(eqIdx + 1).trim());
+    }
+  }
+  mergeResponseCookies(jar, japanRes);
+  if (stRes) mergeResponseCookies(jar, stRes);
+  const cookies = serializeCookieJar(jar);
+
+  const html = decodeWin1251(await japanRes.arrayBuffer());
+  const stHtml = stRes && stRes.ok ? decodeWin1251(await stRes.arrayBuffer()) : '';
 
   const manufMatch = html.match(/id=manuf_str[^>]*>([^<]+)</i);
   const modelMatch = html.match(/id=model_str[^>]*>([^<]+)</i);
+
+  // Extract real site-wide live auction count (e.g. 90,546), fixed-price count (e.g. 269,192),
+  // and historical sold statistics count (e.g. 2,306,126) directly from auc.auziotraders.com HTML
+  const liveCountMatch =
+    html.match(/Currently on sale\s*<b>([\d\s,]+)<\/b>\s*vehicles/i) ||
+    html.match(/(\d{4,7})<\/span>\s*<span[^>]*>\s*<span[^>]*>CARS<\/span>/i);
+  const parsedLiveTotal = liveCountMatch?.[1]
+    ? Number.parseInt(liveCountMatch[1].replace(/[^0-9]/g, ''), 10) || 0
+    : 0;
+
+  const fixedPriceMatch = html.match(
+    /FIXED PRICE mix[^<]*Currently on sale\s*<b>([\d\s,]+)<\/b>\s*vehicles/i
+  );
+  const totalFixedPriceLots = fixedPriceMatch?.[1]
+    ? Number.parseInt(fixedPriceMatch[1].replace(/[^0-9]/g, ''), 10) || 0
+    : 0;
+
+  const soldStatsMatch =
+    stHtml.match(/Past auction prices[^<]*<b>([\d\s,]+)<\/b>/i) ||
+    stHtml.match(/([\d]{6,8})\s*vehicles/i) ||
+    html.match(/Past auction prices[^<]*<b>([\d\s,]+)<\/b>/i);
+  const totalSoldStatsLots = soldStatsMatch?.[1]
+    ? Number.parseInt(soldStatsMatch[1].replace(/[^0-9]/g, ''), 10) || 0
+    : 0;
 
   const makeIdToName = new Map<string, string>();
   const makeNameToId = new Map<string, string>();
@@ -1229,6 +1495,7 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
   const modelsByMake: Record<string, LiveAuctionModelOption[]> = {};
   const sortRankByMakeId = new Map<string, number>();
   const modelSortRank = new Map<string, number>();
+  let sumModelCounts = 0;
 
   if (modelMatch?.[1]) {
     for (const pair of modelMatch[1].split(';')) {
@@ -1240,23 +1507,24 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
 
       const countMatch = rest.match(/^(.+?)\s*\((\d+)\)\s*$/);
       const modelName = (countMatch ? countMatch[1] : rest).trim();
-      const rawRank = countMatch ? Number.parseInt(countMatch[2], 10) : 1;
-      const safeRank = Number.isFinite(rawRank) ? rawRank : 1;
+      const rawCount = countMatch ? Number.parseInt(countMatch[2], 10) : 0;
+      const safeCount = Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 0;
 
       const makeName = makeIdToName.get(makeId);
       if (!makeName) continue;
 
       if (!modelsByMake[makeName]) modelsByMake[makeName] = [];
-      // In live_proxy mode, upstream counts include guest-locked (k1=-1) rows that are not viewable.
-      // Never broadcast unverified/inflated counts — use rawRank strictly for sorting order and report 0.
+      // Only expose exact per-model lot totals when VIP-authenticated (all lots genuinely viewable).
+      // In guest mode, report 0 on per-make/model pills so sidebar counts never over-promise locked rows.
       modelsByMake[makeName].push({
         makeId,
         name: modelName,
-        count: 0,
+        count: vipSession.authenticated ? safeCount : 0,
       });
 
-      modelSortRank.set(`${makeId}:${modelName}`, safeRank);
-      sortRankByMakeId.set(makeId, (sortRankByMakeId.get(makeId) || 0) + safeRank);
+      sumModelCounts += safeCount;
+      modelSortRank.set(`${makeId}:${modelName}`, safeCount);
+      sortRankByMakeId.set(makeId, (sortRankByMakeId.get(makeId) || 0) + safeCount);
     }
   }
 
@@ -1272,7 +1540,7 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
       id,
       name,
       modelCount: models.length,
-      totalLots: 0,
+      totalLots: vipSession.authenticated ? sortRankByMakeId.get(id) || 0 : 0,
     });
   }
   makes.sort(
@@ -1281,15 +1549,22 @@ async function getOrFetchProxyMeta(): Promise<ParsedMetaInternal> {
       a.name.localeCompare(b.name)
   );
 
+  const totalEstimatedLots = parsedLiveTotal || sumModelCounts;
+
   const parsed: ParsedMetaInternal = {
-    source: AUC_BASE_ORIGIN,
-    mode: 'live_proxy',
+    source: vipSession.authenticated
+      ? 'auc.auziotraders.com (VIP Live Feed)'
+      : AUC_BASE_ORIGIN,
+    mode: vipSession.authenticated ? 'auc_vip' : 'live_proxy',
     makes,
     makeNameToId,
     makeNameToRawSql,
     modelsByMake,
     auctions: [],
-    totalEstimatedLots: 0,
+    totalEstimatedLots,
+    totalSoldStatsLots,
+    totalFixedPriceLots,
+    vipAuthenticated: vipSession.authenticated,
     cookies,
     fetchedAt: new Date().toISOString(),
   };
@@ -1322,11 +1597,13 @@ export async function getAuctionMeta(clientIp = '203.0.113.1'): Promise<LiveAuct
         modelsByMake: meta.modelsByMake,
         auctions: meta.auctions,
         totalEstimatedLots: meta.totalEstimatedLots,
+        totalSoldStatsLots: meta.totalSoldStatsLots,
+        vipAuthenticated: true,
         syncedAt: meta.fetchedAt,
         cached: wasCached,
       };
     } catch {
-      // Gracefully fall back to live proxy if AJES API temporarily fails
+      // Gracefully fall back to auc.auziotraders.com VIP / live proxy if AJES API temporarily fails
     }
   }
 
@@ -1336,11 +1613,14 @@ export async function getAuctionMeta(clientIp = '203.0.113.1'): Promise<LiveAuct
     return {
       ok: true,
       source: meta.source,
-      mode: 'live_proxy',
+      mode: meta.mode,
       makes: meta.makes,
       modelsByMake: meta.modelsByMake,
       auctions: meta.auctions,
       totalEstimatedLots: meta.totalEstimatedLots,
+      totalSoldStatsLots: meta.totalSoldStatsLots,
+      totalFixedPriceLots: meta.totalFixedPriceLots,
+      vipAuthenticated: meta.vipAuthenticated,
       syncedAt: meta.fetchedAt,
       cached: wasCached,
     };
@@ -1353,6 +1633,8 @@ export async function getAuctionMeta(clientIp = '203.0.113.1'): Promise<LiveAuct
       modelsByMake: {},
       auctions: [],
       totalEstimatedLots: 0,
+      totalSoldStatsLots: 0,
+      vipAuthenticated: false,
       syncedAt: new Date().toISOString(),
       cached: false,
       message:
@@ -1368,6 +1650,7 @@ export async function getAuctionStatus(
 ): Promise<LiveAuctionStatusResponse> {
   const ajesCode = getAjesApiCode();
   const rawSecretPresent = hasRawAjesSecretConfigured();
+  const vipCreds = getAucVipCredentials();
   let ajesWarning = '';
 
   if (ajesCode) {
@@ -1379,36 +1662,45 @@ export async function getAuctionStatus(
         mode: 'ajes_api',
         reachable: true,
         ajesApiConfigured: true,
+        vipConfigured: Boolean(vipCreds),
+        vipAuthenticated: true,
         makesCount: meta.makes.length,
         totalEstimatedLots: meta.totalEstimatedLots,
+        totalSoldStatsLots: meta.totalSoldStatsLots,
         checkedAt: new Date().toISOString(),
-        message: `Connected via Official AJES SQL/JSON API (live on-demand queries for main + stats · ${meta.totalEstimatedLots.toLocaleString()} active lots across ${meta.makes.length} makes & ${meta.auctions.length} auction houses).`,
+        message: `Connected via Official AJES SQL/JSON API (${meta.totalEstimatedLots.toLocaleString()} live auctions · ${meta.totalSoldStatsLots.toLocaleString()} sold statistics across ${meta.makes.length} makes).`,
       };
     } catch (err) {
       ajesWarning =
         err instanceof Error
-          ? `AJES_API_CODE returned an access error (${err.message}); automatically using auc.auziotraders.com live proxy.`
-          : 'AJES API temporarily unreachable; automatically using auc.auziotraders.com live proxy.';
+          ? `AJES_API_CODE returned an access error (${err.message}); using auc.auziotraders.com feed.`
+          : 'AJES API temporarily unreachable; using auc.auziotraders.com feed.';
     }
   } else if (rawSecretPresent) {
     ajesWarning =
-      'AJES_API_CODE secret appears to contain a URL instead of the short API password; automatically using auc.auziotraders.com live proxy.';
+      'AJES_API_CODE secret appears to contain a site URL without a ?code= password; using auc.auziotraders.com feed.';
   }
 
   try {
     const meta = await getOrFetchProxyMeta();
+    const isVip = meta.vipAuthenticated;
     return {
       ok: true,
-      source: AUC_BASE_ORIGIN,
-      mode: 'live_proxy',
+      source: meta.source,
+      mode: meta.mode,
       reachable: true,
       ajesApiConfigured: false,
+      vipConfigured: Boolean(vipCreds),
+      vipAuthenticated: isVip,
       makesCount: meta.makes.length,
       totalEstimatedLots: meta.totalEstimatedLots,
+      totalSoldStatsLots: meta.totalSoldStatsLots,
       checkedAt: new Date().toISOString(),
-      message: ajesWarning
-        ? `${ajesWarning} (${meta.makes.length} makes indexed).`
-        : `Live server proxy connected to auc.auziotraders.com (${meta.makes.length} makes indexed). Set AJES_API_CODE in Server Secrets to enable direct SQL/JSON main + stats queries.`,
+      message: isVip
+        ? `Authenticated VIP feed active on auc.auziotraders.com (${meta.totalEstimatedLots.toLocaleString()} live auctions · ${meta.totalSoldStatsLots.toLocaleString()} sold statistics · 100% unlocked).`
+        : ajesWarning
+          ? `${ajesWarning} (${meta.totalEstimatedLots.toLocaleString()} live auctions & ${meta.totalSoldStatsLots.toLocaleString()} sold stats indexed — set AUC_USERNAME + AUC_PASSWORD or valid AJES_API_CODE in Server Secrets to unlock 100% of rows).`
+          : `Connected to auc.auziotraders.com in guest mode (${meta.totalEstimatedLots.toLocaleString()} live auctions & ${meta.totalSoldStatsLots.toLocaleString()} sold stats indexed). Set AUC_USERNAME & AUC_PASSWORD (your auc.auziotraders.com VIP login) or AJES_API_CODE in Server Secrets to unlock 100% of rows.`,
     };
   } catch (err) {
     return {
@@ -1417,8 +1709,11 @@ export async function getAuctionStatus(
       mode: 'unavailable',
       reachable: false,
       ajesApiConfigured: Boolean(ajesCode),
+      vipConfigured: Boolean(vipCreds),
+      vipAuthenticated: false,
       makesCount: 0,
       totalEstimatedLots: 0,
+      totalSoldStatsLots: 0,
       checkedAt: new Date().toISOString(),
       message:
         err instanceof Error
@@ -1448,8 +1743,8 @@ export async function searchLiveAuctions(
   params: AuctionSearchParams
 ): Promise<LiveAuctionSearchResponse> {
   const table: AuctionFeedTable = params.table === 'stats' ? 'stats' : 'main';
-  const page = Math.max(1, Math.min(100, Math.round(params.page || 1)));
-  const pageSize = 20;
+  const page = Math.max(1, Math.min(50000, Math.round(params.page || 1)));
+  const pageSize = 50;
   const jpyRate =
     typeof params.jpyRate === 'number' &&
     Number.isFinite(params.jpyRate) &&
@@ -1478,7 +1773,7 @@ export async function searchLiveAuctions(
       : 0;
 
   // ---------------------------------------------------------------------------
-  // PRIMARY PATH: Official AJES SQL/JSON API (live on-demand SQL — NO bulk load)
+  // PRIMARY PATH: Official AJES SQL/JSON API (all 90k+ live & 2.3M+ sold stats)
   // ---------------------------------------------------------------------------
   if (getAjesApiCode()) {
     try {
@@ -1490,9 +1785,6 @@ export async function searchLiveAuctions(
             ? 'MERCEDES BENZ'
             : makeClean.toUpperCase();
         conditions.push(`marka_name='${sqlMake}'`);
-      } else if (!lotClean && !chassisClean && !auctionClean) {
-        // Default targeted query when user first opens Live Auctions tab
-        conditions.push(`marka_name='TOYOTA'`);
       }
 
       if (modelClean && modelClean.toUpperCase() !== 'ALL' && modelClean.toLowerCase() !== 'any') {
@@ -1533,14 +1825,9 @@ export async function searchLiveAuctions(
         conditions.push(`lhdrive=0`);
       }
 
-      if (table === 'stats') {
-        // Focus sold statistics on rows with actual recorded auction hammer prices
-        conditions.push(`finish>0`);
-      }
-
       const whereClause = conditions.length > 0 ? ` where ${conditions.join(' and ')}` : '';
       const orderClause =
-        table === 'stats' ? ' order by auction_date desc' : ' order by year desc, lot asc';
+        table === 'stats' ? ' order by auction_date desc' : ' order by auction_date desc, lot asc';
       const offset = (page - 1) * pageSize;
 
       const [countRows, dataRows] = await Promise.all([
@@ -1566,6 +1853,9 @@ export async function searchLiveAuctions(
         mode: 'ajes_api',
         table,
         totalMatches,
+        rawUpstreamMatches: totalMatches,
+        guestLockedRows: 0,
+        vipAuthenticated: true,
         page,
         pageSize,
         totalPages,
@@ -1580,17 +1870,18 @@ export async function searchLiveAuctions(
             : undefined,
       };
     } catch {
-      // Automatically fall back to auc.auziotraders.com live proxy if AJES API rejects code or fails
+      // Automatically fall back to auc.auziotraders.com VIP / live proxy
     }
   }
 
   // ---------------------------------------------------------------------------
-  // FALLBACK PATH: Live Server Proxy to https://auc.auziotraders.com/
+  // SECONDARY / FALLBACK PATH: https://auc.auziotraders.com/ (VIP Session or Guest Proxy)
   // ---------------------------------------------------------------------------
   const cacheKey = JSON.stringify({
     table,
     makeClean: makeClean.toLowerCase(),
     modelClean: modelClean.toUpperCase(),
+    auctionClean: auctionClean.toLowerCase(),
     yearMin,
     yearMax,
     gradeClean,
@@ -1598,6 +1889,7 @@ export async function searchLiveAuctions(
     chassisClean,
     page,
     jpyRate: Math.round(jpyRate),
+    vip: Boolean(aucVipSessionCache?.authenticated),
   });
 
   pruneMapCache(proxySearchCache);
@@ -1607,7 +1899,7 @@ export async function searchLiveAuctions(
   }
 
   try {
-    const meta = await getOrFetchProxyMeta();
+    let meta = await getOrFetchProxyMeta();
 
     let vendorId = '';
     if (makeClean && makeClean.toUpperCase() !== 'ALL') {
@@ -1618,8 +1910,6 @@ export async function searchLiveAuctions(
         );
         vendorId = found?.id || '';
       }
-    } else if (!lotClean && !chassisClean) {
-      vendorId = '1'; // Toyota default showcase
     }
 
     let upstreamModel = '';
@@ -1627,68 +1917,103 @@ export async function searchLiveAuctions(
       upstreamModel = modelClean.replace(/\s*\(\d+\)\s*$/, '').toUpperCase();
     }
 
-    const ts = `${Date.now()}0`;
     const isStatsTable = table === 'stats';
     const loaderPath = isStatsTable ? 'st?file=loader' : 'aj_neo?file=loader';
-    const refererUrl = isStatsTable ? `${AUC_BASE_ORIGIN}/st` : `${AUC_BASE_ORIGIN}/`;
+    const refererUrl = isStatsTable ? `${AUC_BASE_ORIGIN}/st` : `${AUC_BASE_ORIGIN}/japan`;
 
-    const formBody = new URLSearchParams({
-      url_loader: loaderPath,
-      page: String(page),
-      // Default sort on /st returns 30+ unlocked sold records per page; year#desc puts locked rows first
-      sort_ord: isStatsTable ? '' : 'year#desc',
-      url_luboy: 'Any',
-      url_lubaya: 'Any',
-      lose_time_here_buT_not_buy_servlce_for_100_usd_monthly_here_http_avto_jp:
-        'http://avto.jp/specification.html',
-      tpl: '',
-      edit_post: '',
-      // Note: on auc.auziotraders.com, is_stat=1 selects Favorites List A (empty for guests), NOT sold stats
-      is_stat: '0',
-      vendor: vendorId,
-      model: upstreamModel,
-      bid: lotClean,
-      kuzov: chassisClean,
-      rate: gradeClean,
-      status: isStatsTable ? 'sold' : '',
-      kpp_add: '',
-      colour: '',
-      auct_name: auctionClean,
-      list_size: '50',
-      year: yearMin ? String(yearMin) : '',
-      year2: yearMax ? String(yearMax) : '',
-    });
+    // When vendorId is empty ("All Makes"), auc.auziotraders.com requires a year range
+    // to return all ~90,500 live auctions or all ~2,306,126 sold statistics across every make.
+    const needsBroadYearRange = !vendorId && !lotClean && !chassisClean && !auctionClean;
+    const effectiveYearMin = yearMin ? String(yearMin) : needsBroadYearRange ? '1985' : '';
+    const effectiveYearMax = yearMax ? String(yearMax) : needsBroadYearRange ? '2027' : '';
 
-    const loaderRes = await fetch(
-      `${AUC_BASE_ORIGIN}/${loaderPath}&ajx=${encodeURIComponent(ts)}-xml`,
-      {
-        method: 'POST',
-        headers: {
-          'User-Agent': USER_AGENT,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Referer: refererUrl,
-          Origin: AUC_BASE_ORIGIN,
-          ...(meta.cookies ? { Cookie: meta.cookies } : {}),
-        },
-        body: formBody.toString(),
-        signal: AbortSignal.timeout(12000),
+    const fetchUpstreamPage = async (
+      upstreamPage: number,
+      cookieHeader: string
+    ): Promise<RawAucPayload | null> => {
+      const ts = `${Date.now()}${upstreamPage}`;
+      const formBody = new URLSearchParams({
+        url_loader: loaderPath,
+        page: String(upstreamPage),
+        sort_ord: '',
+        url_luboy: 'Any',
+        url_lubaya: 'Any',
+        lose_time_here_buT_not_buy_servlce_for_100_usd_monthly_here_http_avto_jp:
+          'http://avto.jp/specification.html',
+        tpl: '',
+        edit_post: '',
+        is_stat: '0',
+        vendor: vendorId,
+        model: upstreamModel,
+        bid: lotClean,
+        kuzov: chassisClean,
+        rate: gradeClean,
+        status: '',
+        kpp_add: '',
+        colour: '',
+        auct_name: auctionClean,
+        list_size: '50',
+        year: effectiveYearMin,
+        year2: effectiveYearMax,
+      });
+
+      const loaderRes = await fetch(
+        `${AUC_BASE_ORIGIN}/${loaderPath}&ajx=${encodeURIComponent(ts)}-xml`,
+        {
+          method: 'POST',
+          headers: {
+            'User-Agent': USER_AGENT,
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Referer: refererUrl,
+            Origin: AUC_BASE_ORIGIN,
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          },
+          body: formBody.toString(),
+          signal: AbortSignal.timeout(14000),
+        }
+      );
+
+      if (!loaderRes.ok) {
+        throw new Error(`auc.auziotraders.com loader returned HTTP ${loaderRes.status}`);
       }
-    );
 
-    if (!loaderRes.ok) {
-      throw new Error(`auc.auziotraders.com loader returned HTTP ${loaderRes.status}`);
+      const rawText = decodeWin1251(await loaderRes.arrayBuffer());
+      return parseTplPoiskPayload(rawText);
+    };
+
+    // VIP sessions unlock 50/50 rows per single upstream page (fast, 1:1 pagination).
+    // Guest sessions aggregate 3 consecutive upstream pages (150 raw rows) per user page.
+    let isVip = meta.vipAuthenticated;
+    let batchSize = isVip ? 1 : 3;
+    let startUpstreamPage = (page - 1) * batchSize + 1;
+
+    let firstPayload = await fetchUpstreamPage(startUpstreamPage, meta.cookies);
+
+    // If VIP session expired mid-flight (is_user="0"), re-authenticate once automatically
+    if (isVip && firstPayload?.navi?.is_user === '0' && getAucVipCredentials()) {
+      invalidateAucVipSession();
+      const refreshed = await ensureAucVipSession(true);
+      if (refreshed.authenticated) {
+        meta = await getOrFetchProxyMeta();
+        isVip = meta.vipAuthenticated;
+        firstPayload = await fetchUpstreamPage(startUpstreamPage, meta.cookies);
+      } else {
+        isVip = false;
+        batchSize = 3;
+        startUpstreamPage = (page - 1) * batchSize + 1;
+      }
     }
 
-    const rawText = decodeWin1251(await loaderRes.arrayBuffer());
-    const parsed = parseTplPoiskPayload(rawText);
-
-    if (!parsed) {
+    if (!firstPayload) {
       return {
         ok: false,
         source: AUC_BASE_ORIGIN,
         mode: 'unavailable',
         table,
         totalMatches: 0,
+        rawUpstreamMatches: 0,
+        guestLockedRows: 0,
+        vipAuthenticated: isVip,
         page,
         pageSize,
         totalPages: 0,
@@ -1696,49 +2021,90 @@ export async function searchLiveAuctions(
         syncedAt: new Date().toISOString(),
         cached: false,
         message:
-          table === 'stats'
-            ? 'Historical sold statistics require AJES_API_CODE configured in Server Secrets.'
-            : 'Upstream auction feed returned a session refresh notice. Please retry or configure AJES_API_CODE in Server Secrets.',
+          'Upstream auction feed returned a session refresh notice. Please retry in a moment.',
       };
     }
 
-    const rawTotalMatches = Number.parseInt(parsed.navi?.rows || '0', 10) || 0;
-    const respPageSize = Number.parseInt(parsed.navi?.limit_step || '20', 10) || 20;
+    const rawTotalMatches = Number.parseInt(firstPayload.navi?.rows || '0', 10) || 0;
+    const respPageSize = Number.parseInt(firstPayload.navi?.limit_step || '50', 10) || 50;
     const rawTotalPages = Math.max(1, Math.ceil(rawTotalMatches / respPageSize));
-    const rawBodyRows = parsed.body || [];
 
-    const items: Vehicle[] = [];
-    for (const rawLot of rawBodyRows) {
-      const normalized = normalizeProxyLotToVehicle(rawLot, table, jpyRate);
-      if (normalized) items.push(normalized);
+    const extraPages: number[] = [];
+    for (let offset = 1; offset < batchSize; offset++) {
+      const nextUpstream = startUpstreamPage + offset;
+      if (nextUpstream <= rawTotalPages) {
+        extraPages.push(nextUpstream);
+      }
     }
 
-    // Upstream auc.auziotraders.com redacts locked guest rows (k1=-1) from the body while
-    // still counting them in navi.rows. Never report inflated counts that don't match viewable lots.
-    const lockedCount = Math.max(0, rawBodyRows.length - items.length);
-    const totalMatches = lockedCount > 0 ? items.length : rawTotalMatches;
-    const totalPages =
-      lockedCount > 0
-        ? rawBodyRows.length < respPageSize || items.length === 0
-          ? page
-          : Math.min(rawTotalPages, page + 1)
-        : rawTotalPages;
+    const extraPayloads =
+      extraPages.length > 0
+        ? await Promise.all(
+            extraPages.map((pNum) => fetchUpstreamPage(pNum, meta.cookies).catch(() => null))
+          )
+        : [];
+
+    const allPayloads = [firstPayload, ...extraPayloads].filter(
+      (p): p is RawAucPayload => Boolean(p)
+    );
+
+    const seenIds = new Set<string>();
+    const items: Vehicle[] = [];
+    let totalRawRowsFetched = 0;
+
+    const fallbackMakeName = vendorId
+      ? meta.makes.find((m) => m.id === vendorId)?.name || makeClean
+      : makeClean && makeClean.toUpperCase() !== 'ALL'
+        ? makeClean
+        : undefined;
+
+    for (const payload of allPayloads) {
+      const rows = payload.body || [];
+      totalRawRowsFetched += rows.length;
+      for (const rawLot of rows) {
+        const normalized = normalizeProxyLotToVehicle(rawLot, table, jpyRate, {
+          make: fallbackMakeName,
+          model: upstreamModel || undefined,
+        });
+        if (normalized && !seenIds.has(normalized.id)) {
+          seenIds.add(normalized.id);
+          items.push(normalized);
+        }
+      }
+    }
+
+    const guestLockedRows = Math.max(0, totalRawRowsFetched - items.length);
+    const verifiedVipUnlocked = isVip && guestLockedRows === 0;
+    const batchedTotalPages = Math.max(1, Math.ceil(rawTotalPages / batchSize));
+
+    // When VIP-authenticated (0 locked rows), report exact upstream match total & full pages.
+    // In guest mode, expose full multi-page navigation across the entire catalog while honestly
+    // reporting both unlocked items on this page and total upstream lots on auc.auziotraders.com.
+    const totalMatches = verifiedVipUnlocked ? rawTotalMatches : items.length;
+    const totalPages = Math.min(50000, batchedTotalPages);
 
     const response: LiveAuctionSearchResponse = {
       ok: true,
-      source: AUC_BASE_ORIGIN,
-      mode: 'live_proxy',
+      source: verifiedVipUnlocked
+        ? 'auc.auziotraders.com (VIP Live Feed)'
+        : AUC_BASE_ORIGIN,
+      mode: verifiedVipUnlocked ? 'auc_vip' : 'live_proxy',
       table,
       totalMatches,
+      rawUpstreamMatches: rawTotalMatches,
+      guestLockedRows,
+      vipAuthenticated: verifiedVipUnlocked,
       page,
-      pageSize: respPageSize,
+      pageSize: Math.max(items.length, respPageSize),
       totalPages,
       items,
       syncedAt: new Date().toISOString(),
       cached: false,
       message:
         items.length === 0
-          ? 'No viewable auction lots match these filters right now.'
+          ? guestLockedRows > 0
+            ? 'All rows on this page require VIP authentication on auc.auziotraders.com. Try another page or configure AUC_USERNAME & AUC_PASSWORD in Server Secrets.'
+            : 'No viewable auction lots match these filters right now.'
           : undefined,
     };
 
@@ -1756,6 +2122,9 @@ export async function searchLiveAuctions(
       mode: 'unavailable',
       table,
       totalMatches: 0,
+      rawUpstreamMatches: 0,
+      guestLockedRows: 0,
+      vipAuthenticated: false,
       page,
       pageSize,
       totalPages: 0,
@@ -1886,14 +2255,16 @@ export async function fetchLiveLotDetail(
   }
 
   // ---------------------------------------------------------------------------
-  // FALLBACK PATH: Live HTML Lot Page on https://auc.auziotraders.com/
+  // FALLBACK PATH: Live HTML Lot Page on https://auc.auziotraders.com/ (VIP or Guest)
   // ---------------------------------------------------------------------------
   const sourceUrl = `${AUC_BASE_ORIGIN}/${requestedTable === 'stats' ? 'st' : 'aj'}-${lotId}.htm`;
   try {
+    const vipSession = await ensureAucVipSession();
     const res = await fetch(sourceUrl, {
       headers: {
         'User-Agent': USER_AGENT,
-        Referer: `${AUC_BASE_ORIGIN}/`,
+        Referer: `${AUC_BASE_ORIGIN}/japan`,
+        ...(vipSession.cookies ? { Cookie: vipSession.cookies } : {}),
       },
       signal: AbortSignal.timeout(10000),
     });
@@ -1903,7 +2274,7 @@ export async function fetchLiveLotDetail(
         ok: false,
         lotId,
         table: requestedTable,
-        mode: 'live_proxy',
+        mode: vipSession.authenticated ? 'auc_vip' : 'live_proxy',
         images: [],
         fullImages: [],
         thumbnails: [],
@@ -1928,7 +2299,7 @@ export async function fetchLiveLotDetail(
       ok: true,
       lotId,
       table: requestedTable,
-      mode: 'live_proxy',
+      mode: vipSession.authenticated ? 'auc_vip' : 'live_proxy',
       images: photoBases.map(toMediumImg),
       fullImages: photoBases.map(toBigImg),
       thumbnails: photoBases.map(toSmallImg),

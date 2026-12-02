@@ -231,29 +231,15 @@ export function TokyoAuctionSearchPanel({
   const activeMakeLabel = filters.make !== 'ALL' ? filters.make : 'All Japan';
 
   const modelRows = useMemo(() => {
+    if (filters.make === 'ALL') return [];
     let raw: AuctionSearchModelOption[] = [];
-    if (filters.make !== 'ALL') {
-      const exact = modelsByMake[filters.make];
-      if (exact) {
-        raw = exact;
-      } else {
-        const lower = filters.make.toLowerCase();
-        const foundKey = Object.keys(modelsByMake).find((k) => k.toLowerCase() === lower);
-        raw = foundKey ? modelsByMake[foundKey] : [];
-      }
+    const exact = modelsByMake[filters.make];
+    if (exact) {
+      raw = exact;
     } else {
-      const merged = new Map<string, AuctionSearchModelOption>();
-      for (const models of Object.values(modelsByMake)) {
-        for (const m of models) {
-          const prev = merged.get(m.name);
-          if (prev) {
-            prev.count += m.count;
-          } else {
-            merged.set(m.name, { ...m });
-          }
-        }
-      }
-      raw = Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
+      const lower = filters.make.toLowerCase();
+      const foundKey = Object.keys(modelsByMake).find((k) => k.toLowerCase() === lower);
+      raw = foundKey ? modelsByMake[foundKey] : [];
     }
 
     const q = modelQuery.trim().toLowerCase();
@@ -294,83 +280,44 @@ export function TokyoAuctionSearchPanel({
   };
 
   return (
-    <div className="rounded-xl overflow-hidden bg-[#f4f6fa] border border-[#d9e1ee]">
-      {/* Compact Carbon Black & Royal Blue Scenic Header with Crimson Red Accent */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white px-3.5 py-2 border-b-2 border-[#c8102e]">
-        <svg
-          viewBox="0 0 1200 80"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          className="pointer-events-none select-none absolute inset-0 w-full h-full opacity-40"
-        >
-          <defs>
-            <linearGradient id="tokyoCompactFuji" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
-              <stop offset="60%" stopColor="#dbeafe" stopOpacity="0.65" />
-              <stop offset="100%" stopColor="#0e2046" stopOpacity="0.85" />
-            </linearGradient>
-          </defs>
-          <path d="M720 80 L835 16 L868 16 L985 80 Z" fill="url(#tokyoCompactFuji)" />
-          <path
-            d="M835 16 L868 16 L892 34 L876 31 L864 40 L850 32 L836 39 L822 31 L810 34 Z"
-            fill="#ffffff"
-            opacity="0.95"
-          />
-          <g transform="translate(1156, 4)" opacity="0.9">
-            <path d="M14 0 L17 76 M14 0 L11 76" stroke="#ef4444" strokeWidth="2.2" />
-            <path d="M10 24 L18 24 M8 42 L20 42 M6 60 L22 60" stroke="#ef4444" strokeWidth="1.6" />
-          </g>
-        </svg>
-
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+    <div className="rounded-xl overflow-hidden bg-[#F7F8FA] border border-[#E5E7EB]">
+      {/* Solid #0B1B33 Navy Search Header with #C8102E Brand Accent */}
+      <div className="bg-[#0B1B33] text-white px-4 py-2.5 border-b-2 border-[#C8102E]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <Calendar className="w-3.5 h-3.5 text-[#ef4444]" />
-              <span className="text-xs sm:text-[13px] font-extrabold tracking-wide text-white">
-                TOKYO AUCTION SEARCH
+              <Calendar className="w-3.5 h-3.5 text-[#C8102E]" />
+              <span className="text-xs font-bold tracking-wide text-white uppercase">
+                Vehicle &amp; Auction Search
               </span>
             </div>
-            <span className="hidden sm:inline-block h-3.5 w-px bg-white/25" aria-hidden="true" />
-            <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-medium text-blue-100 tabular-nums whitespace-nowrap">
-              {jstClock.dateLabel}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#090b10]/85 border border-red-500/50 text-white text-[11px] font-bold font-mono tabular-nums whitespace-nowrap">
-              <Clock className="w-3 h-3 text-[#ef4444]" />
-              {jstClock.timeLabel}
+            <span className="hidden sm:inline-block h-3.5 w-px bg-white/20" aria-hidden="true" />
+            <span className="hidden md:inline-flex items-center gap-1 text-xs text-slate-300 tabular-nums whitespace-nowrap">
+              <Clock className="w-3 h-3 text-slate-400" />
+              {jstClock.dateLabel} · {jstClock.timeLabel}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#090b10]/85 border border-white/15 whitespace-nowrap">
-              <Car className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/10 border border-white/15 whitespace-nowrap">
+              <Car className="w-3.5 h-3.5 text-slate-300 shrink-0" />
               {countsVerified || totalCarsInJapan > 0 ? (
                 <>
-                  <span className="text-xs font-extrabold font-mono tabular-nums text-[#ef4444]">
+                  <span className="text-xs font-bold tabular-nums text-white">
                     {totalCarsInJapan.toLocaleString()}
                   </span>
-                  <span className="text-[11px] font-semibold text-white">
-                    {totalCounterLabel}
-                  </span>
+                  <span className="text-xs text-slate-300">{totalCounterLabel}</span>
                 </>
               ) : (
-                <span className="text-[11px] font-semibold text-white">Live Auction Feed</span>
+                <span className="text-xs font-medium text-white">Live Feed</span>
               )}
-            </div>
-            <div
-              title="Japan Export Market"
-              className="w-7 h-6 rounded-md bg-white border border-white/30 inline-flex items-center justify-center shrink-0"
-            >
-              <svg viewBox="0 0 24 16" className="w-4 h-3" aria-label="Japan">
-                <rect width="24" height="16" rx="1.5" fill="#ffffff" />
-                <circle cx="12" cy="8" r="4.5" fill="#c8102e" />
-              </svg>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Slim Horizontal Day & Quality Strip (Replaces Tall Left Rail) */}
-      <div className="px-3 py-1.5 bg-white/90 border-b border-[#dce6f4] flex flex-wrap items-center justify-between gap-2">
+      {/* Slim Horizontal Day & Quality Strip */}
+      <div className="px-3 py-1.5 bg-white border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
@@ -381,10 +328,10 @@ export function TokyoAuctionSearchPanel({
                 uhdPhotosOnly: false,
               })
             }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               activeDay === 'ALL' && !filters.highGradeOnly && !filters.uhdPhotosOnly
-                ? 'bg-[#090b10] text-white'
-                : 'bg-[#f4f6fa] text-[#1f2937] hover:bg-[#e8edf6]'
+                ? 'bg-[#0B1B33] text-white'
+                : 'bg-[#F7F8FA] text-[#111827] hover:bg-slate-200'
             }`}
           >
             <Globe className="w-3 h-3 shrink-0" />
@@ -398,10 +345,10 @@ export function TokyoAuctionSearchPanel({
                 key={day}
                 type="button"
                 onClick={() => onChange({ auctionDay: isSelected ? 'ALL' : day })}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   isSelected
-                    ? 'bg-[#1557c0] text-white'
-                    : 'text-[#374151] hover:bg-[#eff6ff] hover:text-[#090b10]'
+                    ? 'bg-[#0B1B33] text-white'
+                    : 'text-[#6B7280] hover:bg-[#F7F8FA] hover:text-[#111827]'
                 }`}
               >
                 <span>{day}</span>
@@ -409,34 +356,34 @@ export function TokyoAuctionSearchPanel({
             );
           })}
 
-          <span className="h-3.5 w-px bg-[#dce6f4] mx-1 shrink-0" aria-hidden="true" />
+          <span className="h-3.5 w-px bg-[#E5E7EB] mx-1 shrink-0" aria-hidden="true" />
 
           <button
             type="button"
             onClick={() => onChange({ highGradeOnly: !filters.highGradeOnly })}
-            title="High-grade 4.5+ / 100-point inspected vehicles"
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            title="High-grade 4.5+ inspected vehicles"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               filters.highGradeOnly
-                ? 'bg-[#fef2f2] text-[#c8102e] border border-[#fecaca]'
-                : 'text-[#374151] hover:bg-[#fef2f2] hover:text-[#c8102e]'
+                ? 'bg-red-50 text-[#C8102E] border border-red-200'
+                : 'text-[#111827] hover:bg-red-50 hover:text-[#C8102E]'
             }`}
           >
-            <Award className="w-3 h-3 text-[#c8102e] shrink-0" />
+            <Award className="w-3 h-3 text-[#C8102E] shrink-0" />
             <span className="tabular-nums">Grade 4.5+</span>
           </button>
 
           <button
             type="button"
             onClick={() => onChange({ uhdPhotosOnly: !filters.uhdPhotosOnly })}
-            title="Show vehicles with high-resolution multi-photo galleries"
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            title="Show vehicles with multi-photo galleries"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               filters.uhdPhotosOnly
-                ? 'bg-[#dceaff] text-[#0c3c78] border border-[#b4cff8]'
-                : 'text-[#354c6b] hover:bg-[#edf4ff]'
+                ? 'bg-[#0B1B33] text-white'
+                : 'text-[#6B7280] hover:bg-[#F7F8FA] hover:text-[#111827]'
             }`}
           >
-            <Monitor className="w-3 h-3 text-[#1557c0] shrink-0" />
-            <span>UHD</span>
+            <Monitor className="w-3 h-3 shrink-0" />
+            <span>Multi-Photo</span>
           </button>
         </div>
 
@@ -447,7 +394,7 @@ export function TokyoAuctionSearchPanel({
             setModelQuery('');
             onReset();
           }}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-[#4a6280] hover:text-[#0c3c78] hover:bg-[#edf4ff] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-[#6B7280] hover:text-[#111827] hover:bg-[#F7F8FA] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3 h-3" />
           <span>Reset</span>
@@ -549,10 +496,10 @@ export function TokyoAuctionSearchPanel({
                       </span>
                       {(countsVerified || brand.count > 0) && (
                         <span
-                          className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold tabular-nums shrink-0 ${
+                          className={`px-1.5 py-0.5 rounded text-xs font-semibold tabular-nums shrink-0 ${
                             isSelected
-                              ? 'bg-[#c5dcfb] text-[#0c3c78]'
-                              : 'bg-[#eef4fc] text-[#4a6280]'
+                              ? 'bg-[#0B1B33] text-white'
+                              : 'bg-[#F7F8FA] text-[#6B7280]'
                           }`}
                         >
                           {brand.count.toLocaleString()}
@@ -565,153 +512,156 @@ export function TokyoAuctionSearchPanel({
             </div>
           </div>
 
-          {/* COL 2: Model */}
-          <div className="md:col-span-4 bg-white border border-[#dce6f4] rounded-xl p-2.5 flex flex-col">
+          {/* COL 2: Model (only populates once a Make is chosen) */}
+          <div className="md:col-span-4 bg-white border border-[#E5E7EB] rounded-xl p-2.5 flex flex-col">
             <div className="flex items-center justify-between gap-1.5 mb-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 {filters.make !== 'ALL' ? (
                   <MakeBrandLogo make={filters.make} />
                 ) : (
-                  <Car className="w-3.5 h-3.5 text-[#0c3c78] shrink-0" />
+                  <Car className="w-3.5 h-3.5 text-[#0B1B33] shrink-0" />
                 )}
-                <h3 className="text-xs font-extrabold text-[#0c0f16] truncate">
-                  Model <span className="text-[#1557c0] uppercase">({activeMakeLabel})</span>
+                <h3 className="text-xs font-bold text-[#111827] truncate">
+                  Model <span className="text-[#C8102E] uppercase">({activeMakeLabel})</span>
                 </h3>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#e8f1fd] text-[#0c3c78] border border-[#c2d7f8] tabular-nums whitespace-nowrap shrink-0">
-                {modelRows.length.toLocaleString()}
-              </span>
-            </div>
-
-            <div className="relative mb-1.5">
-              <Search className="w-3 h-3 text-[#7a92b2] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                placeholder="Search model..."
-                aria-label="Search vehicle model"
-                className="w-full pl-7 pr-6 py-1.5 text-[11px] bg-[#f8fbff] border border-[#d6e3f4] rounded-lg text-[#0c0f16] placeholder:text-[#8aa0bc] focus:outline-none focus:bg-white focus:border-[#1557c0]"
-              />
-              {modelQuery && (
-                <button
-                  type="button"
-                  onClick={() => setModelQuery('')}
-                  aria-label="Clear model search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+              {filters.make !== 'ALL' && (
+                <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#F7F8FA] text-[#111827] border border-[#E5E7EB] tabular-nums whitespace-nowrap shrink-0">
+                  {modelRows.length.toLocaleString()}
+                </span>
               )}
             </div>
 
-            <div className="flex-1 max-h-[185px] overflow-y-auto pr-0.5 space-y-0.5">
-              <button
-                type="button"
-                onClick={() => onChange({ model: 'ALL' })}
-                className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
-                  filters.model === 'ALL'
-                    ? 'bg-[#dceaff] text-[#0b3570]'
-                    : 'hover:bg-[#f4f8ff] text-[#1e3554]'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border transition-colors ${
-                      filters.model === 'ALL'
-                        ? 'bg-[#1557c0] border-[#1557c0] text-white'
-                        : 'bg-white border-[#c3d5ec]'
-                    }`}
-                  >
-                    {filters.model === 'ALL' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                  </span>
-                  <span className="text-[11px] font-extrabold truncate">
-                    Any ({filters.make === 'ALL' ? 'All Makes' : `All ${filters.make}`})
-                  </span>
-                </span>
-                {(countsVerified || activeMakeTotalCount > 0) && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold tabular-nums shrink-0 ${
-                      filters.model === 'ALL'
-                        ? 'bg-[#c5dcfb] text-[#0c3c78]'
-                        : 'bg-[#eef4fc] text-[#4a6280]'
-                    }`}
-                  >
-                    {activeMakeTotalCount.toLocaleString()}
-                  </span>
-                )}
-              </button>
-
-              {modelRows.length === 0 ? (
-                <div className="py-5 text-center text-[11px] text-slate-400">
-                  {filters.make === 'ALL'
-                    ? 'Select a brand to browse models'
-                    : `No models found for ${filters.make}`}
-                </div>
-              ) : (
-                modelRows.map((mod) => {
-                  const isSelected =
-                    filters.model.toLowerCase() === mod.name.toLowerCase();
-                  return (
+            {filters.make === 'ALL' ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 text-xs text-[#6B7280] bg-[#F7F8FA] rounded-lg border border-dashed border-[#E5E7EB]">
+                <Car className="w-5 h-5 text-slate-400 mb-1.5" />
+                <div className="font-semibold text-[#111827]">Choose a Make first</div>
+                <p className="mt-1">Select any brand on the left to filter by model.</p>
+              </div>
+            ) : (
+              <>
+                <div className="relative mb-1.5">
+                  <Search className="w-3 h-3 text-[#6B7280] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={modelQuery}
+                    onChange={(e) => setModelQuery(e.target.value)}
+                    placeholder={`Search ${filters.make} models...`}
+                    aria-label="Search vehicle model"
+                    className="w-full pl-7 pr-6 py-1.5 text-xs bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg text-[#111827] placeholder:text-[#6B7280] focus:outline-none focus:bg-white focus:border-[#0B1B33]"
+                  />
+                  {modelQuery && (
                     <button
-                      key={`${mod.name}-${mod.chassis || ''}`}
                       type="button"
-                      onClick={() => onChange({ model: isSelected ? 'ALL' : mod.name })}
-                      className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#dceaff] text-[#0b3570]'
-                          : 'hover:bg-[#f4f8ff] text-[#1e3554]'
-                      }`}
+                      onClick={() => setModelQuery('')}
+                      aria-label="Clear model search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex-1 max-h-[185px] overflow-y-auto pr-0.5 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onChange({ model: 'ALL' })}
+                    className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
+                      filters.model === 'ALL'
+                        ? 'bg-red-50 text-[#0B1B33]'
+                        : 'hover:bg-[#F7F8FA] text-[#111827]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                          filters.model === 'ALL'
+                            ? 'bg-[#C8102E] border-[#C8102E] text-white'
+                            : 'bg-white border-[#E5E7EB]'
+                        }`}
+                      >
+                        {filters.model === 'ALL' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </span>
+                      <span className="text-xs font-bold truncate">
+                        All {filters.make} Models
+                      </span>
+                    </span>
+                    {(countsVerified || activeMakeTotalCount > 0) && (
+                      <span className="px-1.5 py-0.5 rounded text-xs font-semibold tabular-nums shrink-0 bg-[#F7F8FA] text-[#6B7280]">
+                        {activeMakeTotalCount.toLocaleString()}
+                      </span>
+                    )}
+                  </button>
+
+                  {modelRows.length === 0 ? (
+                    <div className="py-5 text-center text-xs text-[#6B7280]">
+                      No models found for {filters.make}
+                    </div>
+                  ) : (
+                    modelRows.map((mod) => {
+                      const isSelected =
+                        filters.model.toLowerCase() === mod.name.toLowerCase();
+                      return (
+                        <button
+                          key={`${mod.name}-${mod.chassis || ''}`}
+                          type="button"
+                          onClick={() => onChange({ model: isSelected ? 'ALL' : mod.name })}
+                          className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
                             isSelected
-                              ? 'bg-[#1557c0] border-[#1557c0] text-white'
-                              : 'bg-white border-[#c3d5ec]'
+                              ? 'bg-red-50 text-[#0B1B33]'
+                              : 'hover:bg-[#F7F8FA] text-[#111827]'
                           }`}
                         >
-                          {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                        </span>
-                        <span className="text-[11px] truncate">
-                          <span className="font-extrabold uppercase tracking-tight text-[#0c0f16]">
-                            {mod.name}
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                                isSelected
+                                  ? 'bg-[#C8102E] border-[#C8102E] text-white'
+                                  : 'bg-white border-[#E5E7EB]'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                            </span>
+                            <span className="text-xs truncate">
+                              <span className="font-bold uppercase tracking-tight text-[#111827]">
+                                {mod.name}
+                              </span>
+                              {mod.chassis && (
+                                <span className="ml-1 font-medium text-[#6B7280]">
+                                  ({mod.chassis})
+                                </span>
+                              )}
+                            </span>
                           </span>
-                          {mod.chassis && (
-                            <span className="ml-1 font-medium text-[#647b9c]">
-                              ({mod.chassis})
+                          {(countsVerified || mod.count > 0) && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-xs font-semibold tabular-nums shrink-0 ${
+                                isSelected
+                                  ? 'bg-[#0B1B33] text-white'
+                                  : 'bg-[#F7F8FA] text-[#6B7280]'
+                              }`}
+                            >
+                              {mod.count.toLocaleString()}
                             </span>
                           )}
-                        </span>
-                      </span>
-                      {(countsVerified || mod.count > 0) && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold tabular-nums shrink-0 ${
-                            isSelected
-                              ? 'bg-[#c5dcfb] text-[#0c3c78]'
-                              : 'bg-[#eef4fc] text-[#4a6280]'
-                          }`}
-                        >
-                          {mod.count.toLocaleString()}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           {/* COL 3: Lot/Keyword + Quick Year & Mileage + SEARCH CTA + Advanced Toggle */}
-          <div className="md:col-span-4 bg-white border border-[#dce6f4] rounded-xl p-2.5 flex flex-col justify-between gap-2.5">
+          <div className="md:col-span-4 bg-white border border-[#E5E7EB] rounded-xl p-2.5 flex flex-col justify-between gap-2.5">
             <div className="space-y-2.5">
-              {/* Lot Number / Keyword */}
               <div>
                 <label
                   htmlFor="tokyo-lot-number"
-                  className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#0c0f16] mb-1"
+                  className="flex items-center gap-1.5 text-xs font-bold text-[#111827] mb-1"
                 >
-                  <Ticket className="w-3.5 h-3.5 text-[#0c3c78]" />
+                  <Ticket className="w-3.5 h-3.5 text-[#0B1B33]" />
                   <span>Lot # / Chassis / Keyword</span>
                 </label>
                 <div className="relative">
@@ -727,7 +677,7 @@ export function TokyoAuctionSearchPanel({
                       }
                     }}
                     placeholder="e.g. 40218, ZN6, Hybrid..."
-                    className="w-full px-2.5 pr-7 py-1.5 text-xs bg-[#f8fbff] border border-[#d6e3f4] rounded-lg text-[#0c0f16] placeholder:text-[#8aa0bc] focus:outline-none focus:bg-white focus:border-[#1557c0]"
+                    className="w-full px-2.5 pr-7 py-1.5 text-xs bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg text-[#111827] placeholder:text-[#6B7280] focus:outline-none focus:bg-white focus:border-[#0B1B33]"
                   />
                   {filters.searchQuery && (
                     <button
@@ -742,21 +692,20 @@ export function TokyoAuctionSearchPanel({
                 </div>
               </div>
 
-              {/* Quick Core Dropdowns: Year + Mileage */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label
                     htmlFor="adv-year"
-                    className="flex items-center gap-1 text-[10.5px] font-bold text-[#354c6b] mb-1"
+                    className="flex items-center gap-1 text-xs font-semibold text-[#6B7280] mb-1"
                   >
-                    <Calendar className="w-3 h-3 text-[#0c3c78] shrink-0" />
+                    <Calendar className="w-3 h-3 text-[#0B1B33] shrink-0" />
                     <span>Min Year</span>
                   </label>
                   <select
                     id="adv-year"
                     value={filters.yearMin}
                     onChange={(e) => onChange({ yearMin: e.target.value })}
-                    className="w-full px-2 py-1.5 text-[11px] font-semibold bg-[#f8fbff] border border-[#d6e3f4] rounded-lg text-[#0c0f16] focus:outline-none focus:bg-white focus:border-[#1557c0] cursor-pointer"
+                    className="w-full px-2 py-1.5 text-xs font-medium bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg text-[#111827] focus:outline-none focus:bg-white focus:border-[#0B1B33] cursor-pointer"
                   >
                     {YEAR_OPTIONS.map((opt) => (
                       <option key={opt.value || 'any'} value={opt.value}>
@@ -769,16 +718,16 @@ export function TokyoAuctionSearchPanel({
                 <div>
                   <label
                     htmlFor="adv-mileage"
-                    className="flex items-center gap-1 text-[10.5px] font-bold text-[#354c6b] mb-1"
+                    className="flex items-center gap-1 text-xs font-semibold text-[#6B7280] mb-1"
                   >
-                    <Gauge className="w-3 h-3 text-[#0c3c78] shrink-0" />
+                    <Gauge className="w-3 h-3 text-[#0B1B33] shrink-0" />
                     <span>Mileage</span>
                   </label>
                   <select
                     id="adv-mileage"
                     value={filters.maxMileageKm || ''}
                     onChange={(e) => onChange({ maxMileageKm: e.target.value })}
-                    className="w-full px-2 py-1.5 text-[11px] font-semibold bg-[#f8fbff] border border-[#d6e3f4] rounded-lg text-[#0c0f16] focus:outline-none focus:bg-white focus:border-[#1557c0] cursor-pointer"
+                    className="w-full px-2 py-1.5 text-xs font-medium bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg text-[#111827] focus:outline-none focus:bg-white focus:border-[#0B1B33] cursor-pointer"
                   >
                     {MILEAGE_OPTIONS.map((opt) => (
                       <option key={opt.value || 'any'} value={opt.value}>
@@ -790,18 +739,17 @@ export function TokyoAuctionSearchPanel({
               </div>
             </div>
 
-            {/* Action Buttons: Cobalt SEARCH + Advanced Filters Toggle */}
             <div className="space-y-2 pt-1">
               <button
                 type="button"
                 onClick={onSearch}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-gradient-to-r from-[#090b10] via-[#0f2f73] to-[#1557c0] hover:from-[#090b10] hover:to-[#0f3d8f] text-white font-extrabold text-xs tracking-wider uppercase flex items-center justify-between shadow-xs transition-all cursor-pointer"
+                className="w-full py-2.5 px-3.5 rounded-lg bg-[#C8102E] hover:bg-[#a60d25] text-white font-bold text-xs tracking-wider uppercase flex items-center justify-between transition-colors cursor-pointer"
               >
                 <span className="w-4" aria-hidden="true" />
                 <span className="inline-flex items-center gap-1.5">
                   <Search className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>
-                    SEARCH
+                    Search
                     {typeof matchCount === 'number'
                       ? ` (${matchCount.toLocaleString()})`
                       : ''}
@@ -814,21 +762,21 @@ export function TokyoAuctionSearchPanel({
                 type="button"
                 onClick={() => setAdvancedOpen((v) => !v)}
                 aria-expanded={advancedOpen}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-[#bdd4f5] bg-[#f4f8ff] hover:bg-[#e8f1fd] text-[#0c3c78] text-[11px] font-extrabold flex items-center justify-between transition-colors cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] hover:bg-slate-200/70 text-[#0B1B33] text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-3 h-3 text-[#1557c0]" />
+                  <SlidersHorizontal className="w-3 h-3 text-[#0B1B33]" />
                   <span>Advanced Filters</span>
                   {advancedActiveCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-[#1557c0] text-white font-mono text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#0B1B33] text-white text-xs tabular-nums">
                       {advancedActiveCount}
                     </span>
                   )}
                 </span>
                 {advancedOpen ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-[#0c3c78]" />
+                  <ChevronUp className="w-3.5 h-3.5 text-[#0B1B33]" />
                 ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-[#0c3c78]" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[#0B1B33]" />
                 )}
               </button>
             </div>

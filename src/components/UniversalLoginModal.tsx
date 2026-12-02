@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import { WORLD_COUNTRIES } from '../data/worldCountriesPorts';
 import type { UserProfile } from '../types/portal';
+import { isValidEmail, isValidIntlPhone } from '../utils/formatters';
 
 interface UniversalLoginModalProps {
   initialMode?: 'login' | 'signup';
@@ -61,7 +62,6 @@ export function UniversalLoginModal({
 }: UniversalLoginModalProps) {
   const [authTab, setAuthTab] = useState<'login' | 'signup'>(initialMode);
 
-  // Registration form fields (matching reference layout)
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
@@ -70,20 +70,18 @@ export function UniversalLoginModal({
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [showRegConfirm, setShowRegConfirm] = useState(false);
 
-  // Login form fields
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [resetSentMessage, setResetSentMessage] = useState('');
 
-  // Local client validation error
   const [localError, setLocalError] = useState('');
 
-  // Buyer profile completion (for first-time Google Sign-In accounts)
-  const [accountType, setAccountType] = useState<'customer' | 'dealer'>('customer');
+  // Buyer profile completion defaults to United Kingdom / Southampton
+  const [accountType, setAccountType] = useState<'customer' | 'dealer'>('dealer');
   const [displayName, setDisplayName] = useState(currentDisplayName || '');
   const [companyName, setCompanyName] = useState('');
-  const [countryCode, setCountryCode] = useState('KE');
+  const [countryCode, setCountryCode] = useState('GB');
   const [phone, setPhone] = useState('');
   const [consigneeAddress, setConsigneeAddress] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
@@ -102,7 +100,7 @@ export function UniversalLoginModal({
 
   const selectedCountry =
     WORLD_COUNTRIES.find((c) => c.code === countryCode) || WORLD_COUNTRIES[0];
-  const [portId, setPortId] = useState(selectedCountry.ports[0]?.id || 'mombasa-ke');
+  const [portId, setPortId] = useState(selectedCountry.ports[0]?.id || 'southampton-uk');
 
   const combinedError = localError || authError;
   const isSuspendedError = combinedError.toLowerCase().includes('suspended');
@@ -117,7 +115,7 @@ export function UniversalLoginModal({
   const handleCountryChange = (code: string) => {
     setCountryCode(code);
     const next = WORLD_COUNTRIES.find((c) => c.code === code) || WORLD_COUNTRIES[0];
-    setPortId(next.ports[0]?.id || 'mombasa-ke');
+    setPortId(next.ports[0]?.id || 'southampton-uk');
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -128,24 +126,24 @@ export function UniversalLoginModal({
     const trimmedName = regName.trim();
     const trimmedEmail = regEmail.trim();
 
-    if (!trimmedName) {
-      setLocalError('Please enter your name.');
+    if (trimmedName.length < 2) {
+      setLocalError('Please enter your full name.');
       return;
     }
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!isValidEmail(trimmedEmail)) {
       setLocalError('Please enter a valid email address.');
       return;
     }
-    if (regPassword.length < 6) {
-      setLocalError('Password must be at least 6 characters long.');
+    if (regPassword.length < 8) {
+      setLocalError('Password must be at least 8 characters long.');
       return;
     }
     if (regPassword !== regConfirmPassword) {
-      setLocalError('Passwords do not match. Please confirm your password.');
+      setLocalError('Passwords do not match.');
       return;
     }
     if (!acceptedTerms) {
-      setLocalError('Please accept all terms & conditions to register.');
+      setLocalError('Please accept the Terms & Conditions to register.');
       return;
     }
 
@@ -163,8 +161,8 @@ export function UniversalLoginModal({
     onClearError?.();
 
     const trimmedEmail = loginEmail.trim();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setLocalError('Please enter your email address.');
+    if (!isValidEmail(trimmedEmail)) {
+      setLocalError('Please enter a valid email address.');
       return;
     }
     if (!loginPassword) {
@@ -184,7 +182,7 @@ export function UniversalLoginModal({
     onClearError?.();
 
     const trimmedEmail = loginEmail.trim();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!isValidEmail(trimmedEmail)) {
       setLocalError('Enter your email above first, then click Forgot password.');
       return;
     }
@@ -196,7 +194,15 @@ export function UniversalLoginModal({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName.trim()) return;
+    setLocalError('');
+    if (displayName.trim().length < 2) {
+      setLocalError('Please enter your full name.');
+      return;
+    }
+    if (!isValidIntlPhone(phone)) {
+      setLocalError('Please enter a valid phone/WhatsApp number with country code (e.g. +44 7700 900000).');
+      return;
+    }
     setSavingProfile(true);
     try {
       await onCompleteBuyerProfile({
@@ -204,7 +210,7 @@ export function UniversalLoginModal({
         displayName: displayName.trim(),
         companyName:
           companyName.trim() ||
-          (accountType === 'dealer' ? 'Authorized Importer' : 'Individual Buyer'),
+          (accountType === 'dealer' ? 'UK Motor Dealer' : 'Individual Buyer'),
         country: selectedCountry.name,
         defaultPortId: portId,
         phone: phone.trim(),
@@ -218,46 +224,37 @@ export function UniversalLoginModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="universal-login-title"
     >
-      <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden my-8">
-        {/* Clean Brand Bar */}
-        <div className="px-6 pt-4 pb-3 flex items-center justify-between border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <span className="h-10 w-[96px] flex items-center justify-center overflow-hidden">
-              <img
-                src={OFFICIAL_LOGO_URL}
-                alt="Auzio Traders"
-                className="w-[92px] max-w-none h-auto object-contain"
-              />
-            </span>
-          </div>
+      <div className="bg-white rounded-xl max-w-md w-full border border-[#E5E7EB] shadow-2xl overflow-hidden my-8">
+        <div className="px-6 py-4 flex items-center justify-between border-b border-[#E5E7EB] bg-[#0B1B33] text-white">
+          <span className="h-9 px-2 rounded-md bg-white flex items-center justify-center">
+            <img
+              src={OFFICIAL_LOGO_URL}
+              alt="Auzio Traders"
+              className="h-7 w-auto object-contain"
+            />
+          </span>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="px-7 py-6">
+        <div className="px-6 py-6">
           {combinedError && (
-            <div
-              className={`mb-4 px-3.5 py-3 rounded-lg border text-xs flex items-start gap-2.5 ${
-                isSuspendedError
-                  ? 'bg-red-50 border-red-300 text-red-900'
-                  : 'bg-red-50 border-red-200 text-red-800'
-              }`}
-            >
-              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div className="mb-4 px-3.5 py-3 rounded-lg border border-red-200 bg-red-50 text-[#DC2626] text-xs flex items-start gap-2.5">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
                 {isSuspendedError && (
-                  <div className="font-bold text-red-900 mb-0.5">Account Access Suspended</div>
+                  <div className="font-bold mb-0.5">Account Access Suspended</div>
                 )}
                 <span>{combinedError}</span>
               </div>
@@ -266,68 +263,69 @@ export function UniversalLoginModal({
 
           {resetSentMessage && (
             <div className="mb-4 px-3.5 py-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
               <span>{resetSentMessage}</span>
             </div>
           )}
 
           {isAuthenticated && needsProfileCompletion ? (
-            <form onSubmit={handleSaveProfile} className="space-y-4">
+            <form onSubmit={handleSaveProfile} className="space-y-4" noValidate>
               <div>
                 <h2
                   id="universal-login-title"
-                  className="text-xl font-bold text-slate-900 tracking-tight"
+                  className="text-lg font-bold text-[#111827]"
                 >
-                  Complete Profile
+                  Complete Buyer Profile
                 </h2>
-                <div className="w-8 h-0.5 bg-[#c8102e] rounded-full mt-1" />
-                <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
-                  Signed in as <strong className="text-slate-900">{currentEmail}</strong>. Confirm
-                  your details below to activate your account.
+                <p className="text-xs text-[#6B7280] mt-1">
+                  Signed in as <strong className="text-[#111827]">{currentEmail}</strong>. Confirm
+                  your trade details to activate your portal.
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setAccountType('customer')}
-                  className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                    accountType === 'customer'
-                      ? 'border-[#c8102e] bg-red-50 text-slate-950'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  onClick={() => setAccountType('dealer')}
+                  className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                    accountType === 'dealer'
+                      ? 'border-[#C8102E] bg-red-50 text-[#111827]'
+                      : 'border-[#E5E7EB] bg-white text-[#6B7280] hover:bg-[#F7F8FA]'
                   }`}
                 >
-                  <User className="w-3.5 h-3.5 text-[#c8102e]" />
-                  Individual Buyer
+                  <Building2 className="w-3.5 h-3.5 text-[#C8102E]" />
+                  UK / Trade Dealer
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAccountType('dealer')}
-                  className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                    accountType === 'dealer'
-                      ? 'border-[#c8102e] bg-red-50 text-slate-950'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  onClick={() => setAccountType('customer')}
+                  className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                    accountType === 'customer'
+                      ? 'border-[#C8102E] bg-red-50 text-[#111827]'
+                      : 'border-[#E5E7EB] bg-white text-[#6B7280] hover:bg-[#F7F8FA]'
                   }`}
                 >
-                  <Building2 className="w-3.5 h-3.5 text-[#c8102e]" />
-                  Dealer / Wholesale
+                  <User className="w-3.5 h-3.5 text-[#C8102E]" />
+                  Individual Buyer
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Full Name *</label>
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
+                    Full Name *
+                  </label>
                   <input
                     type="text"
                     required
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Your full name"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                    className="auzio-input"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
                     {accountType === 'dealer' ? 'Dealership / Company *' : 'Company (Optional)'}
                   </label>
                   <input
@@ -335,21 +333,21 @@ export function UniversalLoginModal({
                     required={accountType === 'dealer'}
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="Company or showroom name"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                    placeholder="Company name"
+                    className="auzio-input"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
                     Destination Country
                   </label>
                   <select
                     value={countryCode}
                     onChange={(e) => handleCountryChange(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1557c0]"
+                    className="auzio-input"
                   >
                     {WORLD_COUNTRIES.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -359,11 +357,13 @@ export function UniversalLoginModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Preferred Port</label>
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
+                    Preferred Port
+                  </label>
                   <select
                     value={portId}
                     onChange={(e) => setPortId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1557c0]"
+                    className="auzio-input"
                   >
                     {selectedCountry.ports.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -374,9 +374,9 @@ export function UniversalLoginModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
                     WhatsApp / Phone *
                   </label>
                   <input
@@ -384,20 +384,20 @@ export function UniversalLoginModal({
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+254 7XX XXX XXX"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                    placeholder="+44 7700 900000"
+                    className="auzio-input"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Consignee City / Address
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
+                    Consignee Address
                   </label>
                   <input
                     type="text"
                     value={consigneeAddress}
                     onChange={(e) => setConsigneeAddress(e.target.value)}
-                    placeholder="City & Street"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                    placeholder="Street, City, Postcode"
+                    className="auzio-input"
                   />
                 </div>
               </div>
@@ -405,66 +405,60 @@ export function UniversalLoginModal({
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="w-full py-2.5 px-4 rounded-lg bg-slate-950 hover:bg-slate-800 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                className="auzio-btn-primary w-full"
               >
-                {savingProfile ? 'Saving Profile...' : 'Save & Enter My Dashboard'}
+                {savingProfile ? 'Saving Profile...' : 'Save & Enter Portal'}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
           ) : authTab === 'signup' ? (
-            /* Clean Registration Form matching user's reference picture */
             <div>
               <div className="mb-5">
-                <h2
-                  id="universal-login-title"
-                  className="text-2xl font-bold text-slate-900 tracking-tight"
-                >
-                  Registration
+                <h2 id="universal-login-title" className="text-lg font-bold text-[#111827]">
+                  Create Buyer Account
                 </h2>
-                <div className="w-7 h-0.5 bg-[#c8102e] rounded-full mt-1" />
+                <p className="text-xs text-[#6B7280] mt-1">
+                  A verification email will be sent to confirm your address.
+                </p>
               </div>
 
               <form onSubmit={handleRegisterSubmit} className="space-y-3.5" noValidate>
-                <div>
-                  <input
-                    type="text"
-                    required
-                    autoComplete="name"
-                    value={regName}
-                    onChange={(e) => setRegName(e.target.value)}
-                    placeholder="Enter your name"
-                    className="w-full px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
-                  />
-                </div>
+                <input
+                  type="text"
+                  required
+                  autoComplete="name"
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                  placeholder="Full name"
+                  className="auzio-input"
+                />
 
-                <div>
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="Enter your email"
-                    className="w-full px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
-                  />
-                </div>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={regEmail}
+                  onChange={(e) => setRegEmail(e.target.value)}
+                  placeholder="Work or personal email"
+                  className="auzio-input"
+                />
 
                 <div className="relative">
                   <input
                     type={showRegPassword ? 'text' : 'password'}
                     required
-                    minLength={6}
+                    minLength={8}
                     autoComplete="new-password"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
-                    placeholder="Create password"
-                    className="w-full px-4 py-3 pr-11 text-sm text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+                    placeholder="Create password (min. 8 characters)"
+                    className="auzio-input pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowRegPassword((v) => !v)}
                     aria-label={showRegPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111827] p-1 cursor-pointer"
                   >
                     {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -474,59 +468,53 @@ export function UniversalLoginModal({
                   <input
                     type={showRegConfirm ? 'text' : 'password'}
                     required
-                    minLength={6}
+                    minLength={8}
                     autoComplete="new-password"
                     value={regConfirmPassword}
                     onChange={(e) => setRegConfirmPassword(e.target.value)}
                     placeholder="Confirm password"
-                    className="w-full px-4 py-3 pr-11 text-sm text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+                    className="auzio-input pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowRegConfirm((v) => !v)}
                     aria-label={showRegConfirm ? 'Hide confirm password' : 'Show confirm password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111827] p-1 cursor-pointer"
                   >
                     {showRegConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
 
-                <label className="flex items-center gap-2.5 pt-1 text-xs text-slate-600 select-none cursor-pointer">
+                <label className="flex items-center gap-2 text-xs text-[#6B7280] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={acceptedTerms}
                     onChange={(e) => setAcceptedTerms(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-slate-950 focus:ring-slate-900 cursor-pointer"
+                    className="w-4 h-4 rounded border-[#E5E7EB] accent-[#C8102E] cursor-pointer"
                   />
-                  <span>I accept all terms &amp; conditions</span>
+                  <span>I accept the Terms &amp; Conditions and Privacy Policy</span>
                 </label>
 
                 <button
                   type="submit"
                   disabled={isSigningIn}
-                  className="w-full py-3 px-4 rounded-lg bg-slate-950 hover:bg-slate-800 text-white font-semibold text-sm transition-colors shadow-xs cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-primary w-full"
                 >
-                  {isSigningIn ? 'Creating Account...' : 'Register Now'}
+                  {isSigningIn ? 'Creating Account...' : 'Create Account'}
                 </button>
               </form>
 
-              <p className="mt-3 text-[11px] text-slate-500 text-center leading-relaxed">
-                Roles and department permissions are assigned by Administration after signup.
-              </p>
-
               <div className="my-4 flex items-center gap-3">
-                <div className="h-px flex-1 bg-slate-200" />
-                <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">
-                  or
-                </span>
-                <div className="h-px flex-1 bg-slate-200" />
+                <div className="h-px flex-1 bg-[#E5E7EB]" />
+                <span className="text-xs text-[#6B7280]">or</span>
+                <div className="h-px flex-1 bg-[#E5E7EB]" />
               </div>
 
               <button
                 type="button"
                 disabled={isSigningIn}
                 onClick={() => void onGoogleSignIn()}
-                className="w-full py-2.5 px-4 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-sm transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+                className="auzio-btn-secondary w-full"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -549,45 +537,38 @@ export function UniversalLoginModal({
                 Continue with Google
               </button>
 
-              <p className="mt-5 text-center text-xs text-slate-600">
+              <p className="mt-5 text-center text-xs text-[#6B7280]">
                 Already have an account?{' '}
                 <button
                   type="button"
                   onClick={() => switchTab('login')}
-                  className="font-semibold text-[#c8102e] hover:text-[#a30d25] hover:underline cursor-pointer"
+                  className="font-semibold text-[#C8102E] hover:underline cursor-pointer"
                 >
-                  Login now
+                  Login
                 </button>
               </p>
             </div>
           ) : (
-            /* Clean Login Form matching Registration visual language */
             <div>
               <div className="mb-5">
-                <h2
-                  id="universal-login-title"
-                  className="text-2xl font-bold text-slate-900 tracking-tight"
-                >
-                  Login
+                <h2 id="universal-login-title" className="text-lg font-bold text-[#111827]">
+                  Sign In
                 </h2>
-                <div className="w-7 h-0.5 bg-[#c8102e] rounded-full mt-1" />
-                <p className="text-xs text-slate-500 mt-2">
-                  Sign in to open your assigned Auzio Traders dashboard automatically.
+                <p className="text-xs text-[#6B7280] mt-1">
+                  Sign in to access your Customer Portal or Staff Workspace.
                 </p>
               </div>
 
               <form onSubmit={handleLoginSubmit} className="space-y-3.5" noValidate>
-                <div>
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="Enter your email"
-                    className="w-full px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
-                  />
-                </div>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="Email address"
+                  className="auzio-input"
+                />
 
                 <div className="relative">
                   <input
@@ -596,14 +577,14 @@ export function UniversalLoginModal({
                     autoComplete="current-password"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full px-4 py-3 pr-11 text-sm text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+                    placeholder="Password"
+                    className="auzio-input pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowLoginPassword((v) => !v)}
                     aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111827] p-1 cursor-pointer"
                   >
                     {showLoginPassword ? (
                       <EyeOff className="w-4 h-4" />
@@ -618,7 +599,7 @@ export function UniversalLoginModal({
                     type="button"
                     onClick={() => void handleForgotPassword()}
                     disabled={isSigningIn}
-                    className="text-xs font-medium text-[#c8102e] hover:text-[#a30d25] hover:underline cursor-pointer"
+                    className="text-xs font-medium text-[#C8102E] hover:underline cursor-pointer"
                   >
                     Forgot password?
                   </button>
@@ -627,25 +608,23 @@ export function UniversalLoginModal({
                 <button
                   type="submit"
                   disabled={isSigningIn}
-                  className="w-full py-3 px-4 rounded-lg bg-slate-950 hover:bg-slate-800 text-white font-semibold text-sm transition-colors shadow-xs cursor-pointer disabled:opacity-60"
+                  className="auzio-btn-primary w-full"
                 >
-                  {isSigningIn ? 'Signing In...' : 'Login Now'}
+                  {isSigningIn ? 'Signing In...' : 'Sign In'}
                 </button>
               </form>
 
               <div className="my-4 flex items-center gap-3">
-                <div className="h-px flex-1 bg-slate-200" />
-                <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">
-                  or
-                </span>
-                <div className="h-px flex-1 bg-slate-200" />
+                <div className="h-px flex-1 bg-[#E5E7EB]" />
+                <span className="text-xs text-[#6B7280]">or</span>
+                <div className="h-px flex-1 bg-[#E5E7EB]" />
               </div>
 
               <button
                 type="button"
                 disabled={isSigningIn}
                 onClick={() => void onGoogleSignIn()}
-                className="w-full py-2.5 px-4 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-sm transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+                className="auzio-btn-secondary w-full"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -668,14 +647,14 @@ export function UniversalLoginModal({
                 Continue with Google
               </button>
 
-              <p className="mt-5 text-center text-xs text-slate-600">
-                Don&apos;t have an account?{' '}
+              <p className="mt-5 text-center text-xs text-[#6B7280]">
+                Need a buyer account?{' '}
                 <button
                   type="button"
                   onClick={() => switchTab('signup')}
-                  className="font-semibold text-[#c8102e] hover:text-[#a30d25] hover:underline cursor-pointer"
+                  className="font-semibold text-[#C8102E] hover:underline cursor-pointer"
                 >
-                  Register now
+                  Sign Up
                 </button>
               </p>
             </div>

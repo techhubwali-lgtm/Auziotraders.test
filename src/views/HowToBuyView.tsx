@@ -297,7 +297,7 @@ export function HowToBuyView({
                       }`}
                     >
                       <div
-                        className={`w-10 h-10 rounded-lg font-mono text-xs font-extrabold flex items-center justify-center mb-3 transition-colors ${
+                        className={`w-10 h-10 rounded-lg tabular-nums text-xs font-extrabold flex items-center justify-center mb-3 transition-colors ${
                           isActive
                             ? 'bg-[#c8102e] text-white'
                             : isDone
@@ -331,7 +331,7 @@ export function HowToBuyView({
                     <div className="w-10 h-10 rounded-lg bg-slate-950 text-red-400 flex items-center justify-center">
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="font-mono text-2xl font-extrabold text-slate-200">
+                    <span className="tabular-nums text-2xl font-extrabold text-slate-200">
                       {item.step}
                     </span>
                   </div>
@@ -347,11 +347,11 @@ export function HowToBuyView({
           {/* Official Banking & Honest Workflow Reference */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-slate-950 text-white rounded-2xl p-6 space-y-3">
-              <div className="text-xs font-mono text-red-400 uppercase tracking-wider">
+              <div className="text-xs tabular-nums text-red-400 uppercase tracking-wider">
                 Official Remittance Bank (Bank TT Only)
               </div>
               <h3 className="text-lg font-bold">{settings.bankName}</h3>
-              <div className="space-y-1.5 text-xs text-slate-300 font-mono">
+              <div className="space-y-1.5 text-xs text-slate-300 tabular-nums">
                 <div>Branch: {settings.bankBranch}</div>
                 <div>Beneficiary: {settings.accountName}</div>
                 <div>Account No.: {settings.accountNumber}</div>
@@ -365,7 +365,7 @@ export function HowToBuyView({
             </div>
 
             <div className="bg-red-50 border border-red-200 rounded-2xl p-6 space-y-3">
-              <div className="text-xs font-mono font-semibold text-red-900 uppercase tracking-wider">
+              <div className="text-xs tabular-nums font-semibold text-red-900 uppercase tracking-wider">
                 Transparent Operations Commitment
               </div>
               <h3 className="text-lg font-bold text-slate-950">Staff-Managed Trade Governance</h3>

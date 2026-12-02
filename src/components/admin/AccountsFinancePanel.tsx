@@ -1,621 +1,731 @@
 import {
   CheckCircle2,
   Download,
+  FileText,
   Plus,
-  Receipt,
-  RefreshCw,
-  Trash2,
+  Printer,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Upload,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { formatMoney } from '../../data/ports';
+import { uploadFileAsset } from '../../lib/firebase';
+import { saveFinanceRecord } from '../../services/firestoreService';
+import {
+  approveOwnerExpense,
+  createFinanceReversalEntry,
+  generateNextInvoiceNumber,
+  verifyFinancePayment,
+} from '../../services/enterpriseService';
+import { isOwnerRole } from '../../data/permissions';
+import {
+  ConfirmModal,
+  EmptyState,
+  FieldError,
+  PaginationBar,
+  SlideDrawer,
+  StatusBadge,
+} from '../ui/DesignSystem';
+import {
+  downloadCsvFile,
+  formatDate,
+  formatUsdInCurrency,
+  parseCsvText,
+} from '../../utils/formatters';
 import type {
+  CompanySettings,
+  ContainerShipment,
   CurrencyCode,
   ExportOrder,
   FinanceRecord,
-  FinanceRecordStatus,
   FinanceRecordType,
   UserProfile,
+  UserRole,
+  VehicleInternalCost,
 } from '../../types/portal';
 
 interface AccountsFinancePanelProps {
-  currency: CurrencyCode;
-  fxRates: Record<string, number>;
-  staffProfile: UserProfile | null;
-  orders: ExportOrder[];
   financeRecords: FinanceRecord[];
-  canCreate: boolean;
+  orders: ExportOrder[];
+  containers?: ContainerShipment[];
+  vehicleInternalCosts?: Record<string, VehicleInternalCost>;
+  companySettings?: CompanySettings;
+  currency: CurrencyCode;
+  rates: Record<string, number>;
+  currentUser: UserProfile | null;
+  currentRole: UserRole;
   canEdit: boolean;
-  canDelete: boolean;
-  canExport: boolean;
-  onCreateRecord: (
-    input: Omit<FinanceRecord, 'id' | 'createdAt' | 'updatedAt'>
-  ) => Promise<void>;
-  onUpdateStatus: (
-    id: string,
-    updates: { status: FinanceRecordStatus; reconciled: boolean }
-  ) => Promise<void>;
-  onDeleteRecord: (id: string) => Promise<void>;
+  canApprove?: boolean;
+  canExport?: boolean;
+  onToast: (msg: string) => void;
 }
 
-const CATEGORIES = [
-  'Customer Vehicle Settlement',
-  'Auction Vehicle Purchase',
-  'Ocean Freight & Shipping',
-  'Pre-Shipment Inspection',
-  'Export Documentation & Customs',
-  'Yard Storage & Transport',
-  'Payroll & Commissions',
-  'Office & Operations',
-];
+const PAGE_SIZE = 25;
 
 export function AccountsFinancePanel({
-  currency,
-  fxRates,
-  staffProfile,
-  orders,
   financeRecords,
-  canCreate,
+  orders,
+  containers = [],
+  vehicleInternalCosts = {},
+  companySettings,
+  currency,
+  rates,
+  currentUser,
+  currentRole,
   canEdit,
-  canDelete,
-  canExport,
-  onCreateRecord,
-  onUpdateStatus,
-  onDeleteRecord,
+  canExport = true,
+  onToast,
 }: AccountsFinancePanelProps) {
-  const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
-
-  const [subTab, setSubTab] = useState<'ledger' | 'pnl' | 'reconciliation'>('ledger');
+  const [activeTab, setActiveTab] = useState<'ledger' | 'profit' | 'overdue' | 'reconcile'>('ledger');
+  const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | FinanceRecordType>('ALL');
-  const [showForm, setShowForm] = useState(false);
+  const [page, setPage] = useState(1);
 
-  // Composer state
-  const [recType, setRecType] = useState<FinanceRecordType>('invoice');
-  const [refCode, setRefCode] = useState(`INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`);
-  const [linkedOrderId, setLinkedOrderId] = useState('');
-  const [counterparty, setCounterparty] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0]);
-  const [amountUsd, setAmountUsd] = useState(0);
-  const [status, setStatus] = useState<FinanceRecordStatus>('pending');
+  // Drawer for 3 primary buttons: New Invoice / Record Payment / Add Expense
+  const [drawerMode, setDrawerMode] = useState<'invoice' | 'payment' | 'expense' | null>(null);
+  const [invoiceKind, setInvoiceKind] = useState<'proforma' | 'commercial'>('proforma');
+  const [orderId, setOrderId] = useState('');
+  const [counterpartyName, setCounterpartyName] = useState('');
+  const [category, setCategory] = useState('');
+  const [entryCurrency, setEntryCurrency] = useState<CurrencyCode>('GBP');
+  const [nativeAmount, setNativeAmount] = useState<number>(0);
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState(
+    new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+  );
   const [notes, setNotes] = useState('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
-  const summary = useMemo(() => {
-    const invoiced = financeRecords
-      .filter((r) => r.type === 'invoice')
-      .reduce((acc, r) => acc + r.amountUsd, 0);
-    const paymentsReceived = financeRecords
-      .filter((r) => r.type === 'payment' || (r.type === 'invoice' && (r.status === 'paid' || r.status === 'reconciled')))
-      .reduce((acc, r) => acc + r.amountUsd, 0);
-    const expenses = financeRecords
-      .filter((r) => r.type === 'expense')
-      .reduce((acc, r) => acc + r.amountUsd, 0);
-    const outstanding = financeRecords
-      .filter((r) => r.type === 'invoice' && (r.status === 'pending' || r.status === 'overdue'))
-      .reduce((acc, r) => acc + r.amountUsd, 0);
-    const reconciledTotal = financeRecords
-      .filter((r) => r.reconciled)
-      .reduce((acc, r) => acc + (r.type === 'expense' ? -r.amountUsd : r.amountUsd), 0);
+  // Reversal modal (never delete money entries)
+  const [reversalTarget, setReversalTarget] = useState<FinanceRecord | null>(null);
+  const [reversalReason, setReversalReason] = useState('');
 
+  // Printable invoice modal/drawer
+  const [printInvoice, setPrintInvoice] = useState<FinanceRecord | null>(null);
+
+  const isOwner = isOwnerRole(currentRole);
+  const approvalThreshold = companySettings?.approvalThresholdUsd ?? 5000;
+  const activeRecords = useMemo(
+    () => financeRecords.filter((f) => !f.archived),
+    [financeRecords]
+  );
+
+  // KPIs
+  const metrics = useMemo(() => {
+    let invoiced = 0;
+    let verifiedReceived = 0;
+    let pendingPayments = 0;
+    let expenses = 0;
+    for (const r of activeRecords) {
+      if (r.status === 'reversed') continue;
+      if (r.type === 'invoice') invoiced += r.amountUsd;
+      else if (r.type === 'payment') {
+        if (r.reconciled) verifiedReceived += r.amountUsd;
+        else pendingPayments += r.amountUsd;
+      } else if (r.type === 'expense') expenses += r.amountUsd;
+      else if (r.type === 'reversal') verifiedReceived += r.amountUsd;
+    }
     return {
       invoiced,
-      paymentsReceived,
+      verifiedReceived,
+      pendingPayments,
       expenses,
-      netProfit: paymentsReceived - expenses,
-      outstanding,
-      reconciledTotal,
+      receivables: Math.max(0, invoiced - verifiedReceived),
+      netCashflow: verifiedReceived - expenses,
     };
-  }, [financeRecords]);
+  }, [activeRecords]);
 
+  // Filtered ledger
   const filtered = useMemo(() => {
-    return financeRecords.filter((r) => (typeFilter === 'ALL' ? true : r.type === typeFilter));
-  }, [financeRecords, typeFilter]);
+    const q = search.trim().toLowerCase();
+    return activeRecords.filter((r) => {
+      if (typeFilter !== 'ALL' && r.type !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        r.referenceCode.toLowerCase().includes(q) ||
+        r.counterpartyName.toLowerCase().includes(q) ||
+        r.orderNumber.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q)
+      );
+    });
+  }, [activeRecords, typeFilter, search]);
 
-  const categoryBreakdown = useMemo(() => {
-    const map = new Map<string, { category: string; income: number; expense: number }>();
-    for (const r of financeRecords) {
-      const curr = map.get(r.category) || { category: r.category, income: 0, expense: 0 };
-      if (r.type === 'expense') curr.expense += r.amountUsd;
-      else if (r.status === 'paid' || r.status === 'reconciled' || r.type === 'payment') {
-        curr.income += r.amountUsd;
-      }
-      map.set(r.category, curr);
-    }
-    return Array.from(map.values());
-  }, [financeRecords]);
+  const paged = useMemo(
+    () => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filtered, page]
+  );
 
-  const handleOrderLinkChange = (orderId: string) => {
-    setLinkedOrderId(orderId);
-    const ord = orders.find((o) => o.id === orderId);
-    if (ord) {
-      setCounterparty(ord.customerCompany || ord.customerName);
-      if (amountUsd === 0) setAmountUsd(ord.totalCifUsd);
-    }
+  // Profit per car / order
+  const orderProfits = useMemo(() => {
+    return orders
+      .filter((o) => !o.archived)
+      .map((o) => {
+        const internal = o.vehicleId ? vehicleInternalCosts[o.vehicleId] : undefined;
+        const costCar = internal
+          ? (internal.costPriceUsd || 0) +
+            (internal.auctionFeeUsd || 0) +
+            (internal.inlandTransportUsd || 0) +
+            (internal.repairCostUsd || 0)
+          : o.costPriceUsd || 0;
+        const linkedExpenses = activeRecords
+          .filter((f) => f.type === 'expense' && f.orderId === o.id && f.status !== 'reversed')
+          .reduce((s, f) => s + f.amountUsd, 0);
+        const verifiedPaid = activeRecords
+          .filter(
+            (f) => f.type === 'payment' && f.orderId === o.id && f.reconciled && f.status !== 'reversed'
+          )
+          .reduce((s, f) => s + f.amountUsd, 0);
+        const totalCost = costCar + linkedExpenses;
+        const grossProfit = (o.totalCifUsd || 0) - totalCost;
+        return {
+          order: o,
+          revenueUsd: o.totalCifUsd || 0,
+          verifiedPaidUsd: verifiedPaid,
+          costUsd: totalCost,
+          profitUsd: grossProfit,
+        };
+      });
+  }, [orders, vehicleInternalCosts, activeRecords]);
+
+  // Overdue aging 30 / 60 / 90 days
+  const overdueRows = useMemo(() => {
+    const now = Date.now();
+    return orders
+      .filter((o) => !o.archived)
+      .map((o) => {
+        const paid = activeRecords
+          .filter(
+            (f) => f.type === 'payment' && f.orderId === o.id && f.reconciled && f.status !== 'reversed'
+          )
+          .reduce((s, f) => s + f.amountUsd, 0);
+        const balanceUsd = Math.max(0, (o.totalCifUsd || 0) - paid);
+        const inv = activeRecords.find((f) => f.type === 'invoice' && f.orderId === o.id);
+        const refDate = inv?.dueDate || inv?.transactionDate || new Date().toISOString().slice(0, 10);
+        const daysPast = Math.max(0, Math.floor((now - Date.parse(refDate)) / 86400000));
+        const bucket =
+          daysPast > 90 ? '90+ days' : daysPast > 60 ? '61–90 days' : daysPast > 30 ? '31–60 days' : '0–30 days';
+        return { order: o, paid, balanceUsd, daysPast, bucket };
+      })
+      .filter((r) => r.balanceUsd > 0);
+  }, [orders, activeRecords]);
+
+  const openNewEntry = (mode: 'invoice' | 'payment' | 'expense') => {
+    setDrawerMode(mode);
+    setOrderId('');
+    setCounterpartyName('');
+    setCategory(
+      mode === 'invoice'
+        ? 'Vehicle Export Invoice'
+        : mode === 'payment'
+          ? 'Bank Transfer (TT)'
+          : 'Auction / Shipping / Supplier Expense'
+    );
+    setEntryCurrency(currency || 'GBP');
+    setNativeAmount(0);
+    setTxDate(new Date().toISOString().slice(0, 10));
+    setNotes('');
+    setProofFile(null);
+    setFormErrors({});
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!counterparty.trim() || amountUsd <= 0) return;
+    if (!drawerMode) return;
+    const errs: Record<string, string> = {};
+    if (!counterpartyName.trim()) errs.counterparty = 'Counterparty / customer name is required.';
+    if (!Number.isFinite(nativeAmount) || nativeAmount <= 0) errs.amount = 'Enter a valid amount > 0.';
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    const rateToUsd = entryCurrency === 'USD' ? 1 : rates[entryCurrency] || 1;
+    const amountUsd = Math.round(nativeAmount / (rateToUsd > 0 ? rateToUsd : 1));
+    const linkedOrder = orders.find((o) => o.id === orderId);
+
     setSaving(true);
     try {
-      const ord = orders.find((o) => o.id === linkedOrderId);
-      await onCreateRecord({
-        type: recType,
-        referenceCode: refCode.trim() || `FIN-${Date.now().toString().slice(-6)}`,
-        orderId: ord?.id || '',
-        orderNumber: ord?.orderNumber || '',
-        counterpartyName: counterparty.trim(),
-        category,
+      let proofFileUrl = '';
+      let proofFileName = '';
+      if (proofFile) {
+        const up = await uploadFileAsset('accounts/proofs', proofFile);
+        proofFileUrl = up.url;
+        proofFileName = up.fileName;
+      }
+
+      const refCode =
+        drawerMode === 'invoice'
+          ? generateNextInvoiceNumber(companySettings?.invoicePrefix || 'AUZ-INV', activeRecords)
+          : drawerMode === 'payment'
+            ? `PAY-${Date.now().toString().slice(-6)}`
+            : `EXP-${Date.now().toString().slice(-6)}`;
+
+      const needsOwnerApproval = drawerMode === 'expense' && amountUsd >= approvalThreshold && !isOwner;
+
+      await saveFinanceRecord({
+        type: drawerMode,
+        invoiceKind: drawerMode === 'invoice' ? invoiceKind : undefined,
+        referenceCode: refCode,
+        orderId: linkedOrder?.id || '',
+        orderNumber: linkedOrder?.orderNumber || '',
+        counterpartyName: counterpartyName.trim(),
+        category: category.trim() || drawerMode,
         amountUsd,
-        currency: 'USD',
-        status,
-        reconciled: status === 'reconciled',
+        nativeAmount: Math.round(nativeAmount),
+        lockedExchangeRate: rateToUsd,
+        currency: entryCurrency,
+        status: needsOwnerApproval
+          ? 'awaiting_approval'
+          : drawerMode === 'payment'
+            ? 'pending'
+            : drawerMode === 'expense'
+              ? 'paid'
+              : 'pending',
+        reconciled: false,
+        proofFileUrl,
+        proofFileName,
+        dueDate: drawerMode === 'invoice' ? dueDate : undefined,
         transactionDate: txDate,
         notes: notes.trim(),
-        createdByUid: staffProfile?.uid || 'staff',
-        createdByName: staffProfile?.displayName || 'Accounts Team',
+        createdByUid: currentUser?.uid || '',
+        createdByName: currentUser?.displayName || currentUser?.email || 'Finance',
       });
-      setShowForm(false);
-      setCounterparty('');
-      setAmountUsd(0);
-      setNotes('');
-      setRefCode(`INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`);
+
+      onToast(
+        needsOwnerApproval
+          ? `Expense ${refCode} exceeds $${approvalThreshold.toLocaleString()} threshold — queued for Owner approval`
+          : `Saved ${drawerMode} ${refCode}`
+      );
+      setDrawerMode(null);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleExportCsv = () => {
-    const headers = [
-      'Date',
-      'Type',
-      'Reference',
-      'Order',
-      'Counterparty',
-      'Category',
-      'Amount_USD',
-      'Status',
-      'Reconciled',
-      'Notes',
-    ];
-    const rows = filtered.map((r) => [
-      r.transactionDate,
-      r.type,
-      r.referenceCode,
-      r.orderNumber,
-      `"${r.counterpartyName.replace(/"/g, '""')}"`,
-      `"${r.category.replace(/"/g, '""')}"`,
-      r.amountUsd,
-      r.status,
-      r.reconciled ? 'Yes' : 'No',
-      `"${(r.notes || '').replace(/"/g, '""')}"`,
-    ]);
-    const csv = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `auzio-finance-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleBankCsvImport = async (file: File | null) => {
+    if (!file) return;
+    const text = await file.text();
+    const rows = parseCsvText(text);
+    let imported = 0;
+    for (const r of rows.slice(0, 100)) {
+      const amount = Number(r['amount_usd'] || r['amount'] || 0);
+      if (!amount) continue;
+      const party = r['counterparty'] || r['description'] || r['name'] || 'Opening Balance / Bank Entry';
+      await saveFinanceRecord({
+        type: amount >= 0 ? 'payment' : 'expense',
+        referenceCode: r['reference'] || `BNK-${Date.now().toString().slice(-5)}-${imported}`,
+        orderId: '',
+        orderNumber: r['order_number'] || '',
+        counterpartyName: party,
+        category: r['category'] || 'Bank Import / Opening Balance',
+        amountUsd: Math.abs(Math.round(amount)),
+        currency: (r['currency'] as CurrencyCode) || 'GBP',
+        status: 'pending',
+        reconciled: false,
+        transactionDate: r['date'] || new Date().toISOString().slice(0, 10),
+        notes: 'Imported via Bank / Opening Balance CSV',
+        createdByUid: currentUser?.uid || '',
+        createdByName: currentUser?.displayName || 'Finance',
+      });
+      imported++;
+    }
+    onToast(`Imported ${imported} bank / opening balance entry(s)`);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Header + 3 Primary Action Buttons */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Accounts &amp; Finance
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Track invoices, buyer payments, export expenses, profit &amp; loss, and bank
-            reconciliation. Base accounting currency remains USD.
+          <h1 className="text-[24px] font-bold text-[#111827]">Accounts & Finance</h1>
+          <p className="text-[14px] text-[#6B7280]">
+            Invoices, SWIFT payment verification, supplier expenses, profit analysis, and immutable reversals.
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canExport && (
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export CSV</span>
+        {canEdit && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => openNewEntry('invoice')} className="auzio-btn-primary">
+              <Plus className="h-4 w-4" /> New Invoice
             </button>
-          )}
-          {canCreate && (
-            <button
-              type="button"
-              onClick={() => setShowForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-[#a30d25] cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{showForm ? 'Close Form' : 'Record Transaction'}</span>
+            <button type="button" onClick={() => openNewEntry('payment')} className="auzio-btn-secondary">
+              <Plus className="h-4 w-4" /> Record Payment
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* Financial Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Payments Collected</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
-            {fmt(summary.paymentsReceived)}
-          </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Operating Expenses</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400 mt-1">
-            {fmt(summary.expenses)}
-          </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Net Profit (P&amp;L)</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
-            {fmt(summary.netProfit)}
-          </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Outstanding Invoices</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-[#c8102e] dark:text-red-400 mt-1">
-            {fmt(summary.outstanding)}
-          </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Reconciled Bank Net</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400 mt-1">
-            {fmt(summary.reconciledTotal)}
-          </div>
-        </div>
-      </div>
-
-      {/* Create Form */}
-      {showForm && canCreate && (
-        <form
-          onSubmit={handleCreate}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
-        >
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            Log Invoice, Payment, or Expense (Base Currency: USD)
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Entry Type
-              </label>
-              <select
-                value={recType}
-                onChange={(e) => setRecType(e.target.value as FinanceRecordType)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              >
-                <option value="invoice">Customer Invoice</option>
-                <option value="payment">Payment Received</option>
-                <option value="expense">Business Expense</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Reference Code
-              </label>
-              <input
-                type="text"
-                required
-                value={refCode}
-                onChange={(e) => setRefCode(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white font-mono"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Link Export Order (Optional)
-              </label>
-              <select
-                value={linkedOrderId}
-                onChange={(e) => handleOrderLinkChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              >
-                <option value="">General / Unlinked</option>
-                {orders.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.orderNumber} — {o.customerCompany || o.customerName}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Date
-              </label>
-              <input
-                type="date"
-                required
-                value={txDate}
-                onChange={(e) => setTxDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Customer / Vendor Name *
-              </label>
-              <input
-                type="text"
-                required
-                value={counterparty}
-                onChange={(e) => setCounterparty(e.target.value)}
-                placeholder="e.g. Mombasa Motors Ltd or USS Tokyo"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Category
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Amount (USD) *
-              </label>
-              <input
-                type="number"
-                min={1}
-                required
-                value={amountUsd || ''}
-                onChange={(e) => setAmountUsd(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white font-mono"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Status
-              </label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as FinanceRecordStatus)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              >
-                <option value="pending">Pending</option>
-                <option value="paid">Paid</option>
-                <option value="overdue">Overdue</option>
-                <option value="reconciled">Reconciled</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Optional wire reference, TT slip number, or accounting memo..."
-              className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-xs"
-            />
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2 rounded-lg bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white text-xs font-bold hover:bg-slate-800 dark:hover:bg-[#a30d25] cursor-pointer disabled:opacity-60"
-            >
-              {saving ? 'Saving...' : 'Save Entry'}
+            <button type="button" onClick={() => openNewEntry('expense')} className="auzio-btn-secondary">
+              <Plus className="h-4 w-4" /> Add Expense
             </button>
-          </div>
-        </form>
-      )}
-
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-          {(
-            [
-              { id: 'ledger', label: 'Invoices, Payments & Expenses' },
-              { id: 'pnl', label: 'Profit & Loss Statement' },
-              { id: 'reconciliation', label: 'Bank Reconciliation' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                subTab === t.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {subTab === 'ledger' && (
-          <div className="flex items-center gap-1.5 text-xs">
-            {(['ALL', 'invoice', 'payment', 'expense'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setTypeFilter(f)}
-                className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer ${
-                  typeFilter === f
-                    ? 'bg-slate-900 dark:bg-[#c8102e] text-white dark:text-white'
-                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {f === 'ALL' ? 'All' : f.charAt(0).toUpperCase() + f.slice(1) + 's'}
-              </button>
-            ))}
           </div>
         )}
       </div>
 
-      {/* Ledger Table */}
-      {subTab === 'ledger' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          {filtered.length === 0 ? (
-            <div className="p-10 text-center space-y-2">
-              <Receipt className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                No financial transactions recorded yet
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Click &ldquo;Record Transaction&rdquo; above to log your first invoice, wire
-                payment, or export expense.
-              </p>
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="auzio-card p-5">
+          <div className="text-[12px] font-medium text-[#6B7280]">Total Invoiced</div>
+          <div className="mt-1 text-[24px] font-bold text-[#111827] tabular-nums">
+            {formatUsdInCurrency(metrics.invoiced, currency, rates)}
+          </div>
+        </div>
+        <div className="auzio-card p-5">
+          <div className="text-[12px] font-medium text-[#6B7280]">Verified Received</div>
+          <div className="mt-1 text-[24px] font-bold text-[#16A34A] tabular-nums">
+            {formatUsdInCurrency(metrics.verifiedReceived, currency, rates)}
+          </div>
+          {metrics.pendingPayments > 0 && (
+            <div className="mt-1 text-[12px] text-[#D97706] tabular-nums">
+              {formatUsdInCurrency(metrics.pendingPayments, currency, rates)} awaiting verification
             </div>
+          )}
+        </div>
+        <div className="auzio-card p-5">
+          <div className="text-[12px] font-medium text-[#6B7280]">Receivables Due</div>
+          <div className="mt-1 text-[24px] font-bold text-[#D97706] tabular-nums">
+            {formatUsdInCurrency(metrics.receivables, currency, rates)}
+          </div>
+        </div>
+        <div className="auzio-card p-5">
+          <div className="text-[12px] font-medium text-[#6B7280]">Net Cashflow (Verified − Expenses)</div>
+          <div
+            className={`mt-1 text-[24px] font-bold tabular-nums ${
+              metrics.netCashflow >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
+            }`}
+          >
+            {formatUsdInCurrency(metrics.netCashflow, currency, rates)}
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB]">
+        <div className="flex gap-1 overflow-x-auto">
+          {(
+            [
+              ['ledger', 'Ledger'],
+              ['profit', 'Profit Breakdown'],
+              ['overdue', `Overdue 30/60/90 (${overdueRows.length})`],
+              ['reconcile', 'Bank Match & Opening Balances'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === id
+                  ? 'border-[#C8102E] text-[#C8102E]'
+                  : 'border-transparent text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {canExport && (
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsvFile(
+                `auzio-accounts-${new Date().toISOString().slice(0, 10)}.csv`,
+                ['Reference', 'Type', 'Order', 'Counterparty', 'Category', 'Amount USD', 'Currency', 'Status', 'Date'],
+                activeRecords.map((r) => [
+                  r.referenceCode,
+                  r.type,
+                  r.orderNumber,
+                  r.counterpartyName,
+                  r.category,
+                  r.amountUsd,
+                  r.currency,
+                  r.status,
+                  r.transactionDate,
+                ])
+              )
+            }
+            className="auzio-btn-secondary h-9 text-[12px] mb-1"
+          >
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+        )}
+      </div>
+
+      {/* TAB 1: LEDGER */}
+      {activeTab === 'ledger' && (
+        <div className="space-y-4">
+          <div className="auzio-card p-4 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search reference, order #, customer, supplier..."
+                className="auzio-input pl-9"
+              />
+            </div>
+            <select
+              value={typeFilter}
+              onChange={(e) => {
+                setTypeFilter(e.target.value as 'ALL' | FinanceRecordType);
+                setPage(1);
+              }}
+              className="auzio-input w-auto min-w-[160px]"
+            >
+              <option value="ALL">All Entries ({activeRecords.length})</option>
+              <option value="invoice">Invoices</option>
+              <option value="payment">Payments</option>
+              <option value="expense">Expenses</option>
+              <option value="reversal">Reversals</option>
+            </select>
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={<FileText className="h-6 w-6" />}
+              title="No ledger entries yet"
+              description="Invoices generate automatically when orders are created, or use the buttons above to record a payment or expense."
+            />
           ) : (
+            <div className="auzio-card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 bg-[#F7F8FA] border-b border-[#E5E7EB]">
+                    <tr className="text-[12px] font-semibold text-[#6B7280]">
+                      <th className="px-4 py-3">Reference</th>
+                      <th className="px-4 py-3">Type</th>
+                      <th className="px-4 py-3">Counterparty / Order</th>
+                      <th className="px-4 py-3 text-right">Amount</th>
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
+                    {paged.map((r) => (
+                      <tr key={r.id} className="hover:bg-[#F7F8FA]">
+                        <td className="px-4 py-3.5 font-semibold text-[#0B1B33] tabular-nums">
+                          {r.referenceCode}
+                        </td>
+                        <td className="px-4 py-3.5 capitalize">{r.type}</td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-medium text-[#111827]">{r.counterpartyName}</div>
+                          <div className="text-[12px] text-[#6B7280]">
+                            {r.orderNumber ? `${r.orderNumber} · ` : ''}
+                            {r.category}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap">
+                          {formatUsdInCurrency(r.amountUsd, currency, rates)}
+                        </td>
+                        <td className="px-4 py-3.5 text-[#6B7280] tabular-nums whitespace-nowrap">
+                          {formatDate(r.transactionDate)}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <StatusBadge
+                            tone={
+                              r.status === 'reconciled' || r.status === 'paid'
+                                ? 'green'
+                                : r.status === 'awaiting_approval' || r.status === 'pending'
+                                  ? 'amber'
+                                  : 'red'
+                            }
+                          >
+                            {r.status.replace(/_/g, ' ')}
+                          </StatusBadge>
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {r.type === 'invoice' && (
+                              <button
+                                type="button"
+                                onClick={() => setPrintInvoice(r)}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-[12px] font-medium text-[#111827] hover:bg-[#F7F8FA]"
+                              >
+                                <Printer className="h-3.5 w-3.5" /> PDF
+                              </button>
+                            )}
+                            {canEdit && r.type === 'payment' && !r.reconciled && r.status !== 'reversed' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ord = orders.find((o) => o.id === r.orderId);
+                                  await verifyFinancePayment({
+                                    record: r,
+                                    order: ord,
+                                    allFinanceForOrder: activeRecords.filter((x) => x.orderId === r.orderId),
+                                    actorRole: currentRole,
+                                    actorName: currentUser?.displayName || 'Finance',
+                                  });
+                                  onToast(`Verified payment ${r.referenceCode}`);
+                                }}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[12px] font-semibold text-white hover:bg-[#15803D]"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Verify
+                              </button>
+                            )}
+                            {isOwner && r.status === 'awaiting_approval' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await approveOwnerExpense({
+                                    record: r,
+                                    actorRole: currentRole,
+                                    actorName: currentUser?.displayName || 'Owner',
+                                  });
+                                  onToast(`Approved expense ${r.referenceCode}`);
+                                }}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0B1B33] px-2.5 text-[12px] font-semibold text-white"
+                              >
+                                <ShieldCheck className="h-3.5 w-3.5" /> Approve
+                              </button>
+                            )}
+                            {canEdit && r.type !== 'reversal' && r.status !== 'reversed' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReversalTarget(r);
+                                  setReversalReason('');
+                                }}
+                                title="Reverse entry (never delete)"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FCA5A5] bg-white px-2 text-[12px] font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" /> Reverse
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar
+                page={page}
+                pageSize={PAGE_SIZE}
+                totalItems={filtered.length}
+                onPageChange={setPage}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: PROFIT BREAKDOWN */}
+      {activeTab === 'profit' && (
+        <div className="space-y-4">
+          <div className="auzio-card overflow-hidden">
+            <div className="border-b border-[#E5E7EB] px-6 py-4">
+              <h3 className="text-[16px] font-semibold text-[#111827]">
+                Profit Breakdown per Order / Vehicle ({orderProfits.length})
+              </h3>
+            </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Date &amp; Ref</th>
-                    <th className="px-4 py-3 font-semibold">Type</th>
-                    <th className="px-4 py-3 font-semibold">Counterparty &amp; Category</th>
-                    <th className="px-4 py-3 font-semibold text-right">Amount</th>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                    <th className="px-4 py-3">Order / Car</th>
+                    <th className="px-4 py-3">Sales Rep</th>
+                    <th className="px-4 py-3 text-right">Order Revenue</th>
+                    <th className="px-4 py-3 text-right">Verified Paid</th>
+                    <th className="px-4 py-3 text-right">Total Cost + Freight</th>
+                    <th className="px-4 py-3 text-right">Gross Profit</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filtered.map((rec) => (
-                    <tr key={rec.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="font-mono font-semibold text-slate-900 dark:text-white">
-                          {rec.referenceCode}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {rec.transactionDate} {rec.orderNumber ? `· ${rec.orderNumber}` : ''}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 capitalize font-medium text-slate-700 dark:text-slate-300">
-                        {rec.type}
-                      </td>
+                <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
+                  {orderProfits.map((row) => (
+                    <tr key={row.order.id}>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {rec.counterpartyName}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {rec.category}
-                          {rec.notes ? ` · ${rec.notes}` : ''}
-                        </div>
+                        <div className="font-semibold text-[#0B1B33]">{row.order.orderNumber}</div>
+                        <div className="text-[12px] text-[#6B7280]">{row.order.vehicleTitle}</div>
+                      </td>
+                      <td className="px-4 py-3 text-[#6B7280]">{row.order.assignedRepName || '—'}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {formatUsdInCurrency(row.revenueUsd, currency, rates)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-[#16A34A] tabular-nums">
+                        {formatUsdInCurrency(row.verifiedPaidUsd, currency, rates)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {formatUsdInCurrency(row.costUsd, currency, rates)}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
-                          rec.type === 'expense'
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-emerald-600 dark:text-emerald-400'
+                        className={`px-4 py-3 text-right font-semibold tabular-nums ${
+                          row.profitUsd >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
                         }`}
                       >
-                        {rec.type === 'expense' ? '-' : '+'}
-                        {fmt(rec.amountUsd)}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span
-                          className={`font-semibold capitalize ${
-                            rec.status === 'paid' || rec.status === 'reconciled'
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : rec.status === 'overdue'
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-[#c8102e] dark:text-red-400'
-                          }`}
-                        >
-                          {rec.status}
-                        </span>
-                        {rec.reconciled && (
-                          <span className="ml-1.5 text-[11px] text-blue-600 dark:text-blue-400">
-                            · Bank Verified
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                        {canEdit && rec.status !== 'paid' && rec.status !== 'reconciled' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void onUpdateStatus(rec.id, { status: 'paid', reconciled: rec.reconciled })
-                            }
-                            className="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
-                          >
-                            Mark Paid
-                          </button>
-                        )}
-                        {canEdit && !rec.reconciled && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void onUpdateStatus(rec.id, { status: 'reconciled', reconciled: true })
-                            }
-                            className="text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
-                          >
-                            Reconcile
-                          </button>
-                        )}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteRecord(rec.id)}
-                            aria-label="Delete finance record"
-                            className="text-slate-400 hover:text-rose-600 cursor-pointer inline-flex align-middle"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {formatUsdInCurrency(row.profitUsd, currency, rates)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {containers.length > 0 && (
+            <div className="auzio-card p-5">
+              <h3 className="text-[16px] font-semibold text-[#111827] mb-3">
+                Per-Container Freight Summary
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {containers.map((c) => (
+                  <div key={c.id} className="rounded-lg border border-[#E5E7EB] p-3">
+                    <div className="font-semibold text-[#0B1B33]">{c.containerNumber}</div>
+                    <div className="text-[12px] text-[#6B7280]">
+                      {c.orderIds.length} car(s) · {c.dischargePort}
+                    </div>
+                    <div className="mt-1 font-semibold text-[#111827] tabular-nums">
+                      Freight: {formatUsdInCurrency(c.shippingCostUsd, currency, rates)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
 
-      {/* P&L View */}
-      {subTab === 'pnl' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            Profit &amp; Loss Statement (Category Summary)
-          </h3>
-          {categoryBreakdown.length === 0 ? (
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Record paid invoices, payments, and operating expenses to generate a live P&amp;L
-              breakdown.
-            </p>
+      {/* TAB 3: OVERDUE 30 / 60 / 90 */}
+      {activeTab === 'overdue' && (
+        <div className="auzio-card overflow-hidden">
+          {overdueRows.length === 0 ? (
+            <div className="p-10 text-center text-[14px] text-[#6B7280]">
+              No unpaid receivables outstanding.
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
                   <tr>
-                    <th className="py-2.5 font-semibold">Category</th>
-                    <th className="py-2.5 font-semibold text-right">Realized Income</th>
-                    <th className="py-2.5 font-semibold text-right">Expenses</th>
-                    <th className="py-2.5 font-semibold text-right">Net Impact</th>
+                    <th className="px-4 py-3">Customer</th>
+                    <th className="px-4 py-3">Order #</th>
+                    <th className="px-4 py-3 text-right">Order Total</th>
+                    <th className="px-4 py-3 text-right">Paid</th>
+                    <th className="px-4 py-3 text-right">Balance Due</th>
+                    <th className="px-4 py-3">Aging Bucket</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {categoryBreakdown.map((row) => (
-                    <tr key={row.category}>
-                      <td className="py-3 font-medium text-slate-900 dark:text-white">
-                        {row.category}
+                <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
+                  {overdueRows.map((row) => (
+                    <tr key={row.order.id}>
+                      <td className="px-4 py-3 font-medium text-[#111827]">
+                        {row.order.customerCompany || row.order.customerName}
                       </td>
-                      <td className="py-3 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {fmt(row.income)}
+                      <td className="px-4 py-3 font-semibold text-[#0B1B33]">{row.order.orderNumber}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {formatUsdInCurrency(row.order.totalCifUsd, currency, rates)}
                       </td>
-                      <td className="py-3 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                        {fmt(row.expense)}
+                      <td className="px-4 py-3 text-right text-[#16A34A] tabular-nums">
+                        {formatUsdInCurrency(row.paid, currency, rates)}
                       </td>
-                      <td className="py-3 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                        {fmt(row.income - row.expense)}
+                      <td className="px-4 py-3 text-right font-semibold text-[#DC2626] tabular-nums">
+                        {formatUsdInCurrency(row.balanceUsd, currency, rates)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge tone={row.daysPast > 60 ? 'red' : row.daysPast > 30 ? 'amber' : 'blue'}>
+                          {row.bucket} ({row.daysPast}d)
+                        </StatusBadge>
                       </td>
                     </tr>
                   ))}
@@ -626,71 +736,285 @@ export function AccountsFinancePanel({
         </div>
       )}
 
-      {/* Bank Reconciliation View */}
-      {subTab === 'reconciliation' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Corporate Bank Reconciliation Queue
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Match customer TT wires and supplier disbursements against SMBC Tokyo bank
-                statements.
-              </p>
-            </div>
-            <div className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400">
-              {financeRecords.filter((r) => r.reconciled).length} / {financeRecords.length} Reconciled
-            </div>
-          </div>
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {financeRecords.length === 0 ? (
-              <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
-                No transactions waiting for bank reconciliation.
-              </p>
-            ) : (
-              financeRecords.map((rec) => (
-                <div key={rec.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div>
-                    <div className="font-semibold text-slate-900 dark:text-white">
-                      {rec.referenceCode} · {rec.counterpartyName}
-                    </div>
-                    <div className="text-slate-500 dark:text-slate-400">
-                      {rec.transactionDate} · {rec.category}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-4">
-                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                      {rec.type === 'expense' ? '-' : '+'}
-                      {fmt(rec.amountUsd)}
-                    </span>
-                    {rec.reconciled ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Reconciled
-                      </span>
-                    ) : canEdit ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void onUpdateStatus(rec.id, { status: 'reconciled', reconciled: true })
-                        }
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Verify Bank Match</span>
-                      </button>
-                    ) : (
-                      <span className="text-slate-400">Pending Verification</span>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+      {/* TAB 4: BANK MATCH & OPENING BALANCES */}
+      {activeTab === 'reconcile' && (
+        <div className="auzio-card p-6 space-y-4">
+          <h3 className="text-[16px] font-semibold text-[#111827]">
+            Bank Statement Matching & Opening Balances Import
+          </h3>
+          <p className="text-[14px] text-[#6B7280]">
+            Upload a CSV bank statement or opening balances file with columns{' '}
+            <code>date,reference,counterparty,order_number,amount_usd,currency,category</code> to create pending entries for Finance verification.
+          </p>
+          {canEdit && (
+            <label className="auzio-btn-primary inline-flex cursor-pointer">
+              <Upload className="h-4 w-4" /> Import Bank / Opening Balances CSV
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={(e) => void handleBankCsvImport(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </label>
+          )}
         </div>
       )}
+
+      {/* Create Invoice / Payment / Expense SlideDrawer */}
+      <SlideDrawer
+        open={Boolean(drawerMode)}
+        onClose={() => setDrawerMode(null)}
+        title={
+          drawerMode === 'invoice'
+            ? 'New Invoice'
+            : drawerMode === 'payment'
+              ? 'Record Customer Payment'
+              : 'Add Supplier / Operating Expense'
+        }
+        subtitle="Multi-currency amount locks the live daily exchange rate automatically."
+        footer={
+          <>
+            <button type="button" onClick={() => setDrawerMode(null)} className="auzio-btn-secondary">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="finance-entry-form"
+              disabled={saving}
+              className="auzio-btn-primary"
+            >
+              {saving ? 'Saving...' : 'Save Entry'}
+            </button>
+          </>
+        }
+      >
+        <form id="finance-entry-form" onSubmit={handleSaveEntry} className="space-y-4">
+          {drawerMode === 'invoice' && (
+            <div>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Invoice Kind</label>
+              <select
+                value={invoiceKind}
+                onChange={(e) => setInvoiceKind(e.target.value as 'proforma' | 'commercial')}
+                className="auzio-input"
+              >
+                <option value="proforma">Proforma Invoice</option>
+                <option value="commercial">Commercial Invoice</option>
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Link to Order (Optional)</label>
+            <select
+              value={orderId}
+              onChange={(e) => {
+                setOrderId(e.target.value);
+                const ord = orders.find((o) => o.id === e.target.value);
+                if (ord) {
+                  setCounterpartyName(ord.customerCompany || ord.customerName);
+                  const rate = entryCurrency === 'USD' ? 1 : rates[entryCurrency] || 1;
+                  setNativeAmount(Math.round((ord.totalCifUsd || 0) * rate));
+                }
+              }}
+              className="auzio-input"
+            >
+              <option value="">General / Not linked to a specific order</option>
+              {orders
+                .filter((o) => !o.archived)
+                .map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.orderNumber} — {o.customerCompany || o.customerName} (${o.totalCifUsd.toLocaleString()})
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+              {drawerMode === 'expense' ? 'Supplier / Payee *' : 'Customer / Dealer *'}
+            </label>
+            <input
+              type="text"
+              value={counterpartyName}
+              onChange={(e) => setCounterpartyName(e.target.value)}
+              className="auzio-input"
+            />
+            <FieldError error={formErrors.counterparty} />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Currency</label>
+              <select
+                value={entryCurrency}
+                onChange={(e) => setEntryCurrency(e.target.value as CurrencyCode)}
+                className="auzio-input"
+              >
+                <option value="GBP">GBP (£)</option>
+                <option value="USD">USD ($)</option>
+                <option value="JPY">JPY (¥)</option>
+                <option value="PKR">PKR</option>
+                <option value="KES">KES</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                Amount ({entryCurrency}) *
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={nativeAmount}
+                onChange={(e) => setNativeAmount(Number(e.target.value))}
+                className="auzio-input tabular-nums"
+              />
+              <FieldError error={formErrors.amount} />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Date</label>
+              <input type="date" value={txDate} onChange={(e) => setTxDate(e.target.value)} className="auzio-input" />
+            </div>
+            {drawerMode === 'invoice' ? (
+              <div>
+                <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Due Date</label>
+                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="auzio-input" />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Category</label>
+                <input type="text" value={category} onChange={(e) => setCategory(e.target.value)} className="auzio-input" />
+              </div>
+            )}
+          </div>
+
+          {drawerMode === 'payment' && (
+            <div>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                Upload SWIFT / Bank Receipt (Optional)
+              </label>
+              <input
+                type="file"
+                accept=".pdf,image/*"
+                onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                className="block w-full text-[13px] text-[#6B7280]"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Notes</label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full rounded-lg border border-[#E5E7EB] p-3 text-[14px]"
+            />
+          </div>
+        </form>
+      </SlideDrawer>
+
+      {/* Printable Invoice Drawer */}
+      <SlideDrawer
+        open={Boolean(printInvoice)}
+        onClose={() => setPrintInvoice(null)}
+        title={printInvoice ? `Invoice ${printInvoice.referenceCode}` : 'Invoice'}
+        footer={
+          <button type="button" onClick={() => window.print()} className="auzio-btn-primary">
+            <Printer className="h-4 w-4" /> Print / Save PDF
+          </button>
+        }
+      >
+        {printInvoice && (
+          <div className="print-only-container space-y-6 text-[14px] text-[#111827]">
+            <div className="flex items-start justify-between border-b border-[#E5E7EB] pb-4">
+              <div>
+                <h2 className="text-[20px] font-bold text-[#0B1B33]">
+                  {companySettings?.legalName || companySettings?.companyName || 'Auzio Traders'}
+                </h2>
+                {companySettings?.officeAddress && (
+                  <p className="text-[12px] text-[#6B7280]">{companySettings.officeAddress}</p>
+                )}
+                {companySettings?.vatNumber && (
+                  <p className="text-[12px] text-[#6B7280]">VAT: {companySettings.vatNumber}</p>
+                )}
+              </div>
+              <div className="text-right">
+                <div className="text-[16px] font-bold uppercase text-[#C8102E]">
+                  {printInvoice.invoiceKind === 'commercial' ? 'Commercial Invoice' : 'Proforma Invoice'}
+                </div>
+                <div className="text-[12px] text-[#6B7280] tabular-nums">{printInvoice.referenceCode}</div>
+                <div className="text-[12px] text-[#6B7280]">Date: {formatDate(printInvoice.transactionDate)}</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <div className="text-[12px] font-semibold text-[#6B7280]">Bill To</div>
+                <div className="font-semibold">{printInvoice.counterpartyName}</div>
+                {printInvoice.orderNumber && (
+                  <div className="text-[12px] text-[#6B7280]">Order: {printInvoice.orderNumber}</div>
+                )}
+              </div>
+              <div className="text-right">
+                <div className="text-[12px] font-semibold text-[#6B7280]">Total Amount</div>
+                <div className="text-[24px] font-bold text-[#0B1B33] tabular-nums">
+                  {formatUsdInCurrency(printInvoice.amountUsd, printInvoice.currency || currency, rates)}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4 space-y-1 text-[12px]">
+              <div className="font-semibold text-[#111827]">Corporate Wire Details</div>
+              {companySettings?.bankName ? (
+                <>
+                  <div>Bank: {companySettings.bankName}</div>
+                  <div>Account Name: {companySettings.accountName}</div>
+                  <div>Account #: {companySettings.accountNumber}</div>
+                  <div>SWIFT: {companySettings.swiftCode}</div>
+                </>
+              ) : (
+                <div className="text-[#6B7280]">Configure corporate banking details in Settings → Banking Details.</div>
+              )}
+            </div>
+          </div>
+        )}
+      </SlideDrawer>
+
+      {/* Reverse Entry Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(reversalTarget)}
+        title="Reverse Financial Entry"
+        description={
+          reversalTarget
+            ? `Financial records are never deleted. Creating a reversal for ${reversalTarget.referenceCode} posts an equal negative offsetting entry and records an audit log.`
+            : ''
+        }
+        confirmLabel="Post Reversal Entry"
+        danger={true}
+        onCancel={() => setReversalTarget(null)}
+        onConfirm={async () => {
+          if (!reversalTarget || !reversalReason.trim()) {
+            onToast('Please enter a reason for reversing this entry.');
+            return;
+          }
+          await createFinanceReversalEntry({
+            original: reversalTarget,
+            reason: reversalReason,
+            actorRole: currentRole,
+            actorName: currentUser?.displayName || 'Finance',
+          });
+          onToast(`Posted reversal for ${reversalTarget.referenceCode}`);
+          setReversalTarget(null);
+        }}
+      >
+        <textarea
+          rows={3}
+          value={reversalReason}
+          onChange={(e) => setReversalReason(e.target.value)}
+          placeholder="Explain why this entry is being reversed..."
+          className="w-full rounded-lg border border-[#E5E7EB] p-3 text-[14px]"
+        />
+      </ConfirmModal>
     </div>
   );
 }

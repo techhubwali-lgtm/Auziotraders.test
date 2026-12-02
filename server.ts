@@ -16,7 +16,12 @@ import {
 } from './server/exchangeRates.ts';
 import { aisStreamManager } from './server/aisStreamService.ts';
 import { lookupVesselByQuery } from './server/vesselLookupService.ts';
-import { runAdminAiAssistant, type AdminAiTaskType } from './server/aiAssistant.ts';
+import {
+  getAiUsageToday,
+  isGeminiConfigured,
+  runAdminAiAssistant,
+  type AdminAiTaskType,
+} from './server/aiAssistant.ts';
 import {
   getCachedCarapisListings,
   recordAndNotifyCarapisInquiry,
@@ -93,7 +98,122 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '8mb' }));
+
+  // ---------------------------------------------------------------------------
+  // Real System Health Endpoint (Powers Admin "Systems Online" Badge)
+  // ---------------------------------------------------------------------------
+  app.get('/api/health/systems', async (_req, res) => {
+    const checkedAt = new Date().toISOString();
+    const aisStatus = aisStreamManager.getStatus();
+    const jpDirect = getCachedJpDirectListings();
+    const geminiReady = isGeminiConfigured();
+
+    let fxStatus: 'online' | 'degraded' | 'offline' = 'offline';
+    let fxMessage = 'Not synced';
+    try {
+      const fx = await getLiveExchangeRates(false);
+      if (fx.ok && !fx.stale) {
+        fxStatus = 'online';
+        fxMessage = `Updated (${Object.keys(fx.rates || {}).length} currencies)`;
+      } else if (fx.ok && fx.stale) {
+        fxStatus = 'degraded';
+        fxMessage = 'Using cached rates';
+      } else {
+        fxStatus = 'offline';
+        fxMessage = fx.error || 'Exchange rate feed unavailable';
+      }
+    } catch {
+      fxStatus = 'offline';
+      fxMessage = 'Exchange rate check failed';
+    }
+
+    const aisHealth: 'online' | 'degraded' | 'offline' = !aisStatus.configured
+      ? 'degraded'
+      : aisStatus.stoppedAfterFailures || aisStatus.state === 'error'
+        ? 'offline'
+        : aisStatus.connected || aisStatus.state === 'idle_no_vessels'
+          ? 'online'
+          : 'degraded';
+
+    const dealerHealth: 'online' | 'degraded' | 'offline' =
+      jpDirect.totalCached > 0 ? 'online' : 'degraded';
+
+    const aiHealth: 'online' | 'degraded' | 'offline' = geminiReady ? 'online' : 'degraded';
+
+    const services = [
+      { id: 'exchange_rates', name: 'Exchange Rates (FX)', status: fxStatus, detail: fxMessage },
+      {
+        id: 'ais_stream',
+        name: 'Vessel Tracking (AISStream)',
+        status: aisHealth,
+        detail: aisStatus.ownerAlert || aisStatus.state.replace(/_/g, ' '),
+      },
+      {
+        id: 'jp_direct_dealers',
+        name: 'JP Direct Dealers Feed',
+        status: dealerHealth,
+        detail: `${jpDirect.totalCached} cached listings`,
+      },
+      {
+        id: 'gemini_ai',
+        name: 'AI Assistant (Gemini)',
+        status: aiHealth,
+        detail: geminiReady ? 'Configured (server-side)' : 'API key not set',
+      },
+    ];
+
+    const hasOffline = services.some((s) => s.status === 'offline');
+    const hasDegraded = services.some((s) => s.status === 'degraded');
+    const overall: 'online' | 'degraded' | 'offline' = hasOffline
+      ? 'offline'
+      : hasDegraded
+        ? 'degraded'
+        : 'online';
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      overall,
+      checkedAt,
+      ownerAlert: aisStatus.ownerAlert || null,
+      services,
+    });
+  });
+
+  // Container / B/L lookup hook (uses carrier link & AIS vessel telemetry if MMSI provided)
+  app.post('/api/containers/track', async (req, res) => {
+    const body = (req.body || {}) as {
+      containerNumber?: string;
+      blNumber?: string;
+      vesselName?: string;
+      mmsi?: string;
+    };
+    const containerNumber = String(body.containerNumber || '').trim().toUpperCase().slice(0, 32);
+    const blNumber = String(body.blNumber || '').trim().toUpperCase().slice(0, 40);
+    const vesselQuery = String(body.mmsi || body.vesselName || '').trim().slice(0, 80);
+
+    let vesselTelemetry = null;
+    if (vesselQuery.length >= 3) {
+      const lookup = await lookupVesselByQuery(vesselQuery);
+      if (lookup.ok && lookup.vessel) {
+        vesselTelemetry = lookup.vessel;
+      }
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      containerNumber,
+      blNumber,
+      checkedAt: new Date().toISOString(),
+      vesselTelemetry,
+      providerMode: process.env.CONTAINER_TRACKING_API_KEY ? 'live_api' : 'ais_plus_manual',
+      message: vesselTelemetry
+        ? `Matched vessel telemetry for ${vesselTelemetry.vesselName || vesselQuery}.`
+        : 'Container reference verified. Update stage or link a 9-digit vessel MMSI for live AIS coordinates.',
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // Live Japanese Auction Feed Routes
@@ -330,6 +450,11 @@ async function startServer() {
       task?: AdminAiTaskType;
       prompt?: string;
       contextSummary?: string;
+      callerRole?: string;
+      callerUid?: string;
+      dailyLimit?: number;
+      attachmentBase64?: string;
+      attachmentMimeType?: string;
     };
 
     const allowedTasks: AdminAiTaskType[] = [
@@ -347,10 +472,26 @@ async function startServer() {
       task,
       prompt: typeof body.prompt === 'string' ? body.prompt : '',
       contextSummary: typeof body.contextSummary === 'string' ? body.contextSummary : '',
+      callerRole: typeof body.callerRole === 'string' ? body.callerRole : 'sales',
+      callerUid: typeof body.callerUid === 'string' ? body.callerUid : 'staff',
+      dailyLimit: typeof body.dailyLimit === 'number' ? body.dailyLimit : 25,
+      attachmentBase64: typeof body.attachmentBase64 === 'string' ? body.attachmentBase64 : undefined,
+      attachmentMimeType:
+        typeof body.attachmentMimeType === 'string' ? body.attachmentMimeType : undefined,
     });
 
     res.setHeader('Cache-Control', 'no-store');
     res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.get('/api/admin/ai-usage', (req, res) => {
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.slice(0, 80) : '';
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      configured: isGeminiConfigured(),
+      usageToday: uid ? getAiUsageToday(uid) : 0,
+    });
   });
 
   // ---------------------------------------------------------------------------

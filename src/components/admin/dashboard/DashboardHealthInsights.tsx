@@ -596,7 +596,7 @@ export function DashboardHealthInsights({
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="hidden sm:inline text-[10px] font-mono text-slate-400">
+                      <span className="hidden sm:inline text-[10px] tabular-nums text-slate-400">
                         {svc.lastSync}
                       </span>
                       {svc.actionLabel && svc.onAction && (
@@ -617,7 +617,7 @@ export function DashboardHealthInsights({
             </div>
 
             {showErrorLogs && (
-              <div className="p-3 rounded-xl bg-slate-950 text-slate-200 font-mono text-[11px] max-h-40 overflow-y-auto space-y-1">
+              <div className="p-3 rounded-xl bg-slate-950 text-slate-200 tabular-nums text-[11px] max-h-40 overflow-y-auto space-y-1">
                 {(integrationConfig.errorLogs || []).length === 0 ? (
                   <div className="text-slate-400">No recent API integration error logs recorded.</div>
                 ) : (
@@ -700,17 +700,17 @@ export function DashboardHealthInsights({
                     const ms = parseRecordDateMs(log.createdAt);
                     return (
                       <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        <td className="px-3 py-2 tabular-nums text-[11px] text-slate-500 whitespace-nowrap">
                           {ms ? new Date(ms).toLocaleString() : 'Logged'}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">
                           <div className="font-semibold text-slate-900 dark:text-white">{log.actorEmail}</div>
-                          <div className="text-[10px] uppercase font-mono text-slate-500">{log.actorRole}</div>
+                          <div className="text-[10px] uppercase tabular-nums text-slate-500">{log.actorRole}</div>
                         </td>
-                        <td className="px-3 py-2 font-mono font-semibold text-[#c8102e] dark:text-red-400 whitespace-nowrap">
+                        <td className="px-3 py-2 tabular-nums font-semibold text-[#c8102e] dark:text-red-400 whitespace-nowrap">
                           {log.action}
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        <td className="px-3 py-2 tabular-nums text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                           {log.targetType} · {log.targetId.slice(0, 16)}
                         </td>
                         <td className="px-3 py-2 text-slate-700 dark:text-slate-300 max-w-md truncate">

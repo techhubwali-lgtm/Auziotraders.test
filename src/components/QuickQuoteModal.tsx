@@ -8,6 +8,8 @@ import type {
   ShippingMethod,
   Vehicle,
 } from '../types/portal';
+import { calculateUkLandedEstimate, isValidEmail, isValidIntlPhone } from '../utils/formatters';
+import { FieldError } from './ui/DesignSystem';
 
 interface QuickQuoteModalProps {
   vehicles: Vehicle[];
@@ -45,19 +47,17 @@ export function QuickQuoteModal({
   onTrackOrder,
   onOpenProforma,
 }: QuickQuoteModalProps) {
-  const availableVehicles = vehicles.filter((v) => v.status !== 'sold');
+  const availableVehicles = vehicles.filter((v) => v.status !== 'sold' && v.status !== 'archived');
   const [selectedVehicleId, setSelectedVehicleId] = useState(
     defaultVehicleId || availableVehicles[0]?.id || 'GENERAL'
   );
   const defaultPort =
-    GLOBAL_PORTS.find((p) => p.id === initialPortId) || GLOBAL_PORTS[0];
+    GLOBAL_PORTS.find((p) => p.id === (initialPortId || 'southampton-uk')) || GLOBAL_PORTS[0];
   const [portId, setPortId] = useState(defaultPort.id);
   const [shippingMethod, setShippingMethod] = useState<ShippingMethod>(
     initialShippingMethod || 'roro'
   );
-  const [includeInsurance, setIncludeInsurance] = useState(
-    initialIncludeInsurance ?? true
-  );
+  const [includeInsurance, setIncludeInsurance] = useState(initialIncludeInsurance ?? true);
   const [inquiryType, setInquiryType] = useState<'reservation' | 'inquiry'>('reservation');
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
@@ -65,6 +65,7 @@ export function QuickQuoteModal({
   const [buyerCountry, setBuyerCountry] = useState(defaultPort.country);
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [createdCode, setCreatedCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -77,13 +78,26 @@ export function QuickQuoteModal({
   const cif = useMemo(
     () =>
       calculateCif({
-        fobUsd: selectedVehicle ? selectedVehicle.fobPriceUsd : 18000,
+        fobUsd: selectedVehicle ? selectedVehicle.fobPriceUsd : 15000,
         volumeM3: selectedVehicle ? selectedVehicle.volumeM3 : 15,
         portId,
         shippingMethod,
         includeInsurance,
       }),
     [selectedVehicle, portId, shippingMethod, includeInsurance]
+  );
+
+  const isUkPort =
+    cif.port.country.toLowerCase().includes('united kingdom') ||
+    cif.port.id.endsWith('-uk');
+
+  const ukLanded = useMemo(
+    () =>
+      calculateUkLandedEstimate({
+        carPriceUsd: cif.fobUsd,
+        shippingUsd: cif.freightUsd + cif.inspectionUsd + cif.insuranceUsd,
+      }),
+    [cif]
   );
 
   const handlePortChange = (nextPortId: string) => {
@@ -95,18 +109,21 @@ export function QuickQuoteModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const errs: Record<string, string> = {};
     if (buyerName.trim().length < 2) {
-      setError('Please enter your full name.');
-      return;
+      errs.buyerName = 'Enter your full name or dealership name.';
     }
-    if (!buyerEmail.includes('@') || buyerEmail.trim().length < 5) {
-      setError('Please enter a valid email address.');
-      return;
+    if (!isValidEmail(buyerEmail)) {
+      errs.buyerEmail = 'Enter a valid email address.';
     }
-    if (buyerPhone.trim().length < 6) {
-      setError('Please enter a valid phone or WhatsApp number.');
-      return;
+    if (!isValidIntlPhone(buyerPhone)) {
+      errs.buyerPhone = 'Include country code (e.g. +44 7700 900000).';
     }
+    if (!buyerCountry.trim()) {
+      errs.buyerCountry = 'Destination country is required.';
+    }
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
 
     setSubmitting(true);
     try {
@@ -157,26 +174,26 @@ export function QuickQuoteModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs overflow-y-auto p-4 sm:p-6 flex items-center justify-center"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs overflow-y-auto p-4 sm:p-6 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
-      aria-label="Request CIF Quote or Reserve Vehicle"
+      aria-label="Request Export Quote or Reserve Vehicle"
     >
-      <div className="w-full max-w-xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+      <div className="w-full max-w-xl bg-white rounded-xl border border-[#E5E7EB] shadow-2xl overflow-hidden">
+        <div className="px-6 py-4 bg-[#0B1B33] text-white flex items-center justify-between border-b-2 border-[#C8102E]">
           <div>
-            <h2 className="text-base font-semibold">
+            <h2 className="text-base font-bold">
               {createdCode ? 'Export Request Logged' : 'Request Export Quote & Reservation'}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              Direct dispatch from Yokohama, Nagoya, Kobe & Osaka
+              Ro-Ro &amp; container shipping from Japan to UK and global ports
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close quote modal"
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -185,32 +202,31 @@ export function QuickQuoteModal({
         {createdCode ? (
           <div className="p-6 sm:p-8 space-y-6">
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-6 h-6 text-[#16A34A] shrink-0 mt-0.5" />
               <div>
-                <h3 className="text-lg font-semibold text-slate-950">
+                <h3 className="text-lg font-bold text-[#111827]">
                   Your reference code is ready
                 </h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  Save this tracking reference to monitor Proforma issuance, pre-export inspection,
-                  and vessel booking in real time.
+                <p className="text-sm text-[#6B7280] mt-1">
+                  Save this reference to track quotation issuance, inspection, and vessel booking.
                 </p>
               </div>
             </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex items-center justify-between gap-4">
+            <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg p-4 flex items-center justify-between gap-4">
               <div>
-                <div className="text-[11px] font-medium text-slate-500">Order Tracking Code</div>
-                <div className="text-xl font-mono font-bold text-slate-950 tracking-wide mt-0.5">
+                <div className="text-xs font-medium text-[#6B7280]">Order Reference</div>
+                <div className="text-lg font-bold text-[#111827] tabular-nums mt-0.5">
                   {createdCode}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={copyTrackingCode}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="auzio-btn-secondary"
               >
-                {copied ? <Check className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
-                {copied ? 'Copied' : 'Copy Code'}
+                {copied ? <Check className="w-4 h-4 text-[#16A34A]" /> : <Copy className="w-4 h-4" />}
+                {copied ? 'Copied' : 'Copy'}
               </button>
             </div>
 
@@ -230,7 +246,7 @@ export function QuickQuoteModal({
                       trackingCode: createdCode,
                     });
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer whitespace-nowrap"
+                  className="auzio-btn-primary flex-1"
                 >
                   <FileText className="w-4 h-4" />
                   Print Proforma Invoice
@@ -242,27 +258,27 @@ export function QuickQuoteModal({
                   onClose();
                   onTrackOrder(createdCode);
                 }}
-                className="flex-1 inline-flex items-center justify-center px-4 py-2.5 text-sm font-semibold text-slate-900 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 cursor-pointer whitespace-nowrap"
+                className="auzio-btn-secondary flex-1"
               >
-                View Live Tracker
+                View Order Tracker
               </button>
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <form onSubmit={handleSubmit} className="p-6 space-y-4" noValidate>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Request Type
                 </label>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg">
                   <button
                     type="button"
                     onClick={() => setInquiryType('reservation')}
                     className={`py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                       inquiryType === 'reservation'
-                        ? 'bg-white text-slate-950 shadow-xs'
-                        : 'text-slate-600'
+                        ? 'bg-white text-[#111827] shadow-xs'
+                        : 'text-[#6B7280]'
                     }`}
                   >
                     48h Reserve
@@ -272,8 +288,8 @@ export function QuickQuoteModal({
                     onClick={() => setInquiryType('inquiry')}
                     className={`py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                       inquiryType === 'inquiry'
-                        ? 'bg-white text-slate-950 shadow-xs'
-                        : 'text-slate-600'
+                        ? 'bg-white text-[#111827] shadow-xs'
+                        : 'text-[#6B7280]'
                     }`}
                   >
                     CIF Inquiry
@@ -282,33 +298,33 @@ export function QuickQuoteModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Select Vehicle
                 </label>
                 <select
                   value={selectedVehicleId}
                   onChange={(e) => setSelectedVehicleId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  className="auzio-input"
                 >
                   {availableVehicles.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.stockCode} — {v.year} {v.make} {v.model}
                     </option>
                   ))}
-                  <option value="GENERAL">Custom Auction Sourcing Request</option>
+                  <option value="GENERAL">Custom Vehicle Sourcing Request</option>
                 </select>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Destination Port
                 </label>
                 <select
                   value={portId}
                   onChange={(e) => handlePortChange(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  className="auzio-input"
                 >
                   {SHIPPING_REGIONS.map((region) => (
                     <optgroup key={region} label={region}>
@@ -323,13 +339,13 @@ export function QuickQuoteModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Shipping Method
                 </label>
                 <select
                   value={shippingMethod}
                   onChange={(e) => setShippingMethod(e.target.value as ShippingMethod)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  className="auzio-input"
                 >
                   <option value="roro">Ro-Ro Vessel</option>
                   <option value="container_20ft">20ft Container</option>
@@ -339,30 +355,38 @@ export function QuickQuoteModal({
             </div>
 
             {selectedVehicle && (
-              <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-3">
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700">
+              <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg px-4 py-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-[#111827]">
                     <input
                       type="checkbox"
                       checked={includeInsurance}
                       onChange={(e) => setIncludeInsurance(e.target.checked)}
-                      className="rounded border-slate-300 accent-[#c8102e]"
+                      className="rounded border-[#E5E7EB] accent-[#C8102E]"
                     />
                     Marine Insurance (1.5%)
                   </label>
+                  <div className="text-right tabular-nums">
+                    <span className="text-[#6B7280] mr-2">Est. CIF:</span>
+                    <span className="text-sm font-bold text-[#111827]">
+                      {formatMoney(cif.totalCifUsd, currency, settings.exchangeRates)}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-right font-mono tabular-nums">
-                  <span className="text-slate-500 mr-2">Est. CIF:</span>
-                  <span className="text-sm font-bold text-slate-950">
-                    {formatMoney(cif.totalCifUsd, currency, settings.exchangeRates)}
-                  </span>
-                </div>
+                {isUkPort && (
+                  <div className="pt-1.5 border-t border-[#E5E7EB] flex items-center justify-between text-[#6B7280]">
+                    <span>UK Landed Estimate (incl. 10% duty + 20% VAT)</span>
+                    <span className="font-semibold text-[#111827] tabular-nums">
+                      {formatMoney(ukLanded.totalLandedUsd, currency, settings.exchangeRates)}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Full Name *
                 </label>
                 <input
@@ -371,12 +395,13 @@ export function QuickQuoteModal({
                   maxLength={100}
                   value={buyerName}
                   onChange={(e) => setBuyerName(e.target.value)}
-                  placeholder="Daniel Kamau"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  placeholder="Your full name or dealership"
+                  className="auzio-input"
                 />
+                <FieldError message={fieldErrors.buyerName} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Email Address *
                 </label>
                 <input
@@ -385,13 +410,14 @@ export function QuickQuoteModal({
                   maxLength={120}
                   value={buyerEmail}
                   onChange={(e) => setBuyerEmail(e.target.value)}
-                  placeholder="buyer@domain.com"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  placeholder="buyer@company.co.uk"
+                  className="auzio-input"
                 />
+                <FieldError message={fieldErrors.buyerEmail} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Phone / WhatsApp *
+                <label className="block text-xs font-medium text-[#111827] mb-1">
+                  Phone / WhatsApp (with country code) *
                 </label>
                 <input
                   type="tel"
@@ -399,12 +425,13 @@ export function QuickQuoteModal({
                   maxLength={40}
                   value={buyerPhone}
                   onChange={(e) => setBuyerPhone(e.target.value)}
-                  placeholder="+254 712 345 678"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  placeholder="+44 7700 900000"
+                  className="auzio-input"
                 />
+                <FieldError message={fieldErrors.buyerPhone} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-[#111827] mb-1">
                   Destination Country *
                 </label>
                 <input
@@ -413,13 +440,14 @@ export function QuickQuoteModal({
                   maxLength={80}
                   value={buyerCountry}
                   onChange={(e) => setBuyerCountry(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                  className="auzio-input"
                 />
+                <FieldError message={fieldErrors.buyerCountry} />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-[#111827] mb-1">
                 Shipping Notes or Questions (Optional)
               </label>
               <textarea
@@ -427,30 +455,22 @@ export function QuickQuoteModal({
                 maxLength={1000}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Preferred sailing window, consignee company name, or inspection questions..."
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
+                placeholder="Preferred sailing window, consignee name, or inspection questions..."
+                className="auzio-input"
               />
             </div>
 
             {error && (
-              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <p className="text-xs text-[#DC2626] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                 {error}
               </p>
             )}
 
             <div className="pt-2 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
-              >
+              <button type="button" onClick={onClose} className="auzio-btn-secondary">
                 Cancel
               </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] disabled:opacity-60 cursor-pointer"
-              >
+              <button type="submit" disabled={submitting} className="auzio-btn-primary">
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                 {inquiryType === 'reservation' ? 'Submit 48h Reservation' : 'Submit CIF Inquiry'}
               </button>

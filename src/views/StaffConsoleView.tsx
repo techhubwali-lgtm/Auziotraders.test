@@ -7,13 +7,12 @@ import {
   Briefcase,
   Car,
   CheckCircle2,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
+  Copy,
   CreditCard,
   Edit3,
-  ExternalLink,
-  Eye,
-  EyeOff,
   FileBarChart2,
   FileText,
   Gavel,
@@ -23,19 +22,16 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  Moon,
   Package,
   Plus,
   Radio,
   Search,
-  Send,
   Settings,
   Shield,
   ShieldCheck,
   Ship,
-  Sun,
-  Trash2,
   TrendingUp,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -48,30 +44,62 @@ import { AdminSettingsPanel } from '../components/admin/AdminSettingsPanel';
 import { AiAutomationPanel } from '../components/admin/AiAutomationPanel';
 import { ApiIntegrationsPanel } from '../components/admin/ApiIntegrationsPanel';
 import { CrmSalesPanel } from '../components/admin/CrmSalesPanel';
+import { DocumentVaultPanel } from '../components/admin/DocumentVaultPanel';
 import { ExecutiveDashboardPanel } from '../components/admin/ExecutiveDashboardPanel';
 import { HrManagementPanel } from '../components/admin/HrManagementPanel';
-import { ReportsTasksHubPanel } from '../components/admin/ReportsTasksHubPanel';
+import { LogisticsContainerPanel } from '../components/admin/LogisticsContainerPanel';
+import { OrdersManagerPanel } from '../components/admin/OrdersManagerPanel';
+import { ReportsPanel } from '../components/admin/ReportsPanel';
+import { SalesRepDashboardPanel } from '../components/admin/SalesRepDashboardPanel';
+import { TasksPanel } from '../components/admin/TasksPanel';
+import { TeamMessagesPanel } from '../components/admin/TeamMessagesPanel';
 import { UsersPermissionsPanel } from '../components/admin/UsersPermissionsPanel';
+import { EmptyState, PaginationBar, StatusBadge } from '../components/ui/DesignSystem';
 import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import {
-  canViewCompanyProfit,
+  canRunBackups,
+  canViewCostAndMargin,
+  canViewHrSalaries,
   hasModulePermission,
+  isManagerPlusRole,
+  isOwnerRole,
   isStaffRole,
   ROLE_METADATA,
 } from '../data/permissions';
+import { formatMoney, getPortById, TRADE_MILESTONE_META } from '../data/ports';
+import { saveVehicle } from '../services/firestoreService';
 import {
-  formatMoney,
-  getPortById,
-  TRADE_MILESTONE_META,
-  TRADE_MILESTONE_ORDER,
-} from '../data/ports';
+  createConnectedExportOrder,
+  decideVehicleReservation,
+  exportFullOwnerBackupJson,
+  generateNextStockCode,
+  requestVehicleReservation,
+  subscribeBankingSettings,
+  subscribeCmsVersions,
+  subscribeContainers,
+  subscribeHrAttendance,
+  subscribeHrPrivate,
+  subscribeKycSubmissions,
+  subscribePayrollRuns,
+  subscribeSalesPreviousWork,
+  subscribeVehicleInternalCosts,
+} from '../services/enterpriseService';
+import {
+  calculateUkLandedEstimate,
+  formatUsdInCurrency,
+  getDaysInStock,
+  parseCsvText,
+} from '../utils/formatters';
 import type {
   AccountStatus,
   AdminModuleKey,
   AisServiceStatusResponse,
   ApiIntegrationConfig,
   AuditLogEntry,
+  BankingSettingsDoc,
+  CmsVersionRecord,
   CompanySettings,
+  ContainerShipment,
   CurrencyCode,
   CustomerTestimonial,
   DesignationLevel,
@@ -81,9 +109,13 @@ import type {
   ExportOrder,
   FinanceRecord,
   FinanceRecordStatus,
+  HrAttendanceRecord,
   HrEmployee,
   HrLeaveRequest,
+  HrPayrollRun,
+  HrPrivateRecord,
   Inquiry,
+  KycSubmission,
   LandingPageContent,
   LiveExchangeRateState,
   OrderMessage,
@@ -92,6 +124,7 @@ import type {
   Quotation,
   RegisteredVessel,
   RolePermissionsMap,
+  SalesPreviousWork,
   SalesTarget,
   SourcingOption,
   SourcingRequest,
@@ -103,6 +136,7 @@ import type {
   UserProfile,
   UserRole,
   Vehicle,
+  VehicleInternalCost,
 } from '../types/portal';
 
 type ConsoleSection =
@@ -113,17 +147,28 @@ type ConsoleSection =
   | 'auctions'
   | 'orders'
   | 'logistics'
-  | 'accounts'
-  | 'hr'
   | 'documents'
+  | 'accounts'
   | 'reports'
+  | 'hr'
+  | 'tasks'
+  | 'messages'
   | 'cms'
   | 'ai'
   | 'users'
   | 'integrations'
   | 'settings';
 
-const THEME_STORAGE_KEY = 'auzio_admin_theme';
+interface SystemHealthResponse {
+  ok: boolean;
+  overall: 'online' | 'degraded' | 'offline';
+  services?: {
+    exchangeRates?: { ok: boolean };
+    aisStream?: { ok: boolean; state?: string; stoppedAfterFailures?: boolean };
+    jpDirectDealers?: { ok: boolean; cachedCount?: number };
+    geminiAi?: { ok: boolean };
+  };
+}
 
 interface StaffConsoleViewProps {
   role: UserRole;
@@ -311,6 +356,8 @@ interface StaffConsoleViewProps {
   onSignOut: () => void;
 }
 
+const INV_PAGE_SIZE = 25;
+
 export function StaffConsoleView(props: StaffConsoleViewProps) {
   const {
     role,
@@ -354,28 +401,14 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     onCreateQuotation,
     onConvertQuoteToOrder,
     onPlaceAuctionBid,
-    onUpdateOrderLogistics,
-    onPostOrderMessage,
     onArchiveVehicle,
-    onDeleteVehicle,
-    onCreateDocument,
-    onToggleDocVisibility,
-    onDeleteDocument,
     onUpdateUserRole,
     onCreateStaffInvitation,
     onRevokeStaffInvitation,
-    onCreateFinanceRecord,
     onUpdateFinanceStatus,
-    onDeleteFinanceRecord,
-    onSaveHrEmployee,
-    onDeleteHrEmployee,
-    onCreateHrLeave,
     onReviewHrLeave,
     onCreateTeamTask,
-    onUpdateTeamTaskStatus,
     onUpdateTeamTaskDetails,
-    onDeleteTeamTask,
-    onPostTeamMessage,
     onSaveSalesTarget,
     onDeleteSalesTarget,
     onSaveLandingContent,
@@ -383,8 +416,6 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     onDeleteTestimonial,
     onSaveSettings,
     onSaveBankingDetails,
-    onSeedDatabase,
-    onClearSampleData,
     onNotify,
     onOpenStaffLogin,
     onExitConsole,
@@ -392,8 +423,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   } = props;
 
   const isAuthorizedStaff = isStaffRole(role);
-  const can = (mod: AdminModuleKey, action: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export') =>
-    hasModulePermission(role, staffProfile, mod, action);
+  const can = (
+    mod: AdminModuleKey,
+    action: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export'
+  ) => hasModulePermission(role, staffProfile, mod, action);
 
   const fxRates = liveFx.ok ? liveFx.rates : settings.exchangeRates;
   const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
@@ -402,19 +435,12 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   const [activeSection, setActiveSection] = useState<ConsoleSection>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
-    } catch {
-      return false;
-    }
-  });
   const [universalSearch, setUniversalSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
-  const [nowClock, setNowClock] = useState(() => new Date());
+  const [systemHealth, setSystemHealth] = useState<SystemHealthResponse | null>(null);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(`auzio_read_notif_${staffProfile?.uid || 'staff'}`);
@@ -424,10 +450,92 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     }
   });
 
+  // Enterprise Firestore Subscriptions (role-gated)
+  const [containers, setContainers] = useState<ContainerShipment[]>([]);
+  const [vehicleInternalCosts, setVehicleInternalCosts] = useState<
+    Record<string, VehicleInternalCost>
+  >({});
+  const [hrPrivateMap, setHrPrivateMap] = useState<Record<string, HrPrivateRecord>>({});
+  const [hrAttendance, setHrAttendance] = useState<HrAttendanceRecord[]>([]);
+  const [payrollRuns, setPayrollRuns] = useState<HrPayrollRun[]>([]);
+  const [kycSubmissions, setKycSubmissions] = useState<KycSubmission[]>([]);
+  const [cmsVersions, setCmsVersions] = useState<CmsVersionRecord[]>([]);
+  const [bankingSettings, setBankingSettings] = useState<BankingSettingsDoc | null>(null);
+  const [salesPreviousWork, setSalesPreviousWork] = useState<SalesPreviousWork[]>([]);
+
   useEffect(() => {
-    const t = setInterval(() => setNowClock(new Date()), 30000);
-    return () => clearInterval(t);
-  }, []);
+    if (!isAuthorizedStaff) return;
+    const unsubs: Array<() => void> = [];
+
+    if (can('logistics', 'view') || can('orders', 'view') || can('reports', 'view')) {
+      unsubs.push(subscribeContainers(true, setContainers));
+    }
+    if (canViewCostAndMargin(role)) {
+      unsubs.push(subscribeVehicleInternalCosts(true, setVehicleInternalCosts));
+    }
+    if (canViewHrSalaries(role)) {
+      unsubs.push(subscribeHrPrivate(true, setHrPrivateMap));
+      unsubs.push(subscribePayrollRuns(true, setPayrollRuns));
+    }
+    if (can('hr', 'view')) {
+      const scopeUid =
+        role === 'sales' ||
+        role === 'team_lead' ||
+        role === 'operations' ||
+        role === 'accounts' ||
+        role === 'marketing'
+          ? staffProfile?.uid
+          : undefined;
+      unsubs.push(subscribeHrAttendance(true, setHrAttendance, scopeUid));
+    }
+    if (isManagerPlusRole(role) || role === 'accounts') {
+      unsubs.push(subscribeKycSubmissions(true, setKycSubmissions));
+    }
+    if (can('cms', 'view')) {
+      unsubs.push(subscribeCmsVersions(true, setCmsVersions));
+    }
+    if (can('banking', 'view') || isOwnerRole(role)) {
+      unsubs.push(subscribeBankingSettings(true, setBankingSettings));
+    }
+    if (role === 'sales' || role === 'team_lead' || isManagerPlusRole(role) || role === 'hr') {
+      unsubs.push(
+        subscribeSalesPreviousWork(
+          {
+            enabled: true,
+            repUid: staffProfile?.uid,
+            canViewAll: isManagerPlusRole(role) || role === 'hr',
+          },
+          setSalesPreviousWork
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [isAuthorizedStaff, role, staffProfile?.uid]);
+
+  // Real System Health Polling (/api/health/systems) — restricted away from sales rep view
+  useEffect(() => {
+    if (!isAuthorizedStaff || role === 'sales') return;
+    let active = true;
+    const fetchHealth = async () => {
+      try {
+        const res = await fetch('/api/health/systems');
+        if (!res.ok) return;
+        const data = (await res.json()) as SystemHealthResponse;
+        if (active) setSystemHealth(data);
+      } catch {
+        if (active) setSystemHealth({ ok: false, overall: 'offline' });
+      }
+    };
+    void fetchHealth();
+    const timer = setInterval(() => void fetchHealth(), 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isAuthorizedStaff, role]);
 
   useEffect(() => {
     try {
@@ -440,7 +548,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     }
   }, [readNotificationIds, staffProfile?.uid]);
 
-  // AI prefill state (when triggered from Dashboard or CRM)
+  // AI prefill state
   const [aiPreset, setAiPreset] = useState<{
     tool: 'daily_report' | 'sales_followup' | 'document_extract' | 'business_chat';
     prompt: string;
@@ -449,31 +557,19 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     prompt: '',
   });
 
-  // Sync Tailwind v4 dark class on <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, darkMode ? 'dark' : 'light');
-    } catch {
-      // ignore
-    }
-    return () => {
-      root.classList.remove('dark');
-    };
-  }, [darkMode]);
-
   // Inventory State
   const [invSearch, setInvSearch] = useState('');
-  const [invStatusFilter, setInvStatusFilter] = useState<'ALL' | 'available' | 'reserved' | 'sold' | 'archived'>('ALL');
+  const [invStatusFilter, setInvStatusFilter] = useState<
+    'ALL' | 'available' | 'reserved' | 'sold' | 'archived'
+  >('ALL');
+  const [invMakeFilter, setInvMakeFilter] = useState('ALL');
+  const [invSteeringFilter, setInvSteeringFilter] = useState('ALL');
+  const [invPortFilter, setInvPortFilter] = useState('ALL');
+  const [invPage, setInvPage] = useState(1);
   const [vehicleModalOpen, setVehicleModalOpen] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [isImportMode, setIsImportMode] = useState(false);
-  const [confirmDeleteVehId, setConfirmDeleteVehId] = useState<string | null>(null);
+  const [importingCsv, setImportingCsv] = useState(false);
 
   // Auctions & Sourcing State
   const [auctionSubTab, setAuctionSubTab] = useState<'import' | 'sourcing' | 'bidding'>('sourcing');
@@ -486,159 +582,136 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   const [optFob, setOptFob] = useState(19500);
   const [optNotes, setOptNotes] = useState('');
   const [bidOrderId, setBidOrderId] = useState(orders[0]?.id || '');
-  const [bidAmountUsd, setBidAmountUsd] = useState(25000);
+  const [bidAmountUsd, setBidAmountUsd] = useState(18000);
   const [bidGuardResult, setBidGuardResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [processingAuctionOutcome, setProcessingAuctionOutcome] = useState(false);
 
-  // Orders & Logistics State
-  const [selectedOrderId, setSelectedOrderId] = useState(orders[0]?.id || '');
-  const selectedOrder = useMemo(
-    () => orders.find((o) => o.id === selectedOrderId) || orders[0] || null,
-    [orders, selectedOrderId]
-  );
-  const [editMilestone, setEditMilestone] = useState<TradeOrderMilestone>(
-    selectedOrder?.milestone || 'shipment_booked'
-  );
-  const [editVessel, setEditVessel] = useState(selectedOrder?.vesselName || '');
-  const [editVoyage, setEditVoyage] = useState(selectedOrder?.voyageNumber || '');
-  const [editBl, setEditBl] = useState(selectedOrder?.blNumber || '');
-  const [editEtd, setEditEtd] = useState(selectedOrder?.etdDate || '');
-  const [editEta, setEditEta] = useState(selectedOrder?.etaDate || '');
-  const [editEstimate, setEditEstimate] = useState(selectedOrder?.scheduleIsEstimate ?? true);
-  const [staffMsgBody, setStaffMsgBody] = useState('');
-  const [staffMsgInternal, setStaffMsgInternal] = useState(true);
-
-  const selectOrderForEdit = (ord: ExportOrder) => {
-    setSelectedOrderId(ord.id);
-    setEditMilestone(ord.milestone);
-    setEditVessel(ord.vesselName);
-    setEditVoyage(ord.voyageNumber);
-    setEditBl(ord.blNumber);
-    setEditEtd(ord.etdDate);
-    setEditEta(ord.etaDate);
-    setEditEstimate(ord.scheduleIsEstimate);
-  };
-
-  // Document Vault State
-  const [docOrderId, setDocOrderId] = useState(orders[0]?.id || '');
-  const [docTitle, setDocTitle] = useState('');
-  const [docType, setDocType] = useState<ExportDocType>('bill_of_lading');
-  const [docFileName, setDocFileName] = useState('');
-  const [docUrl, setDocUrl] = useState('');
-  const [docVisible, setDocVisible] = useState(true);
-  const [docNotes, setDocNotes] = useState('');
-
-  // Full JSON Database Backup Downloader
-  const handleDownloadFullBackup = () => {
-    const snapshot = {
-      exportedAt: new Date().toISOString(),
-      company: settings.companyName,
-      counts: {
-        vehicles: vehicles.length,
-        users: users.length,
-        sourcingRequests: sourcingRequests.length,
-        quotations: quotations.length,
-        orders: orders.length,
-        inquiries: inquiries.length,
-        documents: documents.length,
-        financeRecords: financeRecords.length,
-        hrEmployees: hrEmployees.length,
-        hrLeaveRequests: hrLeaveRequests.length,
-        teamTasks: teamTasks.length,
-        salesTargets: salesTargets.length,
-      },
-      data: {
-        vehicles,
-        users,
-        sourcingRequests,
-        quotations,
-        orders,
-        inquiries,
-        documents,
-        financeRecords,
-        hrEmployees,
-        hrLeaveRequests,
-        teamTasks,
-        salesTargets,
-        companySettings: {
-          companyName: settings.companyName,
-          tagline: settings.tagline,
-          officeAddress: settings.officeAddress,
-          supportEmail: settings.supportEmail,
-          whatsappPhone: settings.whatsappPhone,
-          invoiceValidityDays: settings.invoiceValidityDays,
-        },
-      },
-    };
-    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `auzio-traders-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify('Full database JSON backup downloaded');
-  };
-
-  // Sidebar Navigation Definition
-  const navItems = useMemo(() => {
-    const all: Array<{
-      id: ConsoleSection;
-      label: string;
-      icon: typeof LayoutDashboard;
-      moduleKey: AdminModuleKey;
-      badge?: number;
+  // Grouped Sidebar Navigation
+  const navGroups = useMemo(() => {
+    const rawGroups: Array<{
+      group: string;
+      items: Array<{
+        id: ConsoleSection;
+        label: string;
+        icon: typeof LayoutDashboard;
+        moduleKey: AdminModuleKey;
+        badge?: number;
+      }>;
     }> = [
-      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, moduleKey: 'dashboard' },
       {
-        id: 'crm',
-        label: 'CRM & Leads',
-        icon: Users,
-        moduleKey: 'crm',
-        badge: inquiries.filter((i) => i.status === 'received').length || undefined,
+        group: 'Sales',
+        items: [
+          { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, moduleKey: 'dashboard' },
+          {
+            id: 'crm',
+            label: 'CRM & Leads',
+            icon: Users,
+            moduleKey: 'crm',
+            badge: inquiries.filter((i) => !i.archived && i.status === 'received').length || undefined,
+          },
+          { id: 'sales', label: 'Sales', icon: TrendingUp, moduleKey: 'sales' },
+          { id: 'inventory', label: 'Inventory', icon: Car, moduleKey: 'inventory' },
+          {
+            id: 'auctions',
+            label: 'Auctions',
+            icon: Gavel,
+            moduleKey: 'auctions',
+            badge: sourcingRequests.filter((r) => r.status === 'new').length || undefined,
+          },
+        ],
       },
-      { id: 'sales', label: 'Sales', icon: TrendingUp, moduleKey: 'sales' },
-      { id: 'inventory', label: 'Inventory', icon: Car, moduleKey: 'inventory' },
       {
-        id: 'auctions',
-        label: 'Auctions',
-        icon: Gavel,
-        moduleKey: 'auctions',
-        badge: sourcingRequests.filter((r) => r.status === 'new').length || undefined,
+        group: 'Operations',
+        items: [
+          { id: 'orders', label: 'Orders', icon: Package, moduleKey: 'orders' },
+          { id: 'logistics', label: 'Logistics', icon: Ship, moduleKey: 'logistics' },
+          { id: 'documents', label: 'Documents', icon: FileText, moduleKey: 'documents' },
+        ],
       },
-      { id: 'orders', label: 'Orders', icon: Package, moduleKey: 'orders' },
-      { id: 'logistics', label: 'Logistics', icon: Ship, moduleKey: 'logistics' },
-      { id: 'accounts', label: 'Accounts', icon: CreditCard, moduleKey: 'accounts' },
       {
-        id: 'hr',
-        label: 'Human Resources',
-        icon: Briefcase,
-        moduleKey: 'hr',
-        badge: hrLeaveRequests.filter((l) => l.status === 'pending').length || undefined,
+        group: 'Finance',
+        items: [
+          { id: 'accounts', label: 'Accounts', icon: CreditCard, moduleKey: 'accounts' },
+          { id: 'reports', label: 'Reports', icon: FileBarChart2, moduleKey: 'reports' },
+        ],
       },
-      { id: 'documents', label: 'Documents', icon: FileText, moduleKey: 'documents' },
-      { id: 'reports', label: 'Reports', icon: FileBarChart2, moduleKey: 'reports' },
-      { id: 'cms', label: 'Website CMS', icon: Globe, moduleKey: 'cms' },
-      { id: 'ai', label: 'AI Assistant', icon: Bot, moduleKey: 'ai' },
-      { id: 'users', label: 'Users & Roles', icon: Shield, moduleKey: 'users' },
-      { id: 'integrations', label: 'API Integrations', icon: Radio, moduleKey: 'settings' },
-      { id: 'settings', label: 'Settings', icon: Settings, moduleKey: 'settings' },
+      {
+        group: 'Team',
+        items: [
+          {
+            id: 'hr',
+            label: 'Human Resources',
+            icon: Briefcase,
+            moduleKey: 'hr',
+            badge: hrLeaveRequests.filter((l) => l.status === 'pending').length || undefined,
+          },
+          {
+            id: 'tasks',
+            label: 'Tasks',
+            icon: CheckSquare,
+            moduleKey: 'tasks',
+            badge:
+              teamTasks.filter((t) => !t.archived && t.status !== 'done').length || undefined,
+          },
+          { id: 'messages', label: 'Messages', icon: MessageSquare, moduleKey: 'messages' },
+        ],
+      },
+      {
+        group: 'Admin',
+        items: [
+          { id: 'cms', label: 'Website CMS', icon: Globe, moduleKey: 'cms' },
+          { id: 'ai', label: 'AI Assistant', icon: Bot, moduleKey: 'ai' },
+          { id: 'users', label: 'Users & Roles', icon: Shield, moduleKey: 'users' },
+          {
+            id: 'integrations',
+            label: 'API Integrations',
+            icon: Radio,
+            moduleKey: 'api_integrations',
+          },
+          { id: 'settings', label: 'Settings', icon: Settings, moduleKey: 'settings' },
+        ],
+      },
     ];
-    return all.filter((item) => {
-      if (item.id === 'integrations') {
-        return (
-          can('settings', 'view') ||
-          can('logistics', 'edit') ||
-          role === 'accounts' ||
-          role === 'it' ||
-          role === 'management' ||
-          role === 'admin'
-        );
-      }
-      return can(item.moduleKey, 'view');
-    });
-  }, [role, staffProfile, inquiries, sourcingRequests, hrLeaveRequests]);
 
-  // Universal Search Results across all modules
+    return rawGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((item) => {
+          if (item.id === 'integrations') {
+            return can('api_integrations', 'view') || can('settings', 'view');
+          }
+          return can(item.moduleKey, 'view');
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [role, staffProfile, inquiries, sourcingRequests, hrLeaveRequests, teamTasks]);
+
+  const flatNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
+
+  // Strict RBAC Section Guard (prevents reaching unauthorized tabs via state or URL hash)
+  useEffect(() => {
+    if (!isAuthorizedStaff || flatNavItems.length === 0) return;
+    const allowedIds = new Set(flatNavItems.map((i) => i.id));
+    if (!allowedIds.has(activeSection)) {
+      setActiveSection(flatNavItems[0].id);
+      onNotify('Access restricted: redirected to your authorized workspace.');
+    }
+  }, [activeSection, flatNavItems, isAuthorizedStaff]);
+
+  const handleDownloadFullBackup = async () => {
+    if (!canRunBackups(role)) {
+      onNotify('Only the Owner can run database backups.');
+      return;
+    }
+    try {
+      await exportFullOwnerBackupJson(role, staffProfile?.displayName || 'Owner');
+      onNotify('Full JSON backup downloaded and permanently logged to Audit Trail.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Backup export failed.');
+    }
+  };
+
+  // Universal Search Results across authorized modules
   const universalResults = useMemo(() => {
     const q = universalSearch.trim().toLowerCase();
     if (q.length < 2) return [];
@@ -666,7 +739,6 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             title: `${o.orderNumber} — ${o.vehicleTitle}`,
             subtitle: `${o.customerCompany} · ${TRADE_MILESTONE_META[o.milestone]?.shortLabel}`,
             section: 'orders',
-            onSelect: () => selectOrderForEdit(o),
           });
         }
       }
@@ -693,21 +765,6 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     }
 
     if (can('crm', 'view')) {
-      for (const u of users) {
-        if (
-          u.displayName.toLowerCase().includes(q) ||
-          u.companyName.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q)
-        ) {
-          results.push({
-            id: `usr-${u.uid}`,
-            category: 'Contact',
-            title: u.companyName || u.displayName,
-            subtitle: `${u.email} · ${ROLE_METADATA[u.role]?.label || u.role}`,
-            section: ROLE_METADATA[u.role]?.isStaff && can('users', 'view') ? 'users' : 'crm',
-          });
-        }
-      }
       for (const inq of inquiries) {
         if (
           inq.buyerName.toLowerCase().includes(q) ||
@@ -742,28 +799,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       }
     }
 
-    if (can('hr', 'view')) {
-      for (const emp of hrEmployees) {
-        if (
-          emp.fullName.toLowerCase().includes(q) ||
-          emp.employeeCode.toLowerCase().includes(q) ||
-          emp.department.toLowerCase().includes(q)
-        ) {
-          results.push({
-            id: `emp-${emp.id}`,
-            category: 'Employee',
-            title: `${emp.fullName} (${emp.employeeCode})`,
-            subtitle: `${emp.jobTitle} · ${emp.department}`,
-            section: 'hr',
-          });
-        }
-      }
-    }
-
     return results.slice(0, 10);
-  }, [universalSearch, orders, vehicles, users, inquiries, financeRecords, hrEmployees, role, staffProfile]);
+  }, [universalSearch, orders, vehicles, inquiries, financeRecords, role, staffProfile]);
 
-  // Real-Time Permission-Scoped Notification Center
+  // Scoped Notifications
   const notifications = useMemo(() => {
     const list: Array<{
       id: string;
@@ -774,74 +813,48 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       urgent?: boolean;
     }> = [];
 
-    const unverifiedBuyers = users.filter(
-      (u) => (u.role === 'customer' || u.role === 'dealer') && !u.verified
-    );
-    if (unverifiedBuyers.length > 0 && can('users', 'view')) {
+    const pendingReservations = vehicles.filter((v) => v.reservationStatus === 'pending');
+    if (pendingReservations.length > 0 && isManagerPlusRole(role)) {
       list.push({
-        id: `n-kyc-${unverifiedBuyers.length}`,
-        category: 'Registrations',
-        title: `${unverifiedBuyers.length} buyer account${unverifiedBuyers.length === 1 ? '' : 's'} awaiting verification`,
-        detail: 'Review KYC details in Approvals Center or Users & Roles.',
-        section: 'dashboard',
+        id: `n-res-${pendingReservations.length}`,
+        category: 'Inventory',
+        title: `${pendingReservations.length} vehicle reservation request(s)`,
+        detail: 'Review and approve or decline rep reservation requests in Inventory.',
+        section: 'inventory',
       });
     }
 
-    const newLeads = inquiries.filter((i) => i.status === 'received');
-    if (newLeads.length > 0 && can('crm', 'view')) {
+    const pendingKyc = kycSubmissions.filter((k) => k.status === 'pending' || k.status === 'under_review');
+    if (pendingKyc.length > 0 && (isManagerPlusRole(role) || role === 'accounts')) {
       list.push({
-        id: `n-leads-${newLeads.length}`,
-        category: 'CRM & Leads',
-        title: `${newLeads.length} new buyer inquir${newLeads.length === 1 ? 'y' : 'ies'}`,
-        detail: 'Waiting for sales follow-up and CIF confirmation.',
+        id: `n-kyc-${pendingKyc.length}`,
+        category: 'KYC Review',
+        title: `${pendingKyc.length} customer KYC submission(s) pending`,
+        detail: 'Review dealer ID & company registration in CRM → KYC Review.',
         section: 'crm',
       });
     }
 
-    const newSourcing = sourcingRequests.filter((r) => r.status === 'new');
-    if (newSourcing.length > 0 && can('auctions', 'view')) {
+    const newLeads = inquiries.filter((i) => !i.archived && i.status === 'received');
+    if (newLeads.length > 0 && can('crm', 'view')) {
       list.push({
-        id: `n-sourcing-${newSourcing.length}`,
-        category: 'Auctions',
-        title: `${newSourcing.length} open auction sourcing request${newSourcing.length === 1 ? '' : 's'}`,
-        detail: 'Attach shortlisted Japanese auction lots & translated notes.',
-        section: 'auctions',
+        id: `n-leads-${newLeads.length}`,
+        category: 'CRM & Leads',
+        title: `${newLeads.length} new buyer inquiry(s)`,
+        detail: 'Follow up and issue CIF / UK landed quotations.',
+        section: 'crm',
       });
     }
 
-    const approvedQuotes = quotations.filter((q) => q.status === 'approved');
-    if (approvedQuotes.length > 0 && can('sales', 'view')) {
-      list.push({
-        id: `n-quotes-${approvedQuotes.length}`,
-        category: 'Sales & Orders',
-        title: `${approvedQuotes.length} customer-approved quotation${approvedQuotes.length === 1 ? '' : 's'}`,
-        detail: 'Ready to convert into active Export Orders.',
-        section: 'sales',
-      });
-    }
-
-    const overdueFin = financeRecords.filter((f) => f.status === 'overdue');
+    const overdueFin = financeRecords.filter((f) => !f.archived && f.status === 'overdue');
     if (overdueFin.length > 0 && can('accounts', 'view')) {
       list.push({
         id: `n-overdue-${overdueFin.length}`,
-        category: 'Finance Alert',
-        title: `${overdueFin.length} overdue invoice${overdueFin.length === 1 ? '' : 's'}`,
-        detail: 'Follow up with buyer for TT remittance confirmation.',
+        category: 'Accounts',
+        title: `${overdueFin.length} overdue invoice(s)`,
+        detail: 'Review 30/60/90 aging in Accounts.',
         section: 'accounts',
         urgent: true,
-      });
-    }
-
-    const pendingPayments = financeRecords.filter(
-      (f) => f.type === 'payment' && f.status === 'pending'
-    );
-    if (pendingPayments.length > 0 && can('accounts', 'view')) {
-      list.push({
-        id: `n-pay-${pendingPayments.length}`,
-        category: 'Payments',
-        title: `${pendingPayments.length} pending payment verification${pendingPayments.length === 1 ? '' : 's'}`,
-        detail: 'Confirm bank wire receipt and mark reconciled.',
-        section: 'accounts',
       });
     }
 
@@ -849,68 +862,257 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     if (pendingLeaves.length > 0 && can('hr', 'view')) {
       list.push({
         id: `n-leaves-${pendingLeaves.length}`,
-        category: 'HR & Leave',
-        title: `${pendingLeaves.length} pending HR leave request${pendingLeaves.length === 1 ? '' : 's'}`,
-        detail: 'Awaiting manager approval or rejection.',
+        category: 'Human Resources',
+        title: `${pendingLeaves.length} pending leave request(s)`,
+        detail: 'Review in Human Resources → Leave.',
         section: 'hr',
       });
     }
 
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const delayedOrders = orders.filter(
-      (o) => o.etaDate && o.etaDate < todayIso && !['arrived_port', 'completed'].includes(o.milestone)
-    );
-    if (delayedOrders.length > 0 && can('logistics', 'view')) {
+    if (systemHealth?.services?.aisStream?.stoppedAfterFailures && can('api_integrations', 'view')) {
       list.push({
-        id: `n-delay-${delayedOrders.length}`,
-        category: 'Logistics',
-        title: `${delayedOrders.length} shipment${delayedOrders.length === 1 ? '' : 's'} past ETA`,
-        detail: 'Verify live vessel AIS status and notify consignee.',
-        section: 'logistics',
+        id: 'n-ais-stopped',
+        category: 'System Health',
+        title: 'AISStream paused after 5 consecutive failures',
+        detail: 'Check AISSTREAM_API_KEY and retry in API Integrations.',
+        section: 'integrations',
         urgent: true,
       });
     }
 
-    const pendingReviews = testimonials.filter((t) => !t.approved);
-    if (pendingReviews.length > 0 && can('cms', 'view')) {
-      list.push({
-        id: `n-cms-${pendingReviews.length}`,
-        category: 'Website CMS',
-        title: `${pendingReviews.length} customer review${pendingReviews.length === 1 ? '' : 's'} pending approval`,
-        detail: 'Publish verified buyer testimonials to storefront.',
-        section: 'cms',
-      });
-    }
-
-    if ((integrationConfig.errorLogs || []).some((e) => e.level === 'error') && can('settings', 'view')) {
-      list.push({
-        id: `n-api-err-${(integrationConfig.errorLogs || []).length}`,
-        category: 'System Health',
-        title: 'API integration warning logged',
-        detail: 'Inspect ExchangeRate-API / AISStream logs in Integrations.',
-        section: 'integrations',
-      });
-    }
-
     return list;
-  }, [
-    users,
-    inquiries,
-    sourcingRequests,
-    quotations,
-    hrLeaveRequests,
-    financeRecords,
-    orders,
-    testimonials,
-    integrationConfig.errorLogs,
-    role,
-    staffProfile,
-  ]);
+  }, [vehicles, kycSubmissions, inquiries, financeRecords, hrLeaveRequests, systemHealth, role, staffProfile]);
 
   const unreadNotifications = useMemo(
     () => notifications.filter((n) => !readNotificationIds.includes(n.id)),
     [notifications, readNotificationIds]
   );
+
+  // Inventory counts & filtering
+  const invCounts = useMemo(() => {
+    return {
+      all: vehicles.length,
+      available: vehicles.filter((v) => !v.archived && v.status === 'available').length,
+      reserved: vehicles.filter((v) => !v.archived && v.status === 'reserved').length,
+      sold: vehicles.filter((v) => !v.archived && v.status === 'sold').length,
+      archived: vehicles.filter((v) => v.archived || v.status === 'archived').length,
+    };
+  }, [vehicles]);
+
+  const invMakes = useMemo(
+    () => Array.from(new Set(vehicles.map((v) => v.make).filter(Boolean))).sort(),
+    [vehicles]
+  );
+
+  const filteredVehicles = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    return vehicles.filter((v) => {
+      if (invStatusFilter === 'archived') {
+        if (!v.archived && v.status !== 'archived') return false;
+      } else if (invStatusFilter !== 'ALL') {
+        if (v.archived || v.status !== invStatusFilter) return false;
+      }
+      if (invMakeFilter !== 'ALL' && v.make !== invMakeFilter) return false;
+      if (invSteeringFilter !== 'ALL' && v.steering !== invSteeringFilter) return false;
+      if (invPortFilter !== 'ALL' && v.originPort !== invPortFilter) return false;
+      if (!q) return true;
+      return (
+        v.stockCode.toLowerCase().includes(q) ||
+        v.make.toLowerCase().includes(q) ||
+        v.model.toLowerCase().includes(q) ||
+        v.chassisCode.toLowerCase().includes(q)
+      );
+    });
+  }, [vehicles, invSearch, invStatusFilter, invMakeFilter, invSteeringFilter, invPortFilter]);
+
+  const pagedVehicles = useMemo(
+    () => filteredVehicles.slice((invPage - 1) * INV_PAGE_SIZE, invPage * INV_PAGE_SIZE),
+    [filteredVehicles, invPage]
+  );
+
+  const handleInventoryCsvImport = async (file: File | null) => {
+    if (!file) return;
+    setImportingCsv(true);
+    try {
+      const text = await file.text();
+      const rows = parseCsvText(text);
+      if (rows.length === 0) {
+        onNotify('CSV file has no vehicle rows.');
+        return;
+      }
+      let created = 0;
+      const workingVehicles = [...vehicles];
+      for (const row of rows) {
+        const make = (row.make || row.Make || '').trim();
+        const model = (row.model || row.Model || '').trim();
+        if (!make || !model) continue;
+        const stockCode = (row.stockCode || row.stock_code || '').trim() || generateNextStockCode(workingVehicles);
+        const year = Number(row.year || row.Year) || new Date().getFullYear() - 3;
+        const fobPriceUsd = Number(row.fobPriceUsd || row.price_usd || row.fob || 0) || 12000;
+        const mileageKm = Number(row.mileageKm || row.mileage || 0) || 45000;
+        const chassisCode = (row.chassisCode || row.chassis || 'TBD-000000').trim().toUpperCase();
+        await saveVehicle({
+          stockCode,
+          listingType: 'auzio_stock',
+          auctionDate: '',
+          status: 'available',
+          featured: false,
+          make,
+          model,
+          trim: (row.trim || '').trim(),
+          year,
+          bodyType: 'SUV',
+          mileageKm,
+          engineCc: Number(row.engineCc || 2000) || 2000,
+          fuelType: 'Petrol',
+          transmission: 'Automatic',
+          drivetrain: '4WD',
+          steering: 'RHD',
+          exteriorColor: (row.color || 'White').trim(),
+          chassisCode,
+          originPort: 'Yokohama',
+          volumeM3: 15,
+          fobPriceUsd,
+          sellingCurrency: 'GBP',
+          showOnWebsite: true,
+          images: [],
+          features: [],
+          auctionReport: {
+            auctionHouse: 'Direct Stock',
+            lotNumber: stockCode,
+            exteriorGrade: '4.5',
+            interiorGrade: 'A',
+            inspectionDate: new Date().toISOString().slice(0, 10),
+            inspectorNotes: '',
+            mechanicalStatus: {
+              engine: 'Good',
+              transmission: 'Good',
+              suspension: 'Good',
+              airConditioning: 'Good',
+              frame: 'Clean',
+            },
+            panelMarks: {},
+          },
+        });
+        workingVehicles.push({ stockCode } as Vehicle);
+        created += 1;
+      }
+      onNotify(`Imported ${created} vehicle(s) from CSV into Inventory.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'CSV import failed.');
+    } finally {
+      setImportingCsv(false);
+    }
+  };
+
+  const handleShareVehicleSpec = async (v: Vehicle) => {
+    const landed = calculateUkLandedEstimate({ carPriceUsd: v.fobPriceUsd, shippingUsd: 1450 });
+    const specText = [
+      `${settings.companyName || 'Auzio Traders'} — Vehicle Specification`,
+      `Stock #: ${v.stockCode}`,
+      `Vehicle: ${v.year} ${v.make} ${v.model} ${v.trim || ''}`.trim(),
+      `Chassis: ${v.chassisCode} | Mileage: ${v.mileageKm.toLocaleString()} km`,
+      `Engine: ${v.engineCc.toLocaleString()}cc | ${v.fuelType} | ${v.transmission} | ${v.steering}`,
+      `Grade: ${v.auctionReport?.exteriorGrade || '—'} / ${v.auctionReport?.interiorGrade || '—'}`,
+      `FOB Price: ${formatUsdInCurrency(v.fobPriceUsd, currency, fxRates)}`,
+      `UK Landed Estimate (incl. 10% duty + 20% VAT): ${formatUsdInCurrency(landed.totalLandedUsd, currency, fxRates)}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(specText);
+      onNotify(`Copied customer spec sheet for ${v.stockCode} (internal cost excluded).`);
+    } catch {
+      onNotify('Could not copy spec sheet to clipboard.');
+    }
+  };
+
+  const handleMarkAuctionWon = async (order: ExportOrder) => {
+    setProcessingAuctionOutcome(true);
+    try {
+      // 1. Auto-add won vehicle to Inventory as Reserved if not already present
+      const existingVeh = vehicles.find(
+        (v) => v.stockCode === order.vehicleStockCode || v.id === order.vehicleId
+      );
+      let linkedVehicleId = existingVeh?.id || '';
+      if (!existingVeh) {
+        const stockCode = order.vehicleStockCode || generateNextStockCode(vehicles);
+        linkedVehicleId = await saveVehicle({
+          stockCode,
+          listingType: 'auction_listing',
+          auctionDate: new Date().toISOString().slice(0, 10),
+          status: 'reserved',
+          featured: false,
+          make: order.vehicleTitle.split(' ')[1] || 'Japanese',
+          model: order.vehicleTitle.split(' ').slice(2).join(' ') || order.vehicleTitle,
+          trim: '',
+          year: Number(order.vehicleTitle.split(' ')[0]) || new Date().getFullYear() - 3,
+          bodyType: 'SUV',
+          mileageKm: 0,
+          engineCc: 2000,
+          fuelType: 'Petrol',
+          transmission: 'Automatic',
+          drivetrain: '4WD',
+          steering: 'RHD',
+          exteriorColor: 'TBC',
+          chassisCode: 'AUCTION-WON',
+          originPort: 'Yokohama',
+          volumeM3: 15,
+          fobPriceUsd: order.fobUsd || order.authorizedMaxBidUsd,
+          sellingCurrency: 'GBP',
+          showOnWebsite: false,
+          images: [],
+          features: [],
+          auctionReport: {
+            auctionHouse: 'Japan Auction',
+            lotNumber: stockCode,
+            exteriorGrade: '4.5',
+            interiorGrade: 'A',
+            inspectionDate: new Date().toISOString().slice(0, 10),
+            inspectorNotes: `Won for order ${order.orderNumber}`,
+            mechanicalStatus: {
+              engine: 'Pending Inspection',
+              transmission: 'Pending Inspection',
+              suspension: 'Pending Inspection',
+              airConditioning: 'Pending Inspection',
+              frame: 'Pending Inspection',
+            },
+            panelMarks: {},
+          },
+        });
+      }
+
+      // 2. Advance order to vehicle_purchased via logistics handler
+      await props.onUpdateOrderLogistics({
+        order,
+        milestone: 'vehicle_purchased',
+        vesselName: order.vesselName,
+        voyageNumber: order.voyageNumber,
+        blNumber: order.blNumber,
+        etdDate: order.etdDate,
+        etaDate: order.etaDate,
+        scheduleIsEstimate: order.scheduleIsEstimate,
+      });
+
+      onNotify(
+        `Auction WON recorded for ${order.orderNumber}. Vehicle ${linkedVehicleId ? 'reserved in Inventory' : 'linked'} and order advanced to Vehicle Purchased.`
+      );
+    } finally {
+      setProcessingAuctionOutcome(false);
+    }
+  };
+
+  const handleMarkAuctionLost = async (order: ExportOrder) => {
+    setProcessingAuctionOutcome(true);
+    try {
+      await props.onPostOrderMessage({
+        order,
+        body: `Auction Update: Lot ${order.vehicleStockCode} exceeded authorized max bid ceiling (${fmt(order.authorizedMaxBidUsd)}) and was marked Lost. We will shortlist alternative units for your review.`,
+        isInternalStaffOnly: false,
+      });
+      onNotify(`Auction marked Lost for ${order.orderNumber} and customer notified.`);
+    } finally {
+      setProcessingAuctionOutcome(false);
+    }
+  };
 
   const handleDashboardQuickAction = (actionId: string) => {
     setQuickMenuOpen(false);
@@ -969,47 +1171,24 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     }
   };
 
-  const filteredVehicles = useMemo(() => {
-    const q = invSearch.trim().toLowerCase();
-    return vehicles.filter((v) => {
-      if (invStatusFilter !== 'ALL' && v.status !== invStatusFilter) return false;
-      if (!q) return true;
-      return (
-        v.stockCode.toLowerCase().includes(q) ||
-        v.make.toLowerCase().includes(q) ||
-        v.model.toLowerCase().includes(q) ||
-        v.chassisCode.toLowerCase().includes(q)
-      );
-    });
-  }, [vehicles, invSearch, invStatusFilter]);
-
-  // Immediate Account Suspension Lockout
+  // Account Suspension Lockout
   if (staffProfile?.accountStatus === 'suspended') {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-red-200 rounded-2xl p-8 text-center space-y-5 shadow-sm">
-          <div className="w-12 h-12 rounded-xl bg-red-600 text-white flex items-center justify-center mx-auto">
+      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full auzio-card p-8 text-center space-y-5">
+          <div className="w-12 h-12 rounded-xl bg-[#DC2626] text-white flex items-center justify-center mx-auto">
             <AlertTriangle className="w-6 h-6" />
           </div>
-          <h1 className="text-xl font-bold text-slate-950">Account Access Suspended</h1>
-          <p className="text-sm text-slate-600">
-            Your Auzio Traders employee account has been suspended by Administration. All internal
-            dashboard and database permissions have been revoked.
+          <h1 className="text-[20px] font-bold text-[#111827]">Account Access Deactivated</h1>
+          <p className="text-[14px] text-[#6B7280]">
+            Your Auzio Traders staff account has been deactivated. All internal dashboard and database permissions have been revoked.
           </p>
           <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 rounded-lg hover:bg-slate-800 cursor-pointer"
-            >
+            <button type="button" onClick={onSignOut} className="auzio-btn-primary">
               <LogOut className="w-4 h-4" />
               Sign Out
             </button>
-            <button
-              type="button"
-              onClick={onExitConsole}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
-            >
+            <button type="button" onClick={onExitConsole} className="auzio-btn-secondary">
               Return to Website
             </button>
           </div>
@@ -1018,33 +1197,24 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     );
   }
 
-  // Restricted Fallback for non-staff visitors/customers
+  // Non-staff fallback
   if (!isAuthorizedStaff) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-5 shadow-sm">
-          <div className="w-12 h-12 rounded-xl bg-slate-950 text-red-400 flex items-center justify-center mx-auto">
-            <Lock className="w-6 h-6" />
+      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full auzio-card p-8 text-center space-y-5">
+          <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6 text-[#C8102E]" />
           </div>
-          <h1 className="text-xl font-bold text-slate-950">Auzio Traders Admin Console</h1>
-          <p className="text-sm text-slate-600">
-            This management system is restricted to authorized Auzio Traders team members. Please
-            sign in with your company account.
+          <h1 className="text-[20px] font-bold text-[#111827]">Auzio Traders Staff Console</h1>
+          <p className="text-[14px] text-[#6B7280]">
+            This workspace is restricted to authorized Auzio Traders team members. Please sign in with your staff account.
           </p>
           <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
-            <button
-              type="button"
-              onClick={onOpenStaffLogin}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 rounded-lg hover:bg-slate-800 cursor-pointer"
-            >
-              <Lock className="w-4 h-4 text-red-400" />
+            <button type="button" onClick={onOpenStaffLogin} className="auzio-btn-primary">
+              <Lock className="w-4 h-4" />
               Sign In
             </button>
-            <button
-              type="button"
-              onClick={onExitConsole}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
-            >
+            <button type="button" onClick={onExitConsole} className="auzio-btn-secondary">
               Return to Website
             </button>
           </div>
@@ -1053,48 +1223,41 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     );
   }
 
-  const activeNavMeta = navItems.find((n) => n.id === activeSection) || navItems[0];
-  const roleLabel =
-    role !== 'visitor' ? ROLE_METADATA[role]?.label || role : 'Staff';
+  const activeNavMeta = flatNavItems.find((n) => n.id === activeSection) || flatNavItems[0];
+  const roleLabel = role !== 'visitor' ? ROLE_METADATA[role]?.label || role : 'Staff';
+  const healthOverall = systemHealth?.overall || (props.isLiveFirestoreMode && liveFx.ok ? 'online' : 'degraded');
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Mobile Sidebar Backdrop */}
+    <div className="min-h-screen flex bg-[#F7F8FA] text-[#111827]">
       {mobileSidebarOpen && (
         <div
           onClick={() => setMobileSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-[#0B1B33]/60 backdrop-blur-xs lg:hidden"
         />
       )}
 
-      {/* Collapsible Vertical Sidebar */}
+      {/* Navy #0B1B33 Grouped Vertical Sidebar */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-slate-950 text-slate-200 border-r border-slate-800 transition-all duration-200 shrink-0 ${
-          sidebarCollapsed ? 'lg:w-[74px]' : 'lg:w-64'
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-[#0B1B33] text-slate-200 border-r border-white/10 transition-all duration-200 shrink-0 ${
+          sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'
         } w-64 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
-        {/* Brand Header */}
-        <div className="h-16 px-3.5 border-b border-red-600/30 bg-[#090b10] flex items-center justify-between gap-2 shrink-0">
+        {/* Uncut Brand Header */}
+        <div className="h-16 px-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className={`${
-                sidebarCollapsed ? 'h-9 w-11 px-1' : 'h-10 w-[84px] px-1.5'
-              } rounded-lg bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-xs`}
-            >
+            <div className="bg-white rounded-lg px-2 py-1 flex items-center justify-center shrink-0">
               <img
-                src={OFFICIAL_LOGO_URL}
-                alt="Auzio Traders"
-                className={`${
-                  sidebarCollapsed ? 'w-10' : 'w-[78px]'
-                } max-w-none h-auto object-contain`}
+                src={settings.logoUrl || OFFICIAL_LOGO_URL}
+                alt={settings.companyName || 'Auzio Traders'}
+                className={`${sidebarCollapsed ? 'h-7 w-8' : 'h-8 w-auto max-w-[120px]'} object-contain`}
               />
-            </span>
+            </div>
             {!sidebarCollapsed && (
               <div className="leading-tight truncate">
-                <div className="text-sm font-extrabold tracking-tight text-white truncate">
-                  <span className="text-[#ef4444]">AUZIO</span> TRADERS
+                <div className="text-[13px] font-bold text-white truncate">
+                  {settings.companyName || 'Auzio Traders'}
                 </div>
-                <div className="text-[11px] text-blue-200/70 truncate">Management System</div>
+                <div className="text-[11px] text-slate-400 truncate">Operations Console</div>
               </div>
             )}
           </div>
@@ -1109,64 +1272,68 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
-            className="hidden lg:flex p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="hidden lg:flex p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {sidebarCollapsed ? (
-              <ChevronRight className="w-4 h-4" />
-            ) : (
-              <ChevronLeft className="w-4 h-4" />
-            )}
+            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
         </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={sidebarCollapsed ? item.label : undefined}
-                onClick={() => {
-                  setActiveSection(item.id);
-                  setMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[#c8102e] text-white font-bold shadow-xs'
-                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </span>
-                {!sidebarCollapsed && item.badge ? (
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-bold font-mono rounded-md ${
-                      isActive ? 'bg-slate-950 text-red-400' : 'bg-[#c8102e]/20 text-red-400'
+        {/* Grouped Navigation */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+          {navGroups.map((grp) => (
+            <div key={grp.group} className="space-y-1">
+              {!sidebarCollapsed && (
+                <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {grp.group}
+                </div>
+              )}
+              {grp.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={sidebarCollapsed ? item.label : undefined}
+                    onClick={() => {
+                      setActiveSection(item.id);
+                      setMobileSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[14px] font-medium transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#C8102E] text-white font-semibold'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
-                    {item.badge}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && item.badge ? (
+                      <span
+                        className={`px-1.5 py-0.5 text-[11px] font-semibold rounded tabular-nums ${
+                          isActive ? 'bg-[#0B1B33]/70 text-white' : 'bg-[#C8102E]/25 text-red-200'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        {/* Sidebar Footer: User Profile & Exit */}
-        <div className="p-3 border-t border-slate-800 space-y-2 shrink-0">
+        {/* Sidebar Footer */}
+        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
           {!sidebarCollapsed && (
-            <div className="px-2 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
-              <div className="text-xs font-bold text-white truncate">
+            <div className="px-2.5 py-2 rounded-lg bg-white/5 border border-white/10">
+              <div className="text-[12px] font-semibold text-white truncate">
                 {staffProfile?.displayName || 'Team Member'}
               </div>
-              <div className="text-[11px] text-red-400 truncate">{roleLabel}</div>
+              <div className="text-[11px] text-slate-300 truncate">{roleLabel}</div>
             </div>
           )}
           <div className="flex items-center gap-1.5">
@@ -1174,7 +1341,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               type="button"
               onClick={onExitConsole}
               title="Return to Public Website"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-[12px] font-semibold text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               {!sidebarCollapsed && <span>Website</span>}
@@ -1184,7 +1351,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               onClick={onSignOut}
               title="Sign Out"
               aria-label="Sign Out"
-              className="p-2 text-slate-400 hover:text-red-400 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg cursor-pointer"
+              className="p-2 text-slate-300 hover:text-white bg-white/10 hover:bg-[#C8102E] rounded-lg cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -1192,49 +1359,52 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         </div>
       </aside>
 
-      {/* Main Workspace Area */}
+      {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
               aria-label="Open navigation"
-              className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="lg:hidden p-2 rounded-lg border border-[#E5E7EB] text-[#111827] cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                Auzio Traders Admin Console
-              </div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-950 dark:text-white leading-tight truncate">
-                {activeNavMeta?.label || 'Dashboard'}
+              <h1 className="text-[18px] font-bold text-[#111827] leading-tight truncate">
+                {role === 'sales' && activeSection === 'dashboard'
+                  ? 'Sales Representative Dashboard'
+                  : activeNavMeta?.label || 'Dashboard'}
               </h1>
             </div>
           </div>
 
-          {/* Universal Search Bar */}
+          {/* Universal Search */}
           <div className="relative flex-1 max-w-md hidden md:block">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={universalSearch}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
               onChange={(e) => setUniversalSearch(e.target.value)}
-              placeholder="Search orders, vehicles, customers, invoices, staff..."
-              className="w-full pl-10 pr-4 py-2 text-sm bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-[#1557c0]"
+              placeholder={
+                role === 'sales'
+                  ? 'Search my customers, sales, stock codes...'
+                  : 'Search orders, stock codes, leads, invoices...'
+              }
+              className="auzio-input w-full !pl-10 !bg-[#F7F8FA]"
             />
             {searchFocused && universalSearch.trim().length >= 2 && (
-              <div className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden z-50">
+              <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-[#E5E7EB] rounded-xl shadow-xl overflow-hidden z-50">
                 {universalResults.length === 0 ? (
-                  <div className="p-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+                  <div className="p-4 text-[12px] text-[#6B7280] text-center">
                     No matching records for &ldquo;{universalSearch}&rdquo;
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
+                  <div className="divide-y divide-[#E5E7EB] max-h-80 overflow-y-auto">
                     {universalResults.map((res) => (
                       <button
                         key={res.id}
@@ -1245,17 +1415,15 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           setUniversalSearch('');
                           setSearchFocused(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between gap-3 cursor-pointer"
+                        className="w-full text-left px-4 py-2.5 hover:bg-[#F7F8FA] flex items-center justify-between gap-3 cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-950 dark:text-white truncate">
+                          <div className="text-[13px] font-semibold text-[#111827] truncate">
                             {res.title}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {res.subtitle}
-                          </div>
+                          <div className="text-[12px] text-[#6B7280] truncate">{res.subtitle}</div>
                         </div>
-                        <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-[#F7F8FA] text-[#6B7280] shrink-0">
                           {res.category}
                         </span>
                       </button>
@@ -1266,42 +1434,38 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             )}
           </div>
 
-          {/* Right Controls: Connectivity, Live Clock, Quick Action, Notifications, Theme & Profile */}
+          {/* Right Controls: Real Health Badge (Admin/Manager), Quick Action, Notifications, Profile */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Real System Connectivity Indicator */}
-            <button
-              type="button"
-              onClick={() => setActiveSection('integrations')}
-              title={`Firestore: ${props.isLiveFirestoreMode ? 'Connected' : 'Local'} | FX API: ${liveFx.ok ? 'Online' : 'Offline'} | AIS: ${aisStatus?.connected ? 'Connected' : aisStatus?.state || 'Standby'}`}
-              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  props.isLiveFirestoreMode && liveFx.ok
-                    ? 'bg-emerald-500'
-                    : props.isLiveFirestoreMode
-                    ? 'bg-[#c8102e]'
-                    : 'bg-rose-500'
-                }`}
-              />
-              <span>
-                {props.isLiveFirestoreMode && liveFx.ok
-                  ? 'Systems Online'
-                  : props.isLiveFirestoreMode
-                  ? 'Partial Sync'
-                  : 'Offline Mode'}
-              </span>
-            </button>
+            {role !== 'sales' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (can('api_integrations', 'view') || can('settings', 'view')) {
+                    setActiveSection('integrations');
+                  }
+                }}
+                className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-[12px] font-semibold text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    healthOverall === 'online'
+                      ? 'bg-[#16A34A]'
+                      : healthOverall === 'degraded'
+                        ? 'bg-[#D97706]'
+                        : 'bg-[#DC2626]'
+                  }`}
+                />
+                <span>
+                  {healthOverall === 'online'
+                    ? 'All Systems Online'
+                    : healthOverall === 'degraded'
+                      ? 'System Degraded'
+                      : 'Service Issue'}
+                </span>
+              </button>
+            )}
 
-            {/* Live Date & Time */}
-            <div className="hidden 2xl:flex flex-col items-end text-[10px] font-mono leading-tight text-slate-500 dark:text-slate-400 px-1.5">
-              <span>{nowClock.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
-                {nowClock.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-              </span>
-            </div>
-
-            {/* Header Quick Action Menu */}
+            {/* Quick Action */}
             <div className="relative">
               <button
                 type="button"
@@ -1310,40 +1474,38 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setNotificationsOpen(false);
                   setProfileMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#c8102e] hover:bg-[#a30d25] text-white text-xs font-bold cursor-pointer"
+                className="auzio-btn-primary !h-9 !px-3 !text-[12px]"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
                 <span className="hidden sm:inline">Quick Action</span>
               </button>
               {quickMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden text-xs">
-                  <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800 font-bold uppercase text-[10px] tracking-wider text-slate-500">
-                    Launch Action
-                  </div>
+                <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden text-[13px]">
                   {[
-                    ['add_vehicle', 'Add Vehicle to Stock'],
-                    ['add_lead', 'Manage Leads / CRM'],
-                    ['create_quotation', 'Create CIF Quotation'],
-                    ['create_order', 'Manage Export Orders'],
-                    ['record_payment', 'Record Payment / Expense'],
-                    ['create_shipment', 'Assign Vessel Shipment'],
-                    ['upload_document', 'Upload Export Document'],
-                    ['create_user', 'Provision Employee User'],
-                  ].map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => handleDashboardQuickAction(id)}
-                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-medium cursor-pointer"
-                    >
-                      {label}
-                    </button>
-                  ))}
+                    { id: 'add_vehicle', label: 'Add Vehicle to Stock', mod: 'inventory' as AdminModuleKey, act: 'create' as const },
+                    { id: 'add_lead', label: 'CRM & Leads', mod: 'crm' as AdminModuleKey, act: 'view' as const },
+                    { id: 'create_quotation', label: 'Create Quotation', mod: 'sales' as AdminModuleKey, act: 'create' as const },
+                    { id: 'create_order', label: 'New Export Order', mod: 'orders' as AdminModuleKey, act: 'create' as const },
+                    { id: 'create_shipment', label: 'New Container Shipment', mod: 'logistics' as AdminModuleKey, act: 'edit' as const },
+                    { id: 'record_payment', label: 'Invoice / Payment', mod: 'accounts' as AdminModuleKey, act: 'create' as const },
+                    { id: 'upload_document', label: 'Upload Export Document', mod: 'documents' as AdminModuleKey, act: 'create' as const },
+                  ]
+                    .filter((item) => can(item.mod, item.act))
+                    .map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleDashboardQuickAction(item.id)}
+                        className="w-full text-left px-3.5 py-2.5 hover:bg-[#F7F8FA] text-[#111827] font-medium cursor-pointer"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
                 </div>
               )}
             </div>
 
-            {/* Enhanced Notification Center */}
+            {/* Notifications */}
             <div className="relative">
               <button
                 type="button"
@@ -1353,51 +1515,42 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setQuickMenuOpen(false);
                 }}
                 aria-label="Notifications"
-                className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="relative p-2 rounded-lg border border-[#E5E7EB] text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
                 {unreadNotifications.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#c8102e] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#C8102E] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {unreadNotifications.length}
                   </span>
                 )}
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      Notifications ({unreadNotifications.length} unread)
+                <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-bold uppercase tracking-wider text-[#111827]">
+                      Notifications ({unreadNotifications.length})
                     </span>
-                    <div className="flex items-center gap-2">
-                      {unreadNotifications.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReadNotificationIds((prev) =>
-                              Array.from(new Set([...prev, ...notifications.map((n) => n.id)]))
-                            )
-                          }
-                          className="text-[11px] font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
-                        >
-                          Mark all read
-                        </button>
-                      )}
+                    {unreadNotifications.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setNotificationsOpen(false)}
-                        className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                        onClick={() =>
+                          setReadNotificationIds((prev) =>
+                            Array.from(new Set([...prev, ...notifications.map((n) => n.id)]))
+                          )
+                        }
+                        className="text-[12px] font-semibold text-[#C8102E] hover:underline cursor-pointer"
                       >
-                        <X className="w-4 h-4" />
+                        Mark all read
                       </button>
-                    </div>
+                    )}
                   </div>
                   {notifications.length === 0 ? (
-                    <div className="p-5 text-xs text-slate-500 dark:text-slate-400 text-center">
-                      All caught up — no pending operational alerts.
+                    <div className="p-5 text-[12px] text-[#6B7280] text-center">
+                      No pending operational alerts.
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-96 overflow-y-auto">
+                    <div className="divide-y divide-[#E5E7EB] max-h-96 overflow-y-auto">
                       {notifications.map((n) => {
                         const isRead = readNotificationIds.includes(n.id);
                         return (
@@ -1411,22 +1564,17 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               setActiveSection(n.section);
                               setNotificationsOpen(false);
                             }}
-                            className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer ${
-                              isRead ? 'opacity-65' : 'bg-red-50/30 dark:bg-red-950/10'
+                            className={`w-full text-left px-4 py-3 hover:bg-[#F7F8FA] cursor-pointer ${
+                              isRead ? 'opacity-60' : 'bg-red-50/40'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
-                              <span className={n.urgent ? 'text-rose-600 dark:text-rose-400' : 'text-[#c8102e] dark:text-red-400'}>
-                                {n.category}
-                              </span>
-                              {!isRead && <span className="text-slate-500">Unread</span>}
+                            <div className="text-[11px] font-bold uppercase text-[#C8102E]">
+                              {n.category}
                             </div>
-                            <div className="text-xs font-bold text-slate-950 dark:text-white mt-0.5">
+                            <div className="text-[13px] font-semibold text-[#111827] mt-0.5">
                               {n.title}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              {n.detail}
-                            </div>
+                            <div className="text-[12px] text-[#6B7280] mt-0.5">{n.detail}</div>
                           </button>
                         );
                       })}
@@ -1435,16 +1583,6 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={darkMode ? 'Light mode' : 'Dark mode'}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {darkMode ? <Sun className="w-4 h-4 text-red-400" /> : <Moon className="w-4 h-4" />}
-            </button>
 
             {/* Profile Dropdown */}
             <div className="relative">
@@ -1455,45 +1593,45 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setNotificationsOpen(false);
                   setQuickMenuOpen(false);
                 }}
-                className="flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-lg border border-[#E5E7EB] hover:bg-[#F7F8FA] cursor-pointer"
               >
-                <span className="w-6 h-6 rounded-md bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white text-xs font-bold flex items-center justify-center">
+                <span className="w-6 h-6 rounded-md bg-[#0B1B33] text-white text-[12px] font-bold flex items-center justify-center">
                   {(staffProfile?.displayName || 'A').slice(0, 1).toUpperCase()}
                 </span>
-                <span className="hidden sm:inline text-xs font-semibold text-slate-800 dark:text-slate-200 max-w-[110px] truncate">
-                  {staffProfile?.displayName || 'Admin'}
+                <span className="hidden sm:inline text-[12px] font-semibold text-[#111827] max-w-[110px] truncate">
+                  {staffProfile?.displayName || 'Staff'}
                 </span>
               </button>
               {profileMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden text-xs">
-                  <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800">
-                    <div className="font-bold text-slate-950 dark:text-white truncate">
-                      {staffProfile?.displayName || 'Administrator'}
+                <div className="absolute right-0 top-full mt-2 w-60 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden text-[12px]">
+                  <div className="px-4 py-3 border-b border-[#E5E7EB]">
+                    <div className="font-bold text-[#111827] truncate">
+                      {staffProfile?.displayName}
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate">{staffProfile?.email}</div>
-                    <div className="text-[11px] font-semibold text-[#c8102e] dark:text-red-400 mt-0.5">
-                      {roleLabel} · {staffProfile?.department || 'Executive'}
-                    </div>
+                    <div className="text-[#6B7280] truncate">{staffProfile?.email}</div>
+                    <div className="font-semibold text-[#C8102E] mt-0.5">{roleLabel}</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      setActiveSection('settings');
-                    }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
-                  >
-                    System Settings & Security
-                  </button>
+                  {can('settings', 'view') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setActiveSection('settings');
+                      }}
+                      className="w-full text-left px-4 py-2.5 hover:bg-[#F7F8FA] text-[#111827] cursor-pointer"
+                    >
+                      Settings &amp; Audit Log
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setProfileMenuOpen(false);
                       onExitConsole();
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-[#F7F8FA] text-[#111827] cursor-pointer"
                   >
-                    Return to Public Storefront
+                    Return to Public Website
                   </button>
                   <button
                     type="button"
@@ -1501,7 +1639,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       setProfileMenuOpen(false);
                       onSignOut();
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 font-semibold border-t border-slate-100 dark:border-slate-800 cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-red-50 text-[#DC2626] font-semibold border-t border-[#E5E7EB] cursor-pointer"
                   >
                     Sign Out
                   </button>
@@ -1511,10 +1649,31 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           </div>
         </header>
 
-        {/* Active Module Content */}
+        {/* Main Workspace */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
-          {/* 1. SUPER ADMIN BUSINESS COMMAND CENTER */}
-          {activeSection === 'dashboard' && (
+          {/* 1. DASHBOARD */}
+          {activeSection === 'dashboard' && role === 'sales' && (
+            <SalesRepDashboardPanel
+              role={role}
+              staffProfile={staffProfile}
+              currency={currency}
+              fxRates={fxRates}
+              settings={settings}
+              users={users}
+              vehicles={vehicles}
+              orders={orders}
+              quotations={quotations}
+              inquiries={inquiries}
+              sourcingRequests={sourcingRequests}
+              salesTargets={salesTargets}
+              financeRecords={financeRecords}
+              previousWork={salesPreviousWork}
+              onNavigateSection={(sec) => setActiveSection(sec as ConsoleSection)}
+              onNotify={onNotify}
+            />
+          )}
+
+          {activeSection === 'dashboard' && role !== 'sales' && (
             <ExecutiveDashboardPanel
               role={role}
               staffProfile={staffProfile}
@@ -1546,7 +1705,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   await onUpdateFinanceStatus(rec.id, {
                     status: 'reconciled',
                     reconciled: true,
-                    notes: `${rec.notes ? `${rec.notes} | ` : ''}Approved by ${staffProfile?.displayName || 'Super Admin'}`,
+                    notes: `${rec.notes ? `${rec.notes} | ` : ''}Approved by ${staffProfile?.displayName || 'Finance'}`,
                   });
                 },
                 onRejectPayment: async (rec, reason) => {
@@ -1566,8 +1725,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   await onUpdateUserRole(u.uid, {
                     role: u.role,
                     verified: true,
-                    assignedRepName: u.assignedRepName || staffProfile?.displayName || 'Sales Desk',
-                    assignedRepEmail: u.assignedRepEmail || staffProfile?.email || 'sales@auziotraders.com',
+                    assignedRepName: u.assignedRepName || staffProfile?.displayName || '',
+                    assignedRepEmail: u.assignedRepEmail || staffProfile?.email || '',
                     accountStatus: 'active',
                   });
                 },
@@ -1598,7 +1757,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 },
                 onRejectTestimonial: async (t, reason) => {
                   await onDeleteTestimonial(t.id);
-                  onNotify(`Testimonial rejected & removed: ${reason}`);
+                  onNotify(`Review archived: ${reason}`);
                 },
                 onConvertApprovedQuote: async (q) => {
                   await onConvertQuoteToOrder(q);
@@ -1613,23 +1772,21 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                     status: 'todo',
                     dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
                     createdByUid: staffProfile?.uid || 'admin',
-                    createdByName: staffProfile?.displayName || 'Super Admin',
+                    createdByName: staffProfile?.displayName || 'Staff',
                   });
-                  onNotify(`Follow-up task created requesting additional details for "${title}"`);
+                  onNotify(`Follow-up task created for "${title}".`);
                 },
               }}
               onCreateTask={onCreateTeamTask}
               onUpdateTaskDetails={onUpdateTeamTaskDetails}
               onRefreshDashboard={async () => {
                 await Promise.allSettled([onRefreshFx(), onRefreshAisStatus()]);
-                onNotify('Dashboard synced with live ExchangeRate-API, AIS & Firestore feeds');
+                onNotify('Dashboard synced with live feeds.');
               }}
               onRefreshFx={onRefreshFx}
               onRefreshAis={onRefreshAisStatus}
               onNavigateSection={(sec, opts) => {
-                if (opts?.search) {
-                  if (sec === 'inventory') setInvSearch(opts.search);
-                }
+                if (opts?.search && sec === 'inventory') setInvSearch(opts.search);
                 setActiveSection(sec as ConsoleSection);
               }}
               onQuickAction={handleDashboardQuickAction}
@@ -1637,11 +1794,11 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 setAiPreset({
                   tool: 'daily_report',
                   prompt:
-                    'Generate today’s Daily Business Report covering pending quotations, shipping pipeline, and top 3 priorities.',
+                    'Generate today’s Daily Business Report covering pending quotations, orders, shipping pipeline, and top 3 priorities.',
                 });
                 setActiveSection('ai');
               }}
-              onDownloadBackup={handleDownloadFullBackup}
+              onDownloadBackup={() => void handleDownloadFullBackup()}
             />
           )}
 
@@ -1649,6 +1806,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           {activeSection === 'crm' && (
             <CrmSalesPanel
               mode="crm"
+              currentRole={role}
+              currentUser={staffProfile}
+              kycSubmissions={kycSubmissions}
+              onToast={onNotify}
               currency={currency}
               fxRates={fxRates}
               users={users}
@@ -1674,10 +1835,13 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             />
           )}
 
-          {/* 3. SALES DEPARTMENT */}
+          {/* 3. SALES */}
           {activeSection === 'sales' && (
             <CrmSalesPanel
               mode="sales"
+              currentRole={role}
+              currentUser={staffProfile}
+              onToast={onNotify}
               currency={currency}
               fxRates={fxRates}
               users={users}
@@ -1703,208 +1867,365 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             />
           )}
 
-          {/* 4. INVENTORY MANAGEMENT */}
+          {/* 4. INVENTORY */}
           {activeSection === 'inventory' && (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-                    Inventory Management
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Manage yard stock, auction listings, partner inventory, pricing, and availability.
+                  <h2 className="text-[24px] font-bold text-[#111827] tracking-tight">Inventory</h2>
+                  <p className="text-[14px] text-[#6B7280] mt-0.5">
+                    Yard stock, days-in-stock tracking, UK landed estimates, and reservation approvals.
                   </p>
                 </div>
-                {can('inventory', 'create') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingVehicle(null);
-                      setIsImportMode(false);
-                      setVehicleModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add Vehicle
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {can('inventory', 'create') && (
+                    <>
+                      <label className="auzio-btn-secondary cursor-pointer">
+                        <Upload className="w-4 h-4" />
+                        <span>{importingCsv ? 'Importing...' : 'CSV Bulk Import'}</span>
+                        <input
+                          type="file"
+                          accept=".csv,text/csv"
+                          onChange={(e) => void handleInventoryCsvImport(e.target.files?.[0] || null)}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingVehicle(null);
+                          setIsImportMode(false);
+                          setVehicleModalOpen(true);
+                        }}
+                        className="auzio-btn-primary"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add Vehicle
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
+              {/* Status Tabs with Real Counts */}
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'ALL', label: `All (${invCounts.all})` },
+                    { id: 'available', label: `Available (${invCounts.available})` },
+                    { id: 'reserved', label: `Reserved (${invCounts.reserved})` },
+                    { id: 'sold', label: `Sold (${invCounts.sold})` },
+                    { id: 'archived', label: `Archived (${invCounts.archived})` },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setInvStatusFilter(t.id);
+                      setInvPage(1);
+                    }}
+                    className={`px-3.5 py-2 text-[13px] font-semibold rounded-lg cursor-pointer ${
+                      invStatusFilter === t.id
+                        ? 'bg-[#0B1B33] text-white'
+                        : 'bg-white border border-[#E5E7EB] text-[#6B7280] hover:text-[#111827]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Filters Row */}
               <div className="flex flex-wrap items-center gap-3">
                 <div className="relative flex-1 min-w-[220px] max-w-md">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={invSearch}
-                    onChange={(e) => setInvSearch(e.target.value)}
-                    placeholder="Filter by stock code, make, model, chassis..."
-                    className="w-full pl-10 pr-4 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    onChange={(e) => {
+                      setInvSearch(e.target.value);
+                      setInvPage(1);
+                    }}
+                    placeholder="Search stock code, make, model, chassis..."
+                    className="auzio-input w-full !pl-10"
                   />
                 </div>
-                <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1">
-                  {(['ALL', 'available', 'reserved', 'sold', 'archived'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setInvStatusFilter(st)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-md capitalize cursor-pointer ${
-                        invStatusFilter === st
-                          ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {st === 'ALL' ? `All (${vehicles.length})` : st}
-                    </button>
+                <select
+                  value={invMakeFilter}
+                  onChange={(e) => {
+                    setInvMakeFilter(e.target.value);
+                    setInvPage(1);
+                  }}
+                  className="auzio-input"
+                >
+                  <option value="ALL">All Makes</option>
+                  {invMakes.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
                   ))}
-                </div>
+                </select>
+                <select
+                  value={invSteeringFilter}
+                  onChange={(e) => {
+                    setInvSteeringFilter(e.target.value);
+                    setInvPage(1);
+                  }}
+                  className="auzio-input"
+                >
+                  <option value="ALL">All Steering</option>
+                  <option value="RHD">RHD (UK)</option>
+                  <option value="LHD">LHD</option>
+                </select>
+                <select
+                  value={invPortFilter}
+                  onChange={(e) => {
+                    setInvPortFilter(e.target.value);
+                    setInvPage(1);
+                  }}
+                  className="auzio-input"
+                >
+                  <option value="ALL">All JP Ports</option>
+                  {['Yokohama', 'Nagoya', 'Osaka', 'Kobe', 'Hakata'].map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-4 py-3">Vehicle</th>
-                      <th className="px-4 py-3">Type &amp; Port</th>
-                      <th className="px-4 py-3">Specs</th>
-                      <th className="px-4 py-3">FOB Price</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {filteredVehicles.map((v) => (
-                      <tr key={v.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            {v.images[0] && (
-                              <img
-                                src={v.images[0]}
-                                alt={v.model}
-                                className="w-14 h-10 object-cover rounded-md border border-slate-200 dark:border-slate-700 shrink-0"
-                              />
-                            )}
-                            <div>
-                              <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
-                                {v.stockCode}
-                              </div>
-                              <div className="font-bold text-slate-950 dark:text-white">
-                                {v.year} {v.make} {v.model}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
-                          <div className="capitalize">{v.listingType.replace('_', ' ')}</div>
-                          <div className="text-slate-400">{v.originPort}</div>
-                        </td>
-                        <td className="px-4 py-3 text-xs font-mono text-slate-600 dark:text-slate-300">
-                          <div>{v.mileageKm.toLocaleString()} km</div>
-                          <div className="text-slate-400">
-                            Grade {v.auctionReport.exteriorGrade} · {v.chassisCode}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 font-mono font-bold text-slate-950 dark:text-white">
-                          {fmt(v.fobPriceUsd)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`px-2 py-0.5 text-xs font-semibold uppercase rounded ${
-                              v.status === 'available'
-                                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
-                                : v.status === 'reserved'
-                                  ? 'bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300'
-                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            {v.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {can('inventory', 'edit') && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingVehicle(v);
-                                    setIsImportMode(false);
-                                    setVehicleModalOpen(true);
-                                  }}
-                                  title="Edit vehicle"
-                                  className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void onArchiveVehicle(v)}
-                                  title={v.status === 'archived' ? 'Restore vehicle' : 'Archive vehicle'}
-                                  className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer"
-                                >
-                                  <Archive className="w-4 h-4" />
-                                </button>
-                              </>
-                            )}
-                            {can('inventory', 'delete') &&
-                              (confirmDeleteVehId === v.id ? (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await onDeleteVehicle(v.id);
-                                    setConfirmDeleteVehId(null);
-                                  }}
-                                  className="px-2 py-1 text-xs font-bold text-white bg-red-600 rounded cursor-pointer"
-                                >
-                                  Confirm
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteVehId(v.id)}
-                                  title="Delete vehicle"
-                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              ))}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {filteredVehicles.length === 0 ? (
+                <EmptyState
+                  icon={<Car className="w-6 h-6" />}
+                  title="No vehicles match your filters"
+                  description="Add a vehicle to yard stock or adjust your status and make filters."
+                  actionLabel={can('inventory', 'create') ? 'Add Vehicle' : undefined}
+                  onAction={
+                    can('inventory', 'create')
+                      ? () => {
+                          setEditingVehicle(null);
+                          setIsImportMode(false);
+                          setVehicleModalOpen(true);
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+                <div className="auzio-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[13px]">
+                      <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] text-[#6B7280] sticky top-0">
+                        <tr>
+                          <th className="px-4 py-3 font-semibold">Vehicle</th>
+                          <th className="px-4 py-3 font-semibold">Port &amp; Age</th>
+                          <th className="px-4 py-3 font-semibold">Specs</th>
+                          <th className="px-4 py-3 font-semibold text-right">Selling / Landed Est.</th>
+                          <th className="px-4 py-3 font-semibold">Status</th>
+                          <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E7EB]">
+                        {pagedVehicles.map((v) => {
+                          const days = getDaysInStock(v.createdAt);
+                          const landed = calculateUkLandedEstimate({ carPriceUsd: v.fobPriceUsd, shippingUsd: 1450 });
+                          const pendingRes = v.reservationStatus === 'pending';
+                          return (
+                            <tr key={v.id} className="hover:bg-[#F7F8FA]">
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-3">
+                                  {v.images[0] ? (
+                                    <img
+                                      src={v.images[0]}
+                                      alt={v.model}
+                                      className="w-14 h-10 object-cover rounded-md border border-[#E5E7EB] shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-14 h-10 rounded-md bg-[#F7F8FA] border border-[#E5E7EB] flex items-center justify-center text-[#6B7280] shrink-0">
+                                      <Car className="w-4 h-4" />
+                                    </div>
+                                  )}
+                                  <div>
+                                    <div className="text-[12px] font-semibold text-[#C8102E] tabular-nums">
+                                      {v.stockCode}
+                                      {v.showOnWebsite === false && (
+                                        <span className="ml-1.5 text-[#6B7280] font-normal">(Hidden)</span>
+                                      )}
+                                    </div>
+                                    <div className="font-semibold text-[#111827]">
+                                      {v.year} {v.make} {v.model}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-[12px] text-[#6B7280]">
+                                <div className="font-medium text-[#111827]">{v.originPort}</div>
+                                <div className="tabular-nums">
+                                  {days !== null ? `${days}d in stock` : '—'}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-[12px] text-[#6B7280] tabular-nums">
+                                <div>{v.mileageKm.toLocaleString()} km · {v.steering}</div>
+                                <div>Grade {v.auctionReport?.exteriorGrade || '—'} · {v.chassisCode}</div>
+                              </td>
+                              <td className="px-4 py-3 text-right tabular-nums">
+                                <div className="font-bold text-[#111827]">
+                                  {formatUsdInCurrency(v.fobPriceUsd, currency, fxRates)}
+                                </div>
+                                <div className="text-[11px] text-[#6B7280]">
+                                  UK Est. {formatUsdInCurrency(landed.totalLandedUsd, currency, fxRates)}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 space-y-1">
+                                <StatusBadge
+                                  label={v.archived ? 'Archived' : v.status}
+                                  tone={
+                                    v.archived
+                                      ? 'neutral'
+                                      : v.status === 'available'
+                                        ? 'green'
+                                        : v.status === 'reserved'
+                                          ? 'amber'
+                                          : 'blue'
+                                  }
+                                />
+                                {pendingRes && (
+                                  <div className="text-[11px] text-[#D97706] font-semibold">
+                                    Res. req by {v.reservationRequestedByName || 'Sales Rep'}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleShareVehicleSpec(v)}
+                                    title="Copy customer spec sheet (no cost)"
+                                    className="p-1.5 text-[#6B7280] hover:text-[#111827] hover:bg-slate-100 rounded-md cursor-pointer"
+                                  >
+                                    <Copy className="w-4 h-4" />
+                                  </button>
+
+                                  {role === 'sales' && v.status === 'available' && !pendingRes && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await requestVehicleReservation({
+                                          vehicle: v,
+                                          repUid: staffProfile?.uid || '',
+                                          repName: staffProfile?.displayName || 'Sales Rep',
+                                          actorRole: role,
+                                        });
+                                        onNotify(`Reservation request submitted for ${v.stockCode}.`);
+                                      }}
+                                      className="auzio-btn-secondary !h-7 !px-2.5 !text-[11px]"
+                                    >
+                                      Request Hold
+                                    </button>
+                                  )}
+
+                                  {pendingRes && isManagerPlusRole(role) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await decideVehicleReservation({
+                                            vehicle: v,
+                                            approve: true,
+                                            actorName: staffProfile?.displayName || 'Manager',
+                                            actorRole: role,
+                                          });
+                                          onNotify(`Approved reservation for ${v.stockCode}.`);
+                                        }}
+                                        className="px-2 py-1 text-[11px] font-semibold bg-[#16A34A] text-white rounded cursor-pointer"
+                                      >
+                                        Approve Hold
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await decideVehicleReservation({
+                                            vehicle: v,
+                                            approve: false,
+                                            actorName: staffProfile?.displayName || 'Manager',
+                                            actorRole: role,
+                                          });
+                                          onNotify(`Declined reservation for ${v.stockCode}.`);
+                                        }}
+                                        className="px-2 py-1 text-[11px] font-semibold bg-red-50 text-[#DC2626] border border-red-200 rounded cursor-pointer"
+                                      >
+                                        Decline
+                                      </button>
+                                    </>
+                                  )}
+
+                                  {can('inventory', 'edit') && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingVehicle(v);
+                                          setIsImportMode(false);
+                                          setVehicleModalOpen(true);
+                                        }}
+                                        title="Edit vehicle"
+                                        className="p-1.5 text-[#6B7280] hover:text-[#111827] hover:bg-slate-100 rounded-md cursor-pointer"
+                                      >
+                                        <Edit3 className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void onArchiveVehicle(v)}
+                                        title={v.status === 'archived' ? 'Restore vehicle' : 'Archive vehicle'}
+                                        className="p-1.5 text-[#6B7280] hover:text-[#C8102E] hover:bg-red-50 rounded-md cursor-pointer"
+                                      >
+                                        <Archive className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    page={invPage}
+                    pageSize={INV_PAGE_SIZE}
+                    totalItems={filteredVehicles.length}
+                    onPageChange={setInvPage}
+                  />
+                </div>
+              )}
             </div>
           )}
 
-          {/* 5. AUCTION MANAGEMENT */}
+          {/* 5. AUCTIONS */}
           {activeSection === 'auctions' && (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-                    Auction Management
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Process buyer sourcing requests, enforce Max Bid Ceiling approvals, and import
-                    live Japanese auction lots.
+                  <h2 className="text-[24px] font-bold text-[#111827] tracking-tight">Auctions</h2>
+                  <p className="text-[14px] text-[#6B7280] mt-0.5">
+                    Source auction lots, enforce Max Bid Ceilings, and convert Won auctions straight into Inventory &amp; Orders.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {[
                     { id: 'sourcing', label: `Sourcing Requests (${sourcingRequests.length})` },
-                    { id: 'bidding', label: 'Bid Approvals & Guard' },
-                    { id: 'import', label: 'Live Auction Import' },
+                    { id: 'bidding', label: 'Bid Ceiling & Outcomes' },
+                    { id: 'import', label: 'Live Auction Feed' },
                   ].map((t) => (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => setAuctionSubTab(t.id as 'import' | 'sourcing' | 'bidding')}
-                      className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+                      className={`px-3.5 py-2 text-[13px] font-semibold rounded-lg cursor-pointer ${
                         auctionSubTab === t.id
-                          ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                          ? 'bg-[#0B1B33] text-white'
+                          : 'bg-white text-[#6B7280] border border-[#E5E7EB]'
                       }`}
                     >
                       {t.label}
@@ -1914,7 +2235,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               </div>
 
               {auctionSubTab === 'import' && (
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                <div className="auzio-card p-5">
                   <StaffAuctionImportPanel
                     currency={currency}
                     settings={settings}
@@ -1928,37 +2249,38 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               )}
 
               {auctionSubTab === 'bidding' && (
-                <div className="max-w-2xl bg-slate-950 text-white rounded-2xl p-6 space-y-5 border border-slate-800">
-                  <div className="flex items-center gap-2 text-xs font-mono text-red-400">
+                <div className="max-w-2xl bg-[#0B1B33] text-white rounded-2xl p-6 space-y-5">
+                  <div className="flex items-center gap-2 text-[12px] font-semibold text-red-300 uppercase tracking-wider">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>SERVER-ENFORCED MAX BID CEILING GUARD</span>
+                    <span>Enforced Max Bid Ceiling Guard &amp; Auction Outcome</span>
                   </div>
-                  <p className="text-sm text-slate-300 leading-relaxed">
-                    Submit a live Japanese auction bid for an approved export order. Any bid above
-                    the customer&apos;s authorized ceiling is blocked automatically and logged to
-                    the immutable Audit Trail.
+                  <p className="text-[13px] text-slate-300 leading-relaxed">
+                    Any proposed bid exceeding the buyer&apos;s authorized ceiling is blocked automatically and logged. Marking an auction <strong>Won</strong> automatically reserves the vehicle in Inventory and advances the Order to <em>Vehicle Purchased</em>.
                   </p>
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">Target Export Order</label>
+                      <label className="block text-[12px] text-slate-300 mb-1">Target Export Order</label>
                       <select
                         value={bidOrderId}
                         onChange={(e) => {
                           setBidOrderId(e.target.value);
                           setBidGuardResult(null);
                         }}
-                        className="w-full px-3.5 py-2.5 text-sm bg-slate-900 border border-slate-700 rounded-lg text-white"
+                        className="w-full px-3.5 py-2.5 text-[14px] bg-white/10 border border-white/20 rounded-lg text-white"
                       >
-                        {orders.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.orderNumber} — {o.vehicleStockCode} (Authorized Ceiling: $
-                            {o.authorizedMaxBidUsd.toLocaleString()})
-                          </option>
-                        ))}
+                        <option value="" className="text-slate-900">Select Order...</option>
+                        {orders
+                          .filter((o) => !o.archived)
+                          .map((o) => (
+                            <option key={o.id} value={o.id} className="text-slate-900">
+                              {o.orderNumber} — {o.vehicleTitle} (Max Ceiling: $
+                              {o.authorizedMaxBidUsd.toLocaleString()})
+                            </option>
+                          ))}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">
+                      <label className="block text-[12px] text-slate-300 mb-1">
                         Proposed Auction Bid (USD)
                       </label>
                       <input
@@ -1967,30 +2289,54 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                         step={100}
                         value={bidAmountUsd}
                         onChange={(e) => setBidAmountUsd(Number(e.target.value))}
-                        className="w-full px-3.5 py-2.5 text-base font-mono bg-slate-900 border border-slate-700 rounded-lg text-white"
+                        className="w-full px-3.5 py-2.5 text-[15px] tabular-nums bg-white/10 border border-white/20 rounded-lg text-white"
                       />
                     </div>
-                    <button
-                      type="button"
-                      disabled={!can('auctions', 'approve')}
-                      onClick={async () => {
-                        const target = orders.find((o) => o.id === bidOrderId);
-                        if (!target) return;
-                        const res = await onPlaceAuctionBid(target, bidAmountUsd);
-                        setBidGuardResult({
-                          ok: res.ok,
-                          text: res.ok
-                            ? `Bid of $${bidAmountUsd.toLocaleString()} USD approved within $${target.authorizedMaxBidUsd.toLocaleString()} ceiling and logged.`
-                            : res.error || 'Bid blocked.',
-                        });
-                      }}
-                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-50"
-                    >
-                      Validate &amp; Submit Auction Bid
-                    </button>
+                    <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        disabled={!can('auctions', 'approve') || !bidOrderId}
+                        onClick={async () => {
+                          const target = orders.find((o) => o.id === bidOrderId);
+                          if (!target) return;
+                          const res = await onPlaceAuctionBid(target, bidAmountUsd);
+                          setBidGuardResult({
+                            ok: res.ok,
+                            text: res.ok
+                              ? `Bid of $${bidAmountUsd.toLocaleString()} USD approved within $${target.authorizedMaxBidUsd.toLocaleString()} ceiling and logged.`
+                              : res.error || 'Bid blocked.',
+                          });
+                        }}
+                        className="auzio-btn-primary flex-1"
+                      >
+                        Validate &amp; Submit Bid
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!can('auctions', 'approve') || !bidOrderId || processingAuctionOutcome}
+                        onClick={() => {
+                          const target = orders.find((o) => o.id === bidOrderId);
+                          if (target) void handleMarkAuctionWon(target);
+                        }}
+                        className="px-4 py-2 text-[13px] font-semibold bg-[#16A34A] hover:bg-emerald-700 text-white rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        Mark Won
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!can('auctions', 'approve') || !bidOrderId || processingAuctionOutcome}
+                        onClick={() => {
+                          const target = orders.find((o) => o.id === bidOrderId);
+                          if (target) void handleMarkAuctionLost(target);
+                        }}
+                        className="px-4 py-2 text-[13px] font-semibold bg-white/10 hover:bg-white/20 text-white rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        Mark Lost
+                      </button>
+                    </div>
                     {bidGuardResult && (
                       <div
-                        className={`p-3.5 rounded-lg text-xs flex items-start gap-2 ${
+                        className={`p-3.5 rounded-lg text-[12px] flex items-start gap-2 ${
                           bidGuardResult.ok
                             ? 'bg-emerald-950 border border-emerald-700 text-emerald-200'
                             : 'bg-red-950 border border-red-700 text-red-200'
@@ -2011,32 +2357,29 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               {auctionSubTab === 'sourcing' && (
                 <div className="space-y-4">
                   {sourcingRequests.length === 0 ? (
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
-                      No buyer sourcing requests yet.
-                    </div>
+                    <EmptyState
+                      icon={<Gavel className="w-6 h-6" />}
+                      title="No sourcing requests yet"
+                      description="Customer vehicle requests submitted from the website or Customer Portal appear here."
+                    />
                   ) : (
                     sourcingRequests.map((req) => (
-                      <div
-                        key={req.id}
-                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                      <div key={req.id} className="auzio-card p-5 space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E7EB] pb-3">
                           <div>
-                            <div className="text-xs font-mono text-[#c8102e] dark:text-red-400 font-semibold">
+                            <div className="text-[12px] font-semibold text-[#C8102E] tabular-nums">
                               {req.requestCode} · {req.customerCompany} ({req.customerName})
                             </div>
-                            <h3 className="text-base font-bold text-slate-950 dark:text-white mt-0.5">
+                            <h3 className="text-[16px] font-semibold text-[#111827] mt-0.5">
                               {req.yearMin}–{req.yearMax} {req.make} {req.model} (Qty {req.quantity})
                             </h3>
-                            <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                              Budget Ceiling: <strong className="font-mono">{fmt(req.maxBudgetUsd)}</strong> ·
+                            <div className="text-[12px] text-[#6B7280] mt-1 tabular-nums">
+                              Max Budget: <strong className="text-[#111827]">{fmt(req.maxBudgetUsd)}</strong> ·
                               Max {req.mileageMaxKm.toLocaleString()} km · Grade {req.gradePref} ·
                               Port: {getPortById(req.destinationPortId).name}
                             </div>
                           </div>
-                          <span className="px-2.5 py-1 text-xs font-semibold uppercase rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
-                            {req.status.replace('_', ' ')}
-                          </span>
+                          <StatusBadge label={req.status.replace('_', ' ')} tone="blue" />
                         </div>
 
                         {req.options.length > 0 && (
@@ -2044,21 +2387,17 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                             {req.options.map((o) => (
                               <div
                                 key={o.id}
-                                className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg text-xs space-y-1"
+                                className="p-3 bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg text-[12px] space-y-1"
                               >
-                                <div className="flex justify-between font-semibold text-slate-950 dark:text-white">
+                                <div className="flex justify-between font-semibold text-[#111827]">
                                   <span>{o.title}</span>
-                                  <span className="font-mono text-[#c8102e] dark:text-red-400">
-                                    {fmt(o.estFobUsd)}
-                                  </span>
+                                  <span className="text-[#C8102E] tabular-nums">{fmt(o.estFobUsd)}</span>
                                 </div>
-                                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                <div className="text-[#6B7280] tabular-nums">
                                   {o.auctionHouse} Lot #{o.lotNumber} · Grade {o.grade} ·{' '}
                                   {o.mileageKm.toLocaleString()} km
                                 </div>
-                                <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                                  {o.translatedNotes}
-                                </p>
+                                <p className="text-[#111827]">{o.translatedNotes}</p>
                               </div>
                             ))}
                           </div>
@@ -2084,7 +2423,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                 setOptLot('');
                                 setOptNotes('');
                               }}
-                              className="p-4 bg-red-50/60 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-lg space-y-3"
+                              className="p-4 bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg space-y-3"
                             >
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                 <input
@@ -2092,45 +2431,44 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                   required
                                   value={optTitle}
                                   onChange={(e) => setOptTitle(e.target.value)}
-                                  placeholder="Vehicle Title"
-                                  className="px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                  placeholder="Vehicle Title *"
+                                  className="auzio-input"
                                 />
                                 <input
                                   type="text"
-                                  required
                                   value={optHouse}
                                   onChange={(e) => setOptHouse(e.target.value)}
                                   placeholder="Auction House"
-                                  className="px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                  className="auzio-input"
                                 />
                                 <input
                                   type="text"
                                   required
                                   value={optLot}
                                   onChange={(e) => setOptLot(e.target.value)}
-                                  placeholder="Lot Number"
-                                  className="px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                  placeholder="Lot Number *"
+                                  className="auzio-input"
                                 />
                                 <input
                                   type="text"
                                   value={optGrade}
                                   onChange={(e) => setOptGrade(e.target.value)}
                                   placeholder="Grade (4.5 / A)"
-                                  className="px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                  className="auzio-input"
                                 />
                                 <input
                                   type="number"
                                   value={optMileage}
                                   onChange={(e) => setOptMileage(Number(e.target.value))}
                                   placeholder="Mileage km"
-                                  className="px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                  className="auzio-input tabular-nums"
                                 />
                                 <input
                                   type="number"
                                   value={optFob}
                                   onChange={(e) => setOptFob(Number(e.target.value))}
                                   placeholder="Est FOB USD"
-                                  className="px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                  className="auzio-input tabular-nums"
                                 />
                               </div>
                               <textarea
@@ -2138,34 +2476,69 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                 required
                                 value={optNotes}
                                 onChange={(e) => setOptNotes(e.target.value)}
-                                placeholder="Translated Japanese auction inspector sheet notes..."
-                                className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md"
+                                placeholder="Translated auction sheet notes..."
+                                className="auzio-input w-full"
                               />
                               <div className="flex gap-2">
-                                <button
-                                  type="submit"
-                                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-md cursor-pointer"
-                                >
+                                <button type="submit" className="auzio-btn-primary">
                                   Send Option to Buyer
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setOptReqId('')}
-                                  className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md cursor-pointer"
+                                  className="auzio-btn-secondary"
                                 >
                                   Cancel
                                 </button>
                               </div>
                             </form>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setOptReqId(req.id)}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              Attach Shortlisted Auction Option
-                            </button>
+                            <div className="flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setOptReqId(req.id)}
+                                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#C8102E] hover:underline cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Attach Shortlisted Option
+                              </button>
+                              {can('orders', 'create') && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await createConnectedExportOrder({
+                                      existingOrders: orders,
+                                      existingFinance: financeRecords,
+                                      customerId: req.customerId,
+                                      customerName: req.customerName,
+                                      customerCompany: req.customerCompany,
+                                      vehicleTitle: `${req.yearMax} ${req.make} ${req.model}`,
+                                      vehicleStockCode: req.requestCode,
+                                      listingType: 'auction_listing',
+                                      destinationCountry: req.destinationCountry || 'United Kingdom',
+                                      destinationPortId: req.destinationPortId,
+                                      destinationPortName: getPortById(req.destinationPortId).name,
+                                      shippingMethod: 'roro',
+                                      currency,
+                                      fobUsd: req.maxBudgetUsd,
+                                      freightUsd: 1450,
+                                      inspectionUsd: 285,
+                                      insuranceUsd: 180,
+                                      authorizedMaxBidUsd: req.maxBudgetUsd,
+                                      assignedRepUid: staffProfile?.uid || '',
+                                      assignedRepName: staffProfile?.displayName || 'Staff',
+                                      actorName: staffProfile?.displayName || 'Staff',
+                                      actorRole: role,
+                                      invoicePrefix: settings.invoicePrefix || 'AUZ-INV',
+                                    });
+                                    onNotify(`Created connected Export Order & Proforma from ${req.requestCode}.`);
+                                  }}
+                                  className="text-[12px] font-semibold text-[#0B1B33] hover:underline cursor-pointer"
+                                >
+                                  Convert Request → Order
+                                </button>
+                              )}
+                            </div>
                           ))}
                       </div>
                     ))
@@ -2175,726 +2548,153 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             </div>
           )}
 
-          {/* 6. ORDERS MANAGEMENT */}
+          {/* 6. ORDERS */}
           {activeSection === 'orders' && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-                  Export Orders
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Track every export order across all 14 milestones and exchange customer or
-                  internal staff notes.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-4 space-y-2.5">
-                  {orders.map((ord) => (
-                    <button
-                      key={ord.id}
-                      type="button"
-                      onClick={() => selectOrderForEdit(ord)}
-                      className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-                        selectedOrder?.id === ord.id
-                          ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white border-slate-950 dark:border-[#c8102e]'
-                          : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                      }`}
-                    >
-                      <div
-                        className={`text-xs font-mono font-bold ${
-                          selectedOrder?.id === ord.id
-                            ? 'text-red-400 dark:text-slate-900'
-                            : 'text-[#c8102e] dark:text-red-400'
-                        }`}
-                      >
-                        {ord.orderNumber} · {ord.trackingCode}
-                      </div>
-                      <div className="text-sm font-bold mt-0.5">{ord.vehicleTitle}</div>
-                      <div className="text-xs opacity-75 mt-0.5">
-                        {ord.customerCompany} · {TRADE_MILESTONE_META[ord.milestone]?.shortLabel}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="lg:col-span-8 space-y-6">
-                  {selectedOrder ? (
-                    <>
-                      {/* 9-Step Cross-Department Collaboration Workflow on One Unified Order Record */}
-                      {(() => {
-                        const milestoneStepMap: Record<TradeOrderMilestone, number> = {
-                          request_received: 0,
-                          options_prepared: 1,
-                          quotation_sent: 1,
-                          customer_approved: 2,
-                          bid_placed: 4,
-                          vehicle_purchased: 4,
-                          payment_pending: 3,
-                          payment_received: 3,
-                          vehicle_in_yard: 5,
-                          export_docs_ready: 5,
-                          shipment_booked: 6,
-                          shipped: 6,
-                          arrived_port: 7,
-                          completed: 8,
-                        };
-                        const activeCollabIdx = milestoneStepMap[selectedOrder.milestone] ?? 0;
-                        const collabSteps = [
-                          { step: 1, dept: 'Customer', label: 'Request' },
-                          { step: 2, dept: 'Sales Exec', label: 'Quotation' },
-                          { step: 3, dept: 'Sales Mgr', label: 'Approval' },
-                          { step: 4, dept: 'Accounts', label: 'Invoice & TT' },
-                          { step: 5, dept: 'Purchasing', label: 'Auction Buy' },
-                          { step: 6, dept: 'Operations', label: 'Inspect & Docs' },
-                          { step: 7, dept: 'Logistics', label: 'Vessel & B/L' },
-                          { step: 8, dept: 'Customer', label: 'Track & Docs' },
-                          { step: 9, dept: 'Owner', label: 'Profit Audit' },
-                        ];
-                        const directCostUsd =
-                          (selectedOrder.fobUsd || 0) +
-                          (selectedOrder.freightUsd || 0) +
-                          (selectedOrder.inspectionUsd || 0) +
-                          (selectedOrder.insuranceUsd || 0);
-                        const orderMarginUsd = Math.max(
-                          0,
-                          (selectedOrder.totalCifUsd || 0) - directCostUsd
-                        );
-                        const showProfit = canViewCompanyProfit(role, staffProfile);
-
-                        return (
-                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e] dark:text-red-400">
-                                  Cross-Department Collaboration Workflow
-                                </div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400">
-                                  All departments collaborate on one single live order record (
-                                  {selectedOrder.orderNumber})
-                                </div>
-                              </div>
-                              {showProfit ? (
-                                <div className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-xs">
-                                  <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
-                                    Est. Net Margin (Owner/Accounts):{' '}
-                                  </span>
-                                  <span className="font-mono font-bold text-emerald-900 dark:text-emerald-200">
-                                    {fmt(orderMarginUsd)}
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                  <Lock className="w-3.5 h-3.5 text-slate-500" />
-                                  Profit Restricted (Owner &amp; Accounts Only)
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
-                              {collabSteps.map((s, idx) => {
-                                const done = idx < activeCollabIdx;
-                                const current = idx === activeCollabIdx;
-                                return (
-                                  <div
-                                    key={s.step}
-                                    className={`p-2 rounded-lg border text-center transition-colors ${
-                                      current
-                                        ? 'bg-[#c8102e] border-[#c8102e] text-slate-950'
-                                        : done
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-300'
-                                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
-                                    }`}
-                                  >
-                                    <div className="text-[10px] font-mono font-bold">
-                                      {done ? '✓' : s.step}. {s.dept}
-                                    </div>
-                                    <div className="text-[10px] font-semibold truncate mt-0.5">
-                                      {s.label}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          await onUpdateOrderLogistics({
-                            order: selectedOrder,
-                            milestone: editMilestone,
-                            vesselName: editVessel,
-                            voyageNumber: editVoyage,
-                            blNumber: editBl,
-                            etdDate: editEtd,
-                            etaDate: editEta,
-                            scheduleIsEstimate: editEstimate,
-                          });
-                        }}
-                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                          <div>
-                            <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                              {selectedOrder.orderNumber} — {selectedOrder.vehicleTitle}
-                            </h3>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {selectedOrder.customerCompany} · {selectedOrder.destinationPortName} ·
-                              CIF {fmt(selectedOrder.totalCifUsd)}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                              Order Milestone (14-Stage Pipeline)
-                            </label>
-                            <select
-                              value={editMilestone}
-                              onChange={(e) =>
-                                setEditMilestone(e.target.value as TradeOrderMilestone)
-                              }
-                              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                            >
-                              {TRADE_MILESTONE_ORDER.map((m, idx) => (
-                                <option key={m} value={m}>
-                                  {idx + 1}. {TRADE_MILESTONE_META[m].label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                              Vessel Name
-                            </label>
-                            <input
-                              type="text"
-                              value={editVessel}
-                              onChange={(e) => setEditVessel(e.target.value)}
-                              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                              Bill of Lading (B/L) #
-                            </label>
-                            <input
-                              type="text"
-                              value={editBl}
-                              onChange={(e) => setEditBl(e.target.value)}
-                              className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                              ETD Date
-                            </label>
-                            <input
-                              type="date"
-                              value={editEtd}
-                              onChange={(e) => setEditEtd(e.target.value)}
-                              className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                              ETA Date
-                            </label>
-                            <input
-                              type="date"
-                              value={editEta}
-                              onChange={(e) => setEditEta(e.target.value)}
-                              className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                            />
-                          </div>
-                        </div>
-
-                        {can('orders', 'edit') && (
-                          <button
-                            type="submit"
-                            className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
-                          >
-                            Save Order &amp; Sync Public Tracker
-                          </button>
-                        )}
-                      </form>
-
-                      {/* Order Messages */}
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-                        <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                          <MessageSquare className="w-4 h-4 text-[#c8102e]" />
-                          Order Communication Thread
-                        </h3>
-                        <div className="space-y-2.5 max-h-64 overflow-y-auto">
-                          {messages
-                            .filter((m) => m.orderId === selectedOrder.id)
-                            .map((m) => (
-                              <div
-                                key={m.id}
-                                className={`p-3 rounded-lg text-xs border ${
-                                  m.isInternalStaffOnly
-                                    ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800'
-                                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between mb-1">
-                                  <span className="font-bold text-slate-900 dark:text-white">
-                                    {m.senderName} ({m.senderRole})
-                                  </span>
-                                  <span className="text-[10px] font-bold uppercase text-[#c8102e] dark:text-red-400">
-                                    {m.isInternalStaffOnly ? 'Internal Only' : 'Customer Visible'}
-                                  </span>
-                                </div>
-                                <p className="text-slate-700 dark:text-slate-200">{m.body}</p>
-                              </div>
-                            ))}
-                        </div>
-
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (!staffMsgBody.trim()) return;
-                            await onPostOrderMessage({
-                              order: selectedOrder,
-                              body: staffMsgBody.trim(),
-                              isInternalStaffOnly: staffMsgInternal,
-                            });
-                            setStaffMsgBody('');
-                          }}
-                          className="space-y-2.5"
-                        >
-                          <div className="flex items-center gap-4 text-xs">
-                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={staffMsgInternal}
-                                onChange={(e) => setStaffMsgInternal(e.target.checked)}
-                                className="accent-[#c8102e]"
-                              />
-                              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                                Internal Staff Note (Hidden from Buyer)
-                              </span>
-                            </label>
-                          </div>
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              value={staffMsgBody}
-                              onChange={(e) => setStaffMsgBody(e.target.value)}
-                              placeholder="Post an order update or internal logistics note..."
-                              className="flex-1 px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                            />
-                            <button
-                              type="submit"
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
-                            >
-                              <Send className="w-4 h-4" />
-                              Post
-                            </button>
-                          </div>
-                        </form>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
-                      No export orders recorded yet.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+            <OrdersManagerPanel
+              orders={orders}
+              vehicles={vehicles}
+              users={users}
+              financeRecords={financeRecords}
+              messages={messages}
+              companySettings={settings}
+              currency={currency}
+              rates={fxRates}
+              currentUser={staffProfile}
+              currentRole={role}
+              canCreateOrder={can('orders', 'create')}
+              canAdvanceMilestone={can('orders', 'edit')}
+              onToast={onNotify}
+            />
           )}
 
-          {/* 7. OPERATIONS & LOGISTICS */}
+          {/* 7. LOGISTICS (CONTAINERS & SHIPMENTS) */}
           {activeSection === 'logistics' && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-                  Operations &amp; Logistics Desk
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Monitor yard inspections, export certificates, vessel schedules, B/L numbers, and
-                  port arrivals.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {[
-                  {
-                    label: 'In Yard / Inspection',
-                    count: orders.filter((o) =>
-                      ['vehicle_in_yard', 'export_docs_ready'].includes(o.milestone)
-                    ).length,
-                  },
-                  {
-                    label: 'Vessel Booked',
-                    count: orders.filter((o) => o.milestone === 'shipment_booked').length,
-                  },
-                  {
-                    label: 'On Water (Shipped)',
-                    count: orders.filter((o) => o.milestone === 'shipped').length,
-                  },
-                  {
-                    label: 'Arrived / Delivered',
-                    count: orders.filter((o) =>
-                      ['arrived_port', 'completed'].includes(o.milestone)
-                    ).length,
-                  },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4"
-                  >
-                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      {stat.label}
-                    </div>
-                    <div className="text-2xl font-extrabold font-mono text-slate-950 dark:text-white mt-1">
-                      {stat.count}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-4 py-3">Order &amp; Vehicle</th>
-                      <th className="px-4 py-3">Destination Port</th>
-                      <th className="px-4 py-3">Vessel &amp; Voyage</th>
-                      <th className="px-4 py-3">B/L Number</th>
-                      <th className="px-4 py-3">ETD / ETA</th>
-                      <th className="px-4 py-3">Stage</th>
-                      <th className="px-4 py-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {orders.map((o) => (
-                      <tr key={o.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3.5">
-                          <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
-                            {o.orderNumber}
-                          </div>
-                          <div className="font-semibold text-slate-950 dark:text-white">
-                            {o.vehicleTitle}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300">
-                          <div>{o.destinationPortName}</div>
-                          <div className="uppercase text-slate-400">{o.shippingMethod}</div>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-700 dark:text-slate-300">
-                          <div>{o.vesselName || 'Pending Booking'}</div>
-                          <div className="font-mono text-slate-400">{o.voyageNumber || '—'}</div>
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-xs text-slate-700 dark:text-slate-300">
-                          {o.blNumber || 'Pending'}
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-xs text-slate-600 dark:text-slate-300">
-                          <div>ETD: {o.etdDate || 'TBD'}</div>
-                          <div>ETA: {o.etaDate || 'TBD'}</div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="px-2 py-0.5 text-xs font-semibold rounded bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300">
-                            {TRADE_MILESTONE_META[o.milestone]?.shortLabel}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              selectOrderForEdit(o);
-                              setActiveSection('orders');
-                            }}
-                            className="px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-lg cursor-pointer"
-                          >
-                            Update Vessel
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <LogisticsContainerPanel
+              containers={containers}
+              orders={orders}
+              currency={currency}
+              rates={fxRates}
+              currentUser={staffProfile}
+              currentRole={role}
+              canEdit={can('logistics', 'edit')}
+              onToast={onNotify}
+            />
           )}
 
-          {/* 8. ACCOUNTS & FINANCE */}
+          {/* 8. DOCUMENTS VAULT */}
+          {activeSection === 'documents' && (
+            <DocumentVaultPanel
+              documents={documents}
+              orders={orders}
+              financeRecords={financeRecords}
+              currentUser={staffProfile}
+              currentRole={role}
+              canUpload={can('documents', 'create')}
+              onToast={onNotify}
+            />
+          )}
+
+          {/* 9. ACCOUNTS & FINANCE */}
           {activeSection === 'accounts' && (
             <AccountsFinancePanel
-              currency={currency}
-              fxRates={fxRates}
-              staffProfile={staffProfile}
-              orders={orders}
               financeRecords={financeRecords}
-              canCreate={can('accounts', 'create')}
+              orders={orders}
+              containers={containers}
+              vehicleInternalCosts={vehicleInternalCosts}
+              companySettings={settings}
+              currency={currency}
+              rates={fxRates}
+              currentUser={staffProfile}
+              currentRole={role}
               canEdit={can('accounts', 'edit')}
-              canDelete={can('accounts', 'delete')}
+              canApprove={can('accounts', 'approve')}
               canExport={can('accounts', 'export')}
-              onCreateRecord={onCreateFinanceRecord}
-              onUpdateStatus={onUpdateFinanceStatus}
-              onDeleteRecord={onDeleteFinanceRecord}
+              onToast={onNotify}
             />
           )}
 
-          {/* 9. HUMAN RESOURCES */}
+          {/* 10. REPORTS */}
+          {activeSection === 'reports' && (
+            <ReportsPanel
+              vehicles={vehicles}
+              vehicleInternalCosts={vehicleInternalCosts}
+              orders={orders}
+              containers={containers}
+              financeRecords={financeRecords}
+              employees={hrEmployees}
+              currency={currency}
+              rates={fxRates}
+              currentUser={staffProfile}
+              currentRole={role}
+              onToast={onNotify}
+            />
+          )}
+
+          {/* 11. HUMAN RESOURCES */}
           {activeSection === 'hr' && (
             <HrManagementPanel
-              currency={currency}
-              fxRates={fxRates}
-              staffProfile={staffProfile}
               employees={hrEmployees}
+              hrPrivateMap={hrPrivateMap}
+              attendanceRecords={hrAttendance}
               leaveRequests={hrLeaveRequests}
-              canCreate={can('hr', 'create')}
-              canEdit={can('hr', 'edit')}
-              canDelete={can('hr', 'delete')}
-              canApprove={can('hr', 'approve')}
-              onSaveEmployee={onSaveHrEmployee}
-              onDeleteEmployee={onDeleteHrEmployee}
-              onCreateLeaveRequest={onCreateHrLeave}
-              onReviewLeave={onReviewHrLeave}
-            />
-          )}
-
-          {/* 10. DOCUMENT MANAGEMENT */}
-          {activeSection === 'documents' && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-                  Export Document Vault
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Manage Proforma Invoices, Bills of Lading, JEVIC/QISJ Inspection Reports, and
-                  Export Certificates with customer visibility controls.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {can('documents', 'create') && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      const ord = orders.find((o) => o.id === docOrderId) || orders[0];
-                      if (!ord) return;
-                      await onCreateDocument({
-                        orderId: ord.id,
-                        orderNumber: ord.orderNumber,
-                        customerId: ord.customerId,
-                        title: docTitle,
-                        docType,
-                        fileName: docFileName || `${docTitle.replace(/\s+/g, '_')}.pdf`,
-                        fileUrl: docUrl || 'https://auziotraders.com/docs/verified',
-                        isCustomerVisible: docVisible,
-                        notes: docNotes,
-                      });
-                      setDocTitle('');
-                      setDocFileName('');
-                      setDocUrl('');
-                      setDocNotes('');
-                    }}
-                    className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5 h-fit"
-                  >
-                    <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                      Register Export Document
-                    </h3>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Linked Export Order
-                      </label>
-                      <select
-                        value={docOrderId}
-                        onChange={(e) => setDocOrderId(e.target.value)}
-                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      >
-                        {orders.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.orderNumber} — {o.customerCompany}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Document Title *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={docTitle}
-                        onChange={(e) => setDocTitle(e.target.value)}
-                        placeholder="e.g. Original Bill of Lading"
-                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Document Category
-                      </label>
-                      <select
-                        value={docType}
-                        onChange={(e) => setDocType(e.target.value as ExportDocType)}
-                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      >
-                        <option value="proforma_invoice">Proforma Invoice</option>
-                        <option value="bill_of_lading">Bill of Lading (B/L)</option>
-                        <option value="export_certificate">Export Certificate</option>
-                        <option value="inspection_report">Inspection Report (JEVIC/QISJ)</option>
-                        <option value="auction_sheet">Auction Sheet</option>
-                        <option value="commercial_invoice">Commercial Invoice</option>
-                        <option value="internal_cost_sheet">Internal Cost Sheet</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        File URL / Storage Link
-                      </label>
-                      <input
-                        type="url"
-                        value={docUrl}
-                        onChange={(e) => setDocUrl(e.target.value)}
-                        placeholder="https://..."
-                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={docVisible}
-                        onChange={(e) => setDocVisible(e.target.checked)}
-                        className="accent-[#c8102e]"
-                      />
-                      Release immediately to Customer Portal
-                    </label>
-                    <button
-                      type="submit"
-                      className="w-full py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
-                    >
-                      Save Document Record
-                    </button>
-                  </form>
-                )}
-
-                <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
-                  {documents.length === 0 ? (
-                    <div className="p-10 text-center text-sm text-slate-500">
-                      No export documents registered yet.
-                    </div>
-                  ) : (
-                    documents.map((d) => (
-                      <div
-                        key={d.id}
-                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div>
-                          <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
-                            {d.orderNumber} · {d.docType.replace(/_/g, ' ').toUpperCase()}
-                          </div>
-                          <div className="text-sm font-bold text-slate-950 dark:text-white">
-                            {d.title}
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
-                            {d.fileName} · Uploaded by {d.uploadedByName}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {d.fileUrl && (
-                            <a
-                              href={d.fileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
-                              title="Open document"
-                            >
-                              <ExternalLink className="w-4 h-4" />
-                            </a>
-                          )}
-                          {can('documents', 'edit') && (
-                            <button
-                              type="button"
-                              onClick={() => void onToggleDocVisibility(d, !d.isCustomerVisible)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-                                d.isCustomerVisible
-                                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
-                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                              }`}
-                            >
-                              {d.isCustomerVisible ? (
-                                <>
-                                  <Eye className="w-3.5 h-3.5" />
-                                  Customer Visible
-                                </>
-                              ) : (
-                                <>
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                  Staff Only
-                                </>
-                              )}
-                            </button>
-                          )}
-                          {can('documents', 'delete') && (
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteDocument(d.id)}
-                              aria-label="Delete document"
-                              className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 11. REPORTS, TASKS & TEAM MESSAGING */}
-          {activeSection === 'reports' && (
-            <ReportsTasksHubPanel
-              currency={currency}
-              fxRates={fxRates}
-              staffProfile={staffProfile}
-              vehicles={vehicles}
+              payrollRuns={payrollRuns}
+              users={users}
               orders={orders}
-              inquiries={inquiries}
-              financeRecords={financeRecords}
-              teamTasks={teamTasks}
-              teamMessages={teamMessages}
-              canCreate={can('reports', 'create')}
-              canEdit={can('reports', 'create')}
-              canDelete={can('reports', 'delete') || role === 'admin'}
-              canExport={can('reports', 'export')}
-              onCreateTask={onCreateTeamTask}
-              onUpdateTaskStatus={onUpdateTeamTaskStatus}
-              onDeleteTask={onDeleteTeamTask}
-              onPostTeamMessage={onPostTeamMessage}
-              onDownloadFullBackup={handleDownloadFullBackup}
+              rates={fxRates}
+              currentUser={staffProfile}
+              currentRole={role}
+              canEdit={can('hr', 'edit')}
+              canApprove={can('hr', 'approve')}
+              onToast={onNotify}
             />
           )}
 
-          {/* 12. WEBSITE CMS */}
-          {activeSection === 'cms' && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-              <AdminCmsPanel
-                landingContent={landingContent}
-                testimonials={testimonials}
-                onSaveLandingContent={onSaveLandingContent}
-                onSaveTestimonial={onSaveTestimonial}
-                onDeleteTestimonial={onDeleteTestimonial}
-              />
-            </div>
+          {/* 12. TASKS */}
+          {activeSection === 'tasks' && (
+            <TasksPanel
+              tasks={teamTasks}
+              users={users}
+              orders={orders}
+              containers={containers}
+              currentUser={staffProfile}
+              onToast={onNotify}
+            />
           )}
 
-          {/* 13. AI & AUTOMATION ASSISTANT */}
+          {/* 13. TEAM MESSAGES */}
+          {activeSection === 'messages' && (
+            <TeamMessagesPanel
+              messages={teamMessages}
+              users={users}
+              currentUser={staffProfile}
+              onToast={onNotify}
+            />
+          )}
+
+          {/* 14. WEBSITE CMS */}
+          {activeSection === 'cms' && (
+            <AdminCmsPanel
+              landingContent={landingContent}
+              companySettings={settings}
+              cmsVersions={cmsVersions}
+              testimonials={testimonials}
+              currentUser={staffProfile}
+              currentRole={role}
+              onSaveLandingContent={onSaveLandingContent}
+              onSaveTestimonial={onSaveTestimonial}
+              onDeleteTestimonial={onDeleteTestimonial}
+              onOpenSettings={can('settings', 'view') ? () => setActiveSection('settings') : undefined}
+              onToast={onNotify}
+            />
+          )}
+
+          {/* 15. AI ASSISTANT */}
           {activeSection === 'ai' && (
             <AiAutomationPanel
               key={`${aiPreset.tool}-${aiPreset.prompt.slice(0, 20)}`}
+              role={role}
+              currentUser={staffProfile}
+              companySettings={settings}
               vehicles={vehicles}
               users={users}
               sourcingRequests={sourcingRequests}
@@ -2907,14 +2707,14 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             />
           )}
 
-          {/* 14. USERS, ROLES, INVITATIONS & GRANULAR PERMISSIONS */}
+          {/* 16. USERS & ROLES */}
           {activeSection === 'users' && (
             <UsersPermissionsPanel
               users={users}
               staffInvitations={staffInvitations}
               currentUserUid={staffProfile?.uid}
               currentUserEmail={staffProfile?.email}
-              canCreate={can('users', 'create') || role === 'admin' || role === 'management'}
+              canCreate={can('users', 'create')}
               canEdit={can('users', 'edit')}
               onUpdateUser={onUpdateUserRole}
               onCreateInvitation={onCreateStaffInvitation}
@@ -2922,23 +2722,12 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             />
           )}
 
-          {/* 15. API INTEGRATIONS (EXCHANGE RATE API & AISSTREAM VESSEL TRACKING) */}
+          {/* 17. API INTEGRATIONS */}
           {activeSection === 'integrations' && (
             <ApiIntegrationsPanel
               role={role}
-              canEditSettings={
-                can('settings', 'edit') ||
-                role === 'accounts' ||
-                role === 'it' ||
-                role === 'management' ||
-                role === 'admin'
-              }
-              canEditLogistics={
-                can('logistics', 'edit') ||
-                role === 'operations' ||
-                role === 'management' ||
-                role === 'admin'
-              }
+              canEditSettings={can('api_integrations', 'edit') || can('settings', 'edit')}
+              canEditLogistics={can('logistics', 'edit')}
               liveFx={liveFx}
               fxCache={fxCache}
               integrationConfig={integrationConfig}
@@ -2958,32 +2747,38 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             />
           )}
 
-          {/* 16. SETTINGS, AUTOMATIC FX, PROTECTED BANKING & AUDIT */}
+          {/* 18. SETTINGS */}
           {activeSection === 'settings' && (
             <AdminSettingsPanel
               role={role}
+              currentUser={staffProfile}
               settings={settings}
+              bankingSettings={bankingSettings}
               liveFx={liveFx}
               auditLogs={auditLogs}
               canEditSettings={can('settings', 'edit')}
               canViewBanking={can('banking', 'view')}
               canEditBanking={can('banking', 'edit')}
-              canExport={can('settings', 'export')}
+              canExport={canRunBackups(role)}
               onRefreshFx={() => void onRefreshFx()}
               onSaveCompanyProfile={onSaveSettings}
               onSaveBankingDetails={onSaveBankingDetails}
-              onDownloadFullBackup={handleDownloadFullBackup}
-              onSeedDatabase={onSeedDatabase}
-              onClearSampleData={onClearSampleData}
+              onDownloadFullBackup={() => void handleDownloadFullBackup()}
+              onToast={onNotify}
             />
           )}
         </main>
       </div>
 
-      {/* Add / Edit / Import Vehicle Modal */}
+      {/* Vehicle Add / Edit SlideDrawer */}
       {vehicleModalOpen && (
         <AdminVehicleModal
           vehicle={editingVehicle}
+          existingVehicles={vehicles}
+          existingInternalCost={editingVehicle ? vehicleInternalCosts[editingVehicle.id] || null : null}
+          canManageCost={canViewCostAndMargin(role)}
+          actorRole={role}
+          actorName={staffProfile?.displayName || 'Staff'}
           isImportMode={isImportMode}
           onClose={() => {
             setVehicleModalOpen(false);
@@ -2991,10 +2786,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             setIsImportMode(false);
           }}
           onSaved={(msg) => {
-            onNotify(msg);
             setVehicleModalOpen(false);
             setEditingVehicle(null);
             setIsImportMode(false);
+            onNotify(msg);
           }}
         />
       )}

@@ -341,7 +341,7 @@ export function SearchFilterBanner({
               SEARCH
             </button>
             <div className="text-center shrink-0">
-              <span className="text-lg font-extrabold font-mono tabular-nums text-slate-950">
+              <span className="text-lg font-extrabold tabular-nums text-slate-950">
                 {matchCount.toLocaleString()}
               </span>{' '}
               <span className="text-xs font-semibold text-slate-950">items match</span>

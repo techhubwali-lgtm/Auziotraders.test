@@ -4,13 +4,18 @@ export type PersistedUserRole =
   | 'customer'
   | 'dealer'
   | 'sales'
+  | 'team_lead'
   | 'sales_manager'
+  | 'manager'
   | 'accounts'
   | 'operations'
   | 'hr'
+  | 'marketing'
   | 'it'
   | 'management'
-  | 'admin';
+  | 'sub_admin'
+  | 'admin'
+  | 'owner';
 
 export type UserRole = 'visitor' | PersistedUserRole;
 
@@ -29,9 +34,13 @@ export type AdminModuleKey =
   | 'hr'
   | 'documents'
   | 'reports'
+  | 'tasks'
+  | 'messages'
   | 'cms'
   | 'ai'
   | 'users'
+  | 'api_integrations'
+  | 'backups'
   | 'settings';
 
 export type RolePermissionsMap = Partial<Record<AdminModuleKey, PermissionAction[]>>;
@@ -173,8 +182,16 @@ export interface Vehicle {
   originPort: OriginPort;
   volumeM3: number;
   fobPriceUsd: number;
+  sellingCurrency?: CurrencyCode;
+  costPriceUsd?: number; // Populated only for Owner/Admin/Manager/Finance from private vehicleInternal
+  showOnWebsite?: boolean;
+  auctionSheetUrl?: string;
+  reservationRequestedByUid?: string;
+  reservationRequestedByName?: string;
+  reservationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   status: VehicleStatus;
   featured: boolean;
+  archived?: boolean;
   images: string[];
   features: string[];
   auctionReport: AuctionReport;
@@ -201,14 +218,19 @@ export interface LiveAuctionHouseOption {
   count: number;
 }
 
+export type LiveAuctionFeedMode = 'live_proxy' | 'auc_vip' | 'ajes_api' | 'unavailable';
+
 export interface LiveAuctionMetaResponse {
   ok: boolean;
   source: string;
-  mode: 'live_proxy' | 'ajes_api' | 'unavailable';
+  mode: LiveAuctionFeedMode;
   makes: LiveAuctionMakeOption[];
   modelsByMake: Record<string, LiveAuctionModelOption[]>;
   auctions?: LiveAuctionHouseOption[];
   totalEstimatedLots: number;
+  totalSoldStatsLots?: number;
+  totalFixedPriceLots?: number;
+  vipAuthenticated?: boolean;
   syncedAt: string;
   cached: boolean;
   message?: string;
@@ -217,9 +239,12 @@ export interface LiveAuctionMetaResponse {
 export interface LiveAuctionSearchResponse {
   ok: boolean;
   source: string;
-  mode: 'live_proxy' | 'ajes_api' | 'unavailable';
+  mode: LiveAuctionFeedMode;
   table?: AuctionFeedTable;
   totalMatches: number;
+  rawUpstreamMatches?: number;
+  guestLockedRows?: number;
+  vipAuthenticated?: boolean;
   page: number;
   pageSize: number;
   totalPages: number;
@@ -233,7 +258,7 @@ export interface LiveAuctionLotDetailResponse {
   ok: boolean;
   lotId: string;
   table?: AuctionFeedTable;
-  mode?: 'live_proxy' | 'ajes_api' | 'unavailable';
+  mode?: LiveAuctionFeedMode;
   images: string[];
   fullImages: string[];
   thumbnails: string[];
@@ -247,11 +272,14 @@ export interface LiveAuctionLotDetailResponse {
 export interface LiveAuctionStatusResponse {
   ok: boolean;
   source: string;
-  mode: 'live_proxy' | 'ajes_api' | 'unavailable';
+  mode: LiveAuctionFeedMode;
   reachable: boolean;
   ajesApiConfigured: boolean;
+  vipConfigured?: boolean;
+  vipAuthenticated?: boolean;
   makesCount: number;
   totalEstimatedLots: number;
+  totalSoldStatsLots?: number;
   checkedAt: string;
   message: string;
 }
@@ -268,6 +296,7 @@ export interface UserProfile {
   designationLevel?: DesignationLevel;
   employeeCode?: string;
   reportingManagerName?: string;
+  teamLeadUid?: string;
   accountStatus?: AccountStatus;
   twoFactorRequired?: boolean;
   permissions?: RolePermissionsMap;
@@ -275,10 +304,20 @@ export interface UserProfile {
   country: string;
   defaultPortId: string;
   phone: string;
+  consigneeName?: string;
   consigneeAddress: string;
+  notifyParty?: string;
+  dhlAddress?: string;
+  vatNumber?: string;
+  companyRegNumber?: string;
+  kycStatus?: 'not_submitted' | 'pending' | 'under_review' | 'approved' | 'rejected';
+  kycNote?: string;
+  savedVehicleIds?: string[];
+  assignedRepUid?: string;
   assignedRepName: string;
   assignedRepEmail: string;
   verified: boolean;
+  archived?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -378,6 +417,7 @@ export interface Quotation {
   lockedExchangeRate?: number;
   lockedCurrency?: CurrencyCode;
   lockedRateDate?: string;
+  createdByUid?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -415,6 +455,24 @@ export interface ExportOrder {
   etdDate: string;
   etaDate: string;
   scheduleIsEstimate: boolean;
+  assignedRepUid?: string;
+  assignedRepName?: string;
+  teamLeadUid?: string;
+  containerId?: string;
+  containerNumber?: string;
+  paidUsd?: number;
+  balanceUsd?: number;
+  costPriceUsd?: number;
+  milestoneHistory?: Array<{
+    milestone: TradeOrderMilestone;
+    actorName: string;
+    actorUid: string;
+    timestamp: string;
+    note?: string;
+  }>;
+  courierName?: string;
+  courierTrackingNumber?: string;
+  archived?: boolean;
   lockedExchangeRate?: number;
   lockedCurrency?: CurrencyCode;
   lockedRateDate?: string;
@@ -436,11 +494,15 @@ export interface OrderMessage {
 
 export type ExportDocType =
   | 'proforma_invoice'
+  | 'commercial_invoice'
   | 'export_certificate'
+  | 'english_translation'
   | 'bill_of_lading'
   | 'auction_sheet'
   | 'inspection_report'
-  | 'commercial_invoice'
+  | 'shipping_instruction'
+  | 'payment_receipt'
+  | 'auction_purchase_invoice'
   | 'internal_cost_sheet';
 
 export interface ExportDocument {
@@ -448,6 +510,8 @@ export interface ExportDocument {
   orderId: string;
   orderNumber: string;
   customerId: string;
+  chassisCode?: string;
+  containerId?: string;
   title: string;
   docType: ExportDocType;
   fileName: string;
@@ -455,6 +519,23 @@ export interface ExportDocument {
   isCustomerVisible: boolean;
   uploadedByName: string;
   notes: string;
+  version?: number;
+  previousVersions?: Array<{
+    version: number;
+    fileName: string;
+    fileUrl: string;
+    replacedAt: string;
+    replacedByName: string;
+  }>;
+  overrideReason?: string;
+  overrideByName?: string;
+  viewLogs?: Array<{
+    viewerUid: string;
+    viewerName: string;
+    action: 'view' | 'download';
+    timestamp: string;
+  }>;
+  archived?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -462,12 +543,15 @@ export interface ExportDocument {
 export interface AuditLogEntry {
   id: string;
   actorUid: string;
+  actorName?: string;
   actorEmail: string;
   actorRole: UserRole;
   action: string;
   targetType: string;
   targetId: string;
   summary: string;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
   createdAt?: unknown;
 }
 
@@ -571,6 +655,10 @@ export interface Inquiry {
   vesselName: string;
   etaDate: string;
   adminNotes: string;
+  assignedRepUid?: string;
+  assignedRepName?: string;
+  assignedRepEmail?: string;
+  archived?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -611,17 +699,38 @@ export interface ExchangeRates {
 
 export interface CompanySettings {
   companyName: string;
+  legalName?: string;
+  registrationNumber?: string;
+  companyRegNumber?: string;
+  companyRegistrationNumber?: string;
+  vatNumber?: string;
+  licenseNumber?: string;
   tagline: string;
   officeAddress: string;
   supportEmail: string;
+  companyPhone?: string;
+  supportPhone?: string;
+  phone?: string;
   whatsappPhone: string;
+  whatsappNumber?: string;
   bankName: string;
   bankBranch: string;
   accountName: string;
   accountNumber: string;
   swiftCode: string;
+  iban?: string;
   bankAddress: string;
+  invoicePrefix?: string;
   invoiceValidityDays: number;
+  quoteValidityDays?: number;
+  timezone?: string;
+  logoUrl?: string;
+  stampUrl?: string;
+  signatureUrl?: string;
+  approvalThresholdUsd?: number;
+  expenseApprovalThresholdUsd?: number;
+  aiDailyLimitPerUser?: number;
+  showThirdPartyBadges?: boolean;
   exchangeRates: ExchangeRates;
   updatedAt?: unknown;
 }
@@ -741,23 +850,35 @@ export interface ProformaDraft {
 // Enterprise Admin Console Modules (Accounts, HR, Tasks, Messaging, Targets)
 // =============================================================================
 
-export type FinanceRecordType = 'invoice' | 'payment' | 'expense';
-export type FinanceRecordStatus = 'paid' | 'pending' | 'overdue' | 'reconciled';
+export type FinanceRecordType = 'invoice' | 'payment' | 'expense' | 'reversal';
+export type FinanceRecordStatus = 'paid' | 'pending' | 'overdue' | 'reconciled' | 'awaiting_approval' | 'reversed';
 
 export interface FinanceRecord {
   id: string;
   type: FinanceRecordType;
+  invoiceKind?: 'proforma' | 'commercial';
   referenceCode: string;
   orderId: string;
   orderNumber: string;
+  containerId?: string;
   counterpartyName: string;
   category: string;
   amountUsd: number;
+  nativeAmount?: number;
+  lockedExchangeRate?: number;
   currency: CurrencyCode;
   status: FinanceRecordStatus;
   reconciled: boolean;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  approvedByOwnerName?: string;
+  proofFileUrl?: string;
+  proofFileName?: string;
+  reversedOfId?: string;
+  dueDate?: string;
   transactionDate: string;
   notes: string;
+  archived?: boolean;
   createdByUid: string;
   createdByName: string;
   createdAt?: unknown;
@@ -766,35 +887,86 @@ export interface FinanceRecord {
 
 export interface HrEmployee {
   id: string;
+  authUid?: string;
   employeeCode: string;
   fullName: string;
   email: string;
   phone: string;
   department: string;
   jobTitle: string;
+  role?: PersistedUserRole;
+  teamLeadUid?: string;
+  teamLeadName?: string;
   status: 'active' | 'on_leave' | 'inactive';
   baseSalaryUsd: number;
+  baseSalaryPkr?: number;
   commissionRatePct: number;
   attendanceDaysThisMonth: number;
   leaveDaysRemaining: number;
+  annualLeaveBalance?: number;
+  sickLeaveBalance?: number;
+  casualLeaveBalance?: number;
   performanceRating: number;
   joinedDate: string;
   notes: string;
+  archived?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface HrPrivateRecord {
+  id: string; // matches HrEmployee.id
+  cnic: string;
+  homeAddress: string;
+  baseSalaryPkr: number;
+  bankName: string;
+  bankAccountNumber: string;
+  iban?: string;
+  updatedAt?: unknown;
+}
+
+export interface HrAttendanceRecord {
+  id: string;
+  employeeId: string;
+  employeeUid: string;
+  employeeName: string;
+  date: string; // YYYY-MM-DD
+  checkInAt: string;
+  checkOutAt?: string;
+  status: 'present' | 'late' | 'half_day' | 'absent';
+  createdAt?: unknown;
+}
+
+export interface HrPayrollRun {
+  id: string;
+  month: string; // YYYY-MM
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  baseSalaryPkr: number;
+  commissionPkr: number;
+  deductionsPkr: number;
+  netPayPkr: number;
+  fxPkrPerUsd: number;
+  status: 'draft' | 'approved' | 'paid';
+  postedExpenseId?: string;
+  createdAt?: unknown;
 }
 
 export interface HrLeaveRequest {
   id: string;
   employeeId: string;
+  employeeUid?: string;
   employeeName: string;
   department: string;
-  leaveType: 'annual' | 'sick' | 'personal' | 'unpaid';
+  teamLeadUid?: string;
+  leaveType: 'annual' | 'sick' | 'casual' | 'personal' | 'unpaid';
   startDate: string;
   endDate: string;
   days: number;
   reason: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'team_lead_approved' | 'approved' | 'rejected';
+  teamLeadApprovedBy?: string;
   reviewedByName: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -805,26 +977,135 @@ export interface TeamTask {
   title: string;
   description: string;
   department: string;
+  assignedToUid?: string;
   assignedToName: string;
+  linkedType?: 'lead' | 'order' | 'container' | 'general';
+  linkedId?: string;
+  linkedCode?: string;
   priority: 'low' | 'medium' | 'high' | 'urgent';
   status: 'todo' | 'in_progress' | 'review' | 'done';
   dueDate: string;
+  reminderSent?: boolean;
+  archived?: boolean;
   createdByUid: string;
   createdByName: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
 
-export type TeamChannelId = 'general' | 'sales' | 'operations' | 'accounts' | 'management';
+export type TeamChannelId = 'general' | 'sales' | 'logistics' | 'operations' | 'accounts' | 'management' | 'direct';
 
 export interface TeamChannelMessage {
   id: string;
   channel: TeamChannelId;
+  dmRecipientUid?: string;
+  dmRecipientName?: string;
   senderUid: string;
   senderName: string;
   senderRole: PersistedUserRole;
   body: string;
+  mentions?: string[];
+  linkedRecordCode?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
   createdAt?: unknown;
+}
+
+export type ContainerStage =
+  | 'in_yard'
+  | 'vessel_booked'
+  | 'on_water'
+  | 'arrived_port'
+  | 'delivered';
+
+export interface ContainerShipment {
+  id: string;
+  containerNumber: string;
+  sealNumber: string;
+  shippingLine: string;
+  vesselName: string;
+  imoNumber: string;
+  mmsiNumber: string;
+  voyageNumber: string;
+  loadingPort: string;
+  dischargePort: string; // e.g. Southampton, Liverpool
+  blNumber: string;
+  etdDate: string;
+  etaDate: string;
+  originalEtaDate?: string;
+  shippingCostUsd: number;
+  clearingAgentName: string;
+  clearingAgentPhone: string;
+  customsStatus: 'pending' | 'submitted' | 'cleared' | 'hold';
+  stage: ContainerStage;
+  orderIds: string[];
+  vehicleIds: string[];
+  courierName?: string;
+  courierTrackingNumber?: string;
+  notes?: string;
+  archived?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface VehicleInternalCost {
+  id: string; // matches Vehicle.id
+  costPriceUsd: number;
+  costCurrency: CurrencyCode;
+  auctionFeeUsd: number;
+  inlandTransportUsd: number;
+  repairCostUsd: number;
+  supplierName?: string;
+  notes?: string;
+  updatedAt?: unknown;
+}
+
+export interface KycSubmission {
+  id: string;
+  customerId: string;
+  customerName: string;
+  customerEmail?: string;
+  companyName: string;
+  docCategory?: string;
+  idDocumentUrl: string;
+  idDocumentName: string;
+  fileUrl?: string;
+  fileName?: string;
+  businessDocUrl?: string;
+  businessDocName?: string;
+  vatNumber?: string;
+  companyRegNumber?: string;
+  status: 'pending' | 'under_review' | 'approved' | 'rejected';
+  reviewedByName?: string;
+  reviewNote?: string;
+  reviewerNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CmsVersionRecord {
+  id: string;
+  versionNumber: number;
+  status: 'draft' | 'published';
+  savedByName: string;
+  summary: string;
+  content: LandingPageContent;
+  createdAt?: unknown;
+}
+
+export interface BankingSettingsDoc {
+  bankName: string;
+  bankBranch: string;
+  accountName: string;
+  accountNumber: string;
+  swiftCode: string;
+  iban: string;
+  sortCode?: string;
+  beneficiaryCurrency?: string;
+  bankAddress: string;
+  updatedByUid: string;
+  updatedByEmail: string;
+  updatedAt?: unknown;
 }
 
 export interface SalesTarget {
@@ -838,6 +1119,30 @@ export interface SalesTarget {
   soldUnits: number;
   commissionRatePct: number;
   notes: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SalesPreviousWork {
+  id: string;
+  repUid: string;
+  repName: string;
+  repEmail: string;
+  teamLeadUid?: string;
+  workType: 'vehicle_sale' | 'dealer_account' | 'auction_sourcing' | 'repeat_client' | 'other';
+  title: string;
+  customerName: string;
+  customerCompany: string;
+  vehicleSummary: string;
+  chassisCode?: string;
+  destinationPort: string;
+  dealValueUsd: number;
+  currency: CurrencyCode;
+  completedDate: string; // YYYY-MM-DD
+  proofUrl?: string;
+  proofFileName?: string;
+  notes: string;
+  archived?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

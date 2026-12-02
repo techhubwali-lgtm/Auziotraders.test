@@ -60,11 +60,11 @@ export function AuctionSheetPanel({
           <h2 className="text-base font-semibold text-slate-900">
             Japanese Auction Grade Sheet & Inspection Report
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5 font-mono">
+          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
             {report.auctionHouse} · Lot #{report.lotNumber} · Inspected {report.inspectionDate}
           </p>
         </div>
-        <div className="flex items-center gap-6 font-mono tabular-nums">
+        <div className="flex items-center gap-6 tabular-nums">
           <div className="text-right">
             <div className="text-[11px] text-slate-500">Exterior Grade</div>
             <div className="text-xl font-bold text-slate-950">{report.exteriorGrade}</div>
@@ -84,7 +84,7 @@ export function AuctionSheetPanel({
             <h3 className="text-sm font-semibold text-slate-900">
               Exterior Body Condition Diagram
             </h3>
-            <span className="text-xs font-mono text-slate-500">
+            <span className="text-xs tabular-nums text-slate-500">
               {markedEntries.length} panel {markedEntries.length === 1 ? 'note' : 'notes'}
             </span>
           </div>
@@ -202,7 +202,7 @@ export function AuctionSheetPanel({
                   <span className="font-semibold text-slate-900">
                     {PANEL_COORDS[selectedPanel]?.label}
                   </span>
-                  <span className="font-mono font-bold text-[#c8102e]">
+                  <span className="tabular-nums font-bold text-[#c8102e]">
                     Code {selectedCode}
                   </span>
                 </div>
@@ -216,7 +216,7 @@ export function AuctionSheetPanel({
             )}
           </div>
 
-          <div className="mt-3 text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1 font-mono">
+          <div className="mt-3 text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
             <span>A1: Minor Scratch</span>
             <span>·</span>
             <span>U1: Small Dimple</span>
@@ -234,7 +234,7 @@ export function AuctionSheetPanel({
               <h3 className="text-sm font-semibold text-slate-900">
                 Mechanical & Structural Verification
               </h3>
-              <span className="text-xs font-mono text-slate-500">
+              <span className="text-xs tabular-nums text-slate-500">
                 Chassis {chassisCode}
               </span>
             </div>
@@ -246,7 +246,7 @@ export function AuctionSheetPanel({
                   className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-sm"
                 >
                   <span className="text-slate-600 font-medium">{row.label}</span>
-                  <span className="text-slate-900 font-mono text-xs inline-flex items-center gap-1.5">
+                  <span className="text-slate-900 tabular-nums text-xs inline-flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                     {row.value}
                   </span>

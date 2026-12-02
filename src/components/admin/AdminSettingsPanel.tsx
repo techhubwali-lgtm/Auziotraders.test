@@ -10,20 +10,35 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Unlock,
+  Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { WORLD_CURRENCIES } from '../../data/currencies';
+import { canEditBankingDetails, canRunBackups, isOwnerRole } from '../../data/permissions';
+import { uploadFileAsset } from '../../lib/firebase';
+import {
+  cleanupTestRecordsOwnerOnly,
+  saveBankingSettingsOwnerOnly,
+  saveExtendedCompanyProfile,
+} from '../../services/enterpriseService';
+import { formatDateTime, isValidEmail, isValidIntlPhone } from '../../utils/formatters';
+import { ConfirmModal, FieldError } from '../ui/DesignSystem';
 import type {
   AuditLogEntry,
+  BankingSettingsDoc,
   CompanySettings,
   LiveExchangeRateState,
+  UserProfile,
   UserRole,
 } from '../../types/portal';
 
 interface AdminSettingsPanelProps {
   role: UserRole;
+  currentUser?: UserProfile | null;
   settings: CompanySettings;
+  bankingSettings?: BankingSettingsDoc | null;
   liveFx: LiveExchangeRateState;
   auditLogs: AuditLogEntry[];
   canEditSettings: boolean;
@@ -34,83 +49,119 @@ interface AdminSettingsPanelProps {
   onSaveCompanyProfile: (next: CompanySettings) => Promise<void>;
   onSaveBankingDetails: (next: CompanySettings, verificationReason: string) => Promise<void>;
   onDownloadFullBackup: () => void;
-  onSeedDatabase: () => Promise<void>;
-  onClearSampleData: () => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
-const HIGHLIGHT_CURRENCIES = ['JPY', 'EUR', 'GBP', 'AUD', 'KES', 'ZAR', 'NZD', 'CAD', 'AED', 'UGX'];
+const HIGHLIGHT_CURRENCIES = ['GBP', 'JPY', 'USD', 'PKR', 'KES', 'EUR', 'AUD', 'AED', 'CAD', 'ZAR'];
 
 export function AdminSettingsPanel({
   role,
+  currentUser = null,
   settings,
+  bankingSettings = null,
   liveFx,
   auditLogs,
   canEditSettings,
   canViewBanking,
-  canEditBanking,
-  canExport,
   onRefreshFx,
   onSaveCompanyProfile,
-  onSaveBankingDetails,
   onDownloadFullBackup,
-  onSeedDatabase,
-  onClearSampleData,
+  onToast,
 }: AdminSettingsPanelProps) {
-  const [subTab, setSubTab] = useState<'company' | 'exchange' | 'banking' | 'security'>('company');
+  const isOwner = isOwnerRole(role);
+  const allowBankingEdit = canEditBankingDetails(role);
+  const allowBackup = canRunBackups(role);
 
-  // Company Profile draft (strictly separated from banking & exchange rates)
+  const [subTab, setSubTab] = useState<'company' | 'exchange' | 'banking' | 'audit'>('company');
+
+  // Single-source Company Profile draft
   const [companyDraft, setCompanyDraft] = useState({
-    companyName: settings.companyName,
-    tagline: settings.tagline,
-    officeAddress: settings.officeAddress,
-    supportEmail: settings.supportEmail,
-    whatsappPhone: settings.whatsappPhone,
-    invoiceValidityDays: settings.invoiceValidityDays,
+    companyName: settings.companyName || 'Auzio Traders',
+    legalName: settings.legalName || settings.companyName || 'Auzio Traders',
+    companyRegNumber: settings.companyRegNumber || '',
+    vatNumber: settings.vatNumber || '',
+    licenseNumber: settings.licenseNumber || '',
+    tagline: settings.tagline || '',
+    officeAddress: settings.officeAddress || '',
+    supportEmail: settings.supportEmail || '',
+    companyPhone: settings.companyPhone || '',
+    whatsappPhone: settings.whatsappPhone || '',
+    invoicePrefix: settings.invoicePrefix || 'AUZ-INV',
+    invoiceValidityDays: settings.invoiceValidityDays || 7,
+    timezone: settings.timezone || 'Asia/Tokyo',
+    expenseApprovalThresholdUsd: settings.expenseApprovalThresholdUsd ?? 1000,
+    aiDailyLimitPerUser: settings.aiDailyLimitPerUser ?? 25,
+    showThirdPartyBadges: Boolean(settings.showThirdPartyBadges),
+    logoUrl: settings.logoUrl || '',
+    stampUrl: settings.stampUrl || '',
+    signatureUrl: settings.signatureUrl || '',
   });
+  const [companyErrors, setCompanyErrors] = useState<Record<string, string>>({});
   const [savingCompany, setSavingCompany] = useState(false);
+  const [uploadingField, setUploadingField] = useState<string | null>(null);
 
-  // Protected Banking draft (locked by default)
+  // Owner-only Banking Details draft
   const [bankingUnlocked, setBankingUnlocked] = useState(false);
   const [bankingDraft, setBankingDraft] = useState({
-    bankName: settings.bankName,
-    bankBranch: settings.bankBranch,
-    accountName: settings.accountName,
-    accountNumber: settings.accountNumber,
-    swiftCode: settings.swiftCode,
-    bankAddress: settings.bankAddress,
+    bankName: bankingSettings?.bankName || settings.bankName || '',
+    bankBranch: bankingSettings?.bankBranch || settings.bankBranch || '',
+    accountName: bankingSettings?.accountName || settings.accountName || '',
+    accountNumber: bankingSettings?.accountNumber || settings.accountNumber || '',
+    iban: bankingSettings?.iban || '',
+    sortCode: bankingSettings?.sortCode || '',
+    swiftCode: bankingSettings?.swiftCode || settings.swiftCode || '',
+    bankAddress: bankingSettings?.bankAddress || settings.bankAddress || '',
+    beneficiaryCurrency: bankingSettings?.beneficiaryCurrency || 'GBP',
   });
-  const [confirmSwift, setConfirmSwift] = useState('');
+  const [reauthPassword, setReauthPassword] = useState('');
   const [verificationReason, setVerificationReason] = useState('');
   const [bankingError, setBankingError] = useState('');
   const [savingBanking, setSavingBanking] = useState(false);
 
-  // Audit filter
+  // Audit Log search
   const [auditSearch, setAuditSearch] = useState('');
 
-  // Dev-only Danger Zone (completely omitted from production builds)
-  const isDevAdmin = Boolean(import.meta.env.DEV && role === 'admin');
-  const [devPanelOpen, setDevPanelOpen] = useState(false);
-  const [devConfirmPhrase, setDevConfirmPhrase] = useState('');
-  const [runningDevAction, setRunningDevAction] = useState(false);
+  // Owner Test Data Cleanup modal
+  const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
+  const [cleaningUp, setCleaningUp] = useState(false);
 
   useEffect(() => {
     setCompanyDraft({
-      companyName: settings.companyName,
-      tagline: settings.tagline,
-      officeAddress: settings.officeAddress,
-      supportEmail: settings.supportEmail,
-      whatsappPhone: settings.whatsappPhone,
-      invoiceValidityDays: settings.invoiceValidityDays,
-    });
-    setBankingDraft({
-      bankName: settings.bankName,
-      bankBranch: settings.bankBranch,
-      accountName: settings.accountName,
-      accountNumber: settings.accountNumber,
-      swiftCode: settings.swiftCode,
-      bankAddress: settings.bankAddress,
+      companyName: settings.companyName || 'Auzio Traders',
+      legalName: settings.legalName || settings.companyName || 'Auzio Traders',
+      companyRegNumber: settings.companyRegNumber || '',
+      vatNumber: settings.vatNumber || '',
+      licenseNumber: settings.licenseNumber || '',
+      tagline: settings.tagline || '',
+      officeAddress: settings.officeAddress || '',
+      supportEmail: settings.supportEmail || '',
+      companyPhone: settings.companyPhone || '',
+      whatsappPhone: settings.whatsappPhone || '',
+      invoicePrefix: settings.invoicePrefix || 'AUZ-INV',
+      invoiceValidityDays: settings.invoiceValidityDays || 7,
+      timezone: settings.timezone || 'Asia/Tokyo',
+      expenseApprovalThresholdUsd: settings.expenseApprovalThresholdUsd ?? 1000,
+      aiDailyLimitPerUser: settings.aiDailyLimitPerUser ?? 25,
+      showThirdPartyBadges: Boolean(settings.showThirdPartyBadges),
+      logoUrl: settings.logoUrl || '',
+      stampUrl: settings.stampUrl || '',
+      signatureUrl: settings.signatureUrl || '',
     });
   }, [settings]);
+
+  useEffect(() => {
+    setBankingDraft({
+      bankName: bankingSettings?.bankName || settings.bankName || '',
+      bankBranch: bankingSettings?.bankBranch || settings.bankBranch || '',
+      accountName: bankingSettings?.accountName || settings.accountName || '',
+      accountNumber: bankingSettings?.accountNumber || settings.accountNumber || '',
+      iban: bankingSettings?.iban || '',
+      sortCode: bankingSettings?.sortCode || '',
+      swiftCode: bankingSettings?.swiftCode || settings.swiftCode || '',
+      bankAddress: bankingSettings?.bankAddress || settings.bankAddress || '',
+      beneficiaryCurrency: bankingSettings?.beneficiaryCurrency || 'GBP',
+    });
+  }, [bankingSettings, settings]);
 
   const bankingAuditLogs = useMemo(
     () => auditLogs.filter((l) => l.action === 'banking_details_updated'),
@@ -125,123 +176,352 @@ export function AdminSettingsPanel({
         l.action.toLowerCase().includes(q) ||
         l.summary.toLowerCase().includes(q) ||
         l.actorEmail.toLowerCase().includes(q) ||
+        (l.actorName || '').toLowerCase().includes(q) ||
         l.targetType.toLowerCase().includes(q)
     );
   }, [auditLogs, auditSearch]);
+
+  const handleUploadBrandAsset = async (
+    field: 'logoUrl' | 'stampUrl' | 'signatureUrl',
+    file: File | null
+  ) => {
+    if (!file) return;
+    setUploadingField(field);
+    try {
+      const uploaded = await uploadFileAsset(`company/${field}`, file);
+      setCompanyDraft((prev) => ({ ...prev, [field]: uploaded.url }));
+      onToast?.('Asset uploaded — remember to save Company Profile.');
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Asset upload failed.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  const handleSaveCompany = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEditSettings) return;
+    const errs: Record<string, string> = {};
+    if (!companyDraft.companyName.trim()) errs.companyName = 'Company name is required.';
+    if (companyDraft.supportEmail.trim() && !isValidEmail(companyDraft.supportEmail)) {
+      errs.supportEmail = 'Enter a valid email address.';
+    }
+    if (companyDraft.companyPhone.trim() && !isValidIntlPhone(companyDraft.companyPhone)) {
+      errs.companyPhone = 'Use international format with country code (e.g. +44... or +81...).';
+    }
+    if (companyDraft.whatsappPhone.trim() && !isValidIntlPhone(companyDraft.whatsappPhone)) {
+      errs.whatsappPhone = 'Use international format with country code (e.g. +44... or +81...).';
+    }
+    setCompanyErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSavingCompany(true);
+    try {
+      const merged: CompanySettings = {
+        ...settings,
+        ...companyDraft,
+        registrationNumber: companyDraft.companyRegNumber,
+        companyRegistrationNumber: companyDraft.companyRegNumber,
+        supportPhone: companyDraft.companyPhone,
+        phone: companyDraft.companyPhone,
+        whatsappNumber: companyDraft.whatsappPhone,
+        approvalThresholdUsd: companyDraft.expenseApprovalThresholdUsd,
+      };
+      await saveExtendedCompanyProfile(
+        merged,
+        settings,
+        role,
+        currentUser?.displayName || 'Admin'
+      );
+      await onSaveCompanyProfile(merged);
+      onToast?.('Company profile saved across website, invoices, and customer portal.');
+    } finally {
+      setSavingCompany(false);
+    }
+  };
+
+  const handleSaveBanking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBankingError('');
+    if (!allowBankingEdit || !bankingUnlocked) return;
+    if (!bankingDraft.bankName.trim() || !bankingDraft.accountName.trim() || !bankingDraft.accountNumber.trim()) {
+      setBankingError('Bank Name, Beneficiary Account Name, and Account Number are required.');
+      return;
+    }
+    if (verificationReason.trim().length < 8) {
+      setBankingError('Provide a clear reason (at least 8 characters) for the audit trail.');
+      return;
+    }
+    setSavingBanking(true);
+    try {
+      await saveBankingSettingsOwnerOnly({
+        banking: {
+          bankName: bankingDraft.bankName.trim(),
+          bankBranch: bankingDraft.bankBranch.trim(),
+          accountName: bankingDraft.accountName.trim(),
+          accountNumber: bankingDraft.accountNumber.trim(),
+          iban: bankingDraft.iban.trim(),
+          sortCode: bankingDraft.sortCode.trim(),
+          swiftCode: bankingDraft.swiftCode.trim().toUpperCase(),
+          bankAddress: bankingDraft.bankAddress.trim(),
+          beneficiaryCurrency: bankingDraft.beneficiaryCurrency,
+        },
+        previous: bankingSettings,
+        confirmPassword: reauthPassword || undefined,
+        actorName: currentUser?.displayName || 'Owner',
+        actorRole: role,
+      });
+      setBankingUnlocked(false);
+      setReauthPassword('');
+      setVerificationReason('');
+      onToast?.('Banking details verified, saved, and permanently logged in Audit Trail.');
+    } catch (err) {
+      setBankingError(
+        err instanceof Error
+          ? err.message
+          : 'Re-authentication failed. Please enter your password or confirm with Google.'
+      );
+    } finally {
+      setSavingBanking(false);
+    }
+  };
+
+  const handleRunTestCleanup = async () => {
+    setCleaningUp(true);
+    try {
+      const res = await cleanupTestRecordsOwnerOnly(
+        role,
+        currentUser?.displayName || 'Owner'
+      );
+      const archivedCount =
+        res.archivedUsers + res.archivedEmployees + res.archivedInquiries;
+      const details = [
+        res.archivedUsers ? `${res.archivedUsers} user(s)` : '',
+        res.archivedEmployees ? `${res.archivedEmployees} HR record(s)` : '',
+        res.archivedInquiries ? `${res.archivedInquiries} inquiry(s)` : '',
+      ].filter(Boolean);
+      setCleanupModalOpen(false);
+      onToast?.(
+        archivedCount > 0
+          ? `Archived ${archivedCount} test/placeholder record(s): ${details.join(', ')}.`
+          : 'Database is already clean — no test records found.'
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Cleanup failed.');
+    } finally {
+      setCleaningUp(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-            System &amp; Financial Settings
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Company identity, automated exchange-rate feeds, protected banking controls, and
-            security logs.
+          <h2 className="text-[24px] font-bold text-[#111827] tracking-tight">Settings</h2>
+          <p className="text-[14px] text-[#6B7280] mt-0.5">
+            Single source of company profile, FX feeds, Owner-only banking details, backups, and read-only audit log.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSubTab('company')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
-              subTab === 'company'
-                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            Company Profile
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('exchange')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
-              subTab === 'exchange'
-                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <Globe className="w-4 h-4" />
-            Exchange Rate API
-          </button>
-          {canViewBanking && (
-            <button
-              type="button"
-              onClick={() => setSubTab('banking')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
-                subTab === 'banking'
-                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Landmark className="w-4 h-4" />
-              Banking Details
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setSubTab('security')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
-              subTab === 'security'
-                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <ShieldAlert className="w-4 h-4" />
-            Backups &amp; Audit Log
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E5E7EB] p-1 rounded-xl">
+          {[
+            { id: 'company', label: 'Company Profile', icon: Building2 },
+            { id: 'exchange', label: 'Exchange Rates', icon: Globe },
+            ...(canViewBanking ? [{ id: 'banking', label: 'Banking Details', icon: Landmark }] : []),
+            { id: 'audit', label: 'Audit Log & Backups', icon: ShieldAlert },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id as typeof subTab)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold rounded-lg cursor-pointer ${
+                  subTab === tab.id
+                    ? 'bg-[#0B1B33] text-white'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* TAB 1: COMPANY PROFILE */}
+      {/* TAB 1: SINGLE-SOURCE COMPANY PROFILE */}
       {subTab === 'company' && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!canEditSettings) return;
-            setSavingCompany(true);
-            try {
-              await onSaveCompanyProfile({
-                ...settings,
-                ...companyDraft,
-              });
-            } finally {
-              setSavingCompany(false);
-            }
-          }}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5 max-w-3xl"
-        >
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
-            <h3 className="text-base font-bold text-slate-950 dark:text-white">
-              Corporate Export Identity
+        <form onSubmit={handleSaveCompany} className="auzio-card p-6 space-y-6 max-w-4xl">
+          <div className="border-b border-[#E5E7EB] pb-4">
+            <h3 className="text-[18px] font-semibold text-[#111827]">
+              Company Profile (Single Source of Truth)
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Used on official Proforma Invoices, customer portals, and export documentation.
-              Corporate banking details are isolated in the protected Banking Details section.
+            <p className="text-[12px] text-[#6B7280] mt-0.5">
+              Feeds the public website header/footer, Proforma &amp; Commercial invoices, Customer Portal, and export documents. Leave optional fields blank if not applicable — never invent placeholder numbers.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Company Name
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Brand / Display Name *
               </label>
               <input
                 type="text"
                 disabled={!canEditSettings}
                 value={companyDraft.companyName}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, companyName: e.target.value }))}
+                className="auzio-input w-full"
+              />
+              <FieldError message={companyErrors.companyName} />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Registered Legal Name
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.legalName}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, legalName: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Company Registration Number (Optional)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.companyRegNumber}
                 onChange={(e) =>
-                  setCompanyDraft((prev) => ({ ...prev, companyName: e.target.value }))
+                  setCompanyDraft((p) => ({ ...p, companyRegNumber: e.target.value }))
                 }
-                className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
+                placeholder="Leave blank if not issued"
+                className="auzio-input w-full"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Invoice Validity (Days)
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                VAT / Tax Registration Number (Optional)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.vatNumber}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, vatNumber: e.target.value }))}
+                placeholder="e.g. GB..."
+                className="auzio-input w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Export / Dealer License Number (Optional)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.licenseNumber}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, licenseNumber: e.target.value }))}
+                placeholder="Leave blank unless officially licensed"
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Official Support Email
+              </label>
+              <input
+                type="email"
+                disabled={!canEditSettings}
+                value={companyDraft.supportEmail}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, supportEmail: e.target.value }))}
+                placeholder="sales@yourcompany.com"
+                className="auzio-input w-full"
+              />
+              <FieldError message={companyErrors.supportEmail} />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Company Phone (with +country code)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.companyPhone}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, companyPhone: e.target.value }))}
+                placeholder="+44..."
+                className="auzio-input w-full tabular-nums"
+              />
+              <FieldError message={companyErrors.companyPhone} />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                WhatsApp Number (with +country code)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.whatsappPhone}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, whatsappPhone: e.target.value }))}
+                placeholder="+44..."
+                className="auzio-input w-full tabular-nums"
+              />
+              <FieldError message={companyErrors.whatsappPhone} />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Registered Office Address
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.officeAddress}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, officeAddress: e.target.value }))}
+                placeholder="Enter your real office address"
+                className="auzio-input w-full"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Tagline
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.tagline}
+                onChange={(e) => setCompanyDraft((p) => ({ ...p, tagline: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+          </div>
+
+          {/* Operational & Billing Policies */}
+          <div className="border-t border-[#E5E7EB] pt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Invoice Prefix
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSettings}
+                value={companyDraft.invoicePrefix}
+                onChange={(e) =>
+                  setCompanyDraft((p) => ({ ...p, invoicePrefix: e.target.value.toUpperCase() }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Quote Validity (Days)
               </label>
               <input
                 type="number"
@@ -250,115 +530,136 @@ export function AdminSettingsPanel({
                 disabled={!canEditSettings}
                 value={companyDraft.invoiceValidityDays}
                 onChange={(e) =>
-                  setCompanyDraft((prev) => ({
-                    ...prev,
-                    invoiceValidityDays: Number(e.target.value),
+                  setCompanyDraft((p) => ({ ...p, invoiceValidityDays: Number(e.target.value) || 7 }))
+                }
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                Owner Expense Approval (&gt; USD)
+              </label>
+              <input
+                type="number"
+                min={0}
+                disabled={!canEditSettings}
+                value={companyDraft.expenseApprovalThresholdUsd}
+                onChange={(e) =>
+                  setCompanyDraft((p) => ({
+                    ...p,
+                    expenseApprovalThresholdUsd: Number(e.target.value) || 0,
                   }))
                 }
-                className="w-full px-3.5 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Tagline
-              </label>
-              <input
-                type="text"
-                disabled={!canEditSettings}
-                value={companyDraft.tagline}
-                onChange={(e) =>
-                  setCompanyDraft((prev) => ({ ...prev, tagline: e.target.value }))
-                }
-                className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
+                className="auzio-input w-full tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Export Support Email
+              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                AI Daily Limit / Staff
               </label>
               <input
-                type="email"
+                type="number"
+                min={1}
+                max={500}
                 disabled={!canEditSettings}
-                value={companyDraft.supportEmail}
+                value={companyDraft.aiDailyLimitPerUser}
                 onChange={(e) =>
-                  setCompanyDraft((prev) => ({ ...prev, supportEmail: e.target.value }))
+                  setCompanyDraft((p) => ({ ...p, aiDailyLimitPerUser: Number(e.target.value) || 25 }))
                 }
-                className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                WhatsApp / Desk Phone
-              </label>
-              <input
-                type="text"
-                disabled={!canEditSettings}
-                value={companyDraft.whatsappPhone}
-                onChange={(e) =>
-                  setCompanyDraft((prev) => ({ ...prev, whatsappPhone: e.target.value }))
-                }
-                className="w-full px-3.5 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Registered Japan Office Address
-              </label>
-              <input
-                type="text"
-                disabled={!canEditSettings}
-                value={companyDraft.officeAddress}
-                onChange={(e) =>
-                  setCompanyDraft((prev) => ({ ...prev, officeAddress: e.target.value }))
-                }
-                className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
+                className="auzio-input w-full tabular-nums"
               />
             </div>
           </div>
 
+          {/* Storefront Toggle */}
+          <label className="flex items-center gap-2.5 p-3.5 rounded-lg bg-[#F7F8FA] border border-[#E5E7EB] text-[13px] text-[#111827] cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canEditSettings}
+              checked={companyDraft.showThirdPartyBadges}
+              onChange={(e) =>
+                setCompanyDraft((p) => ({ ...p, showThirdPartyBadges: e.target.checked }))
+              }
+              className="w-4 h-4 accent-[#C8102E]"
+            />
+            <span>
+              <strong>Show third-party dealer badges on website</strong> (Default OFF — hides external dealer source labels like Apple Auto / FLEX on public cards)
+            </span>
+          </label>
+
+          {/* Logo, Stamp & Signature Uploads */}
+          <div className="border-t border-[#E5E7EB] pt-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {(
+              [
+                { key: 'logoUrl', label: 'Company Logo' },
+                { key: 'stampUrl', label: 'Company Stamp (Invoices)' },
+                { key: 'signatureUrl', label: 'Authorized Signature' },
+              ] as const
+            ).map((asset) => (
+              <div key={asset.key} className="p-3.5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] space-y-2">
+                <div className="text-[12px] font-semibold text-[#111827]">{asset.label}</div>
+                {companyDraft[asset.key] ? (
+                  <img
+                    src={companyDraft[asset.key]}
+                    alt={asset.label}
+                    className="h-14 w-auto object-contain bg-white p-1.5 rounded border border-[#E5E7EB]"
+                  />
+                ) : (
+                  <div className="h-14 flex items-center justify-center text-[12px] text-[#6B7280] bg-white rounded border border-dashed border-[#D1D5DB]">
+                    Not uploaded
+                  </div>
+                )}
+                {canEditSettings && (
+                  <label className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#C8102E] hover:underline cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingField === asset.key ? 'Uploading...' : 'Upload Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) =>
+                        void handleUploadBrandAsset(asset.key, e.target.files?.[0] || null)
+                      }
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+            ))}
+          </div>
+
           {canEditSettings && (
-            <button
-              type="submit"
-              disabled={savingCompany}
-              className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer disabled:opacity-60"
-            >
-              {savingCompany ? 'Saving Profile...' : 'Save Company Profile'}
+            <button type="submit" disabled={savingCompany} className="auzio-btn-primary">
+              {savingCompany ? 'Saving Company Profile...' : 'Save Company Profile'}
             </button>
           )}
         </form>
       )}
 
-      {/* TAB 2: AUTOMATIC EXCHANGE-RATE API (ZERO MANUAL RATE INPUTS) */}
+      {/* TAB 2: EXCHANGE RATES */}
       {subTab === 'exchange' && (
         <div className="space-y-5">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="auzio-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <CheckCircle2
-                  className={`w-5 h-5 ${liveFx.ok ? 'text-emerald-500' : 'text-red-500'}`}
+                  className={`w-5 h-5 ${liveFx.ok ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
                 />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white">
+                <h3 className="text-[16px] font-semibold text-[#111827]">
                   Automatic Live Exchange-Rate Feed
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Provider: <strong>{liveFx.provider}</strong> · Base Currency: <strong>USD</strong> ·
-                Last Synced:{' '}
-                <span className="font-mono">
-                  {liveFx.updatedAt ? new Date(liveFx.updatedAt).toLocaleString() : 'Not synced yet'}
+              <p className="text-[12px] text-[#6B7280]">
+                Base Currency: <strong>USD</strong> · Last Synced:{' '}
+                <span className="tabular-nums">
+                  {liveFx.updatedAt ? formatDateTime(liveFx.updatedAt) : 'Pending'}
                 </span>
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Manual exchange-rate overrides have been disabled to prevent pricing discrepancies.
-                All customer-facing multi-currency prices convert automatically from verified USD
-                base figures.
               </p>
             </div>
             <button
               type="button"
               onClick={onRefreshFx}
               disabled={liveFx.loading}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg shrink-0 cursor-pointer disabled:opacity-60"
+              className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B]"
             >
               <RefreshCw className={`w-4 h-4 ${liveFx.loading ? 'animate-spin' : ''}`} />
               {liveFx.loading ? 'Syncing...' : 'Sync Live Rates Now'}
@@ -370,19 +671,14 @@ export function AdminSettingsPanel({
               const info = WORLD_CURRENCIES.find((c) => c.code === code);
               const rate = liveFx.rates[code];
               return (
-                <div
-                  key={code}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4"
-                >
-                  <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                    1 USD → {code}
-                  </div>
-                  <div className="text-xl font-extrabold font-mono text-slate-950 dark:text-white mt-1">
+                <div key={code} className="auzio-card p-4">
+                  <div className="text-[12px] font-semibold text-[#6B7280]">1 USD → {code}</div>
+                  <div className="text-[20px] font-bold text-[#111827] mt-1 tabular-nums">
                     {typeof rate === 'number' && rate > 0
                       ? rate.toFixed(rate >= 100 ? 2 : 4)
                       : 'Unavailable'}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  <div className="text-[12px] text-[#6B7280] mt-0.5 truncate">
                     {info?.name || code}
                   </div>
                 </div>
@@ -392,102 +688,78 @@ export function AdminSettingsPanel({
         </div>
       )}
 
-      {/* TAB 3: PROTECTED CORPORATE BANKING DETAILS */}
+      {/* TAB 3: OWNER-ONLY BANKING DETAILS */}
       {subTab === 'banking' && canViewBanking && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div className="lg:col-span-8 auzio-card p-6 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
               <div>
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#C8102E]">
                   <ShieldCheck className="w-4 h-4" />
-                  Protected Financial Control · Mandatory Audit Logging
+                  Owner-Only Financial Control · Re-authentication Required
                 </div>
-                <h3 className="text-lg font-bold text-slate-950 dark:text-white mt-1">
+                <h3 className="text-[18px] font-semibold text-[#111827] mt-1">
                   Corporate Wire &amp; Remittance Banking Details
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Printed on all customer Proforma Invoices. Only Owner / Super Admin or accounts
-                  explicitly granted Banking Edit rights can modify these fields.
+                <p className="text-[12px] text-[#6B7280] mt-0.5">
+                  Shown on Proforma Invoices and Customer Portal Payments. Only the Owner can modify these fields (Admin / sub-admin roles are read-only).
                 </p>
+                {bankingSettings?.updatedByEmail && (
+                  <p className="text-[12px] text-[#111827] mt-1.5">
+                    Last updated by <strong>{bankingSettings.updatedByEmail}</strong> on{' '}
+                    <span className="tabular-nums">{formatDateTime(bankingSettings.updatedAt)}</span>
+                  </p>
+                )}
               </div>
-              {canEditBanking && (
+              {allowBankingEdit ? (
                 <button
                   type="button"
                   onClick={() => {
                     setBankingUnlocked((prev) => !prev);
                     setBankingError('');
-                    setConfirmSwift('');
+                    setReauthPassword('');
                     setVerificationReason('');
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
-                    bankingUnlocked
-                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
-                      : 'bg-red-600 hover:bg-red-700 text-white'
-                  }`}
+                  className={bankingUnlocked ? 'auzio-btn-secondary' : 'auzio-btn-primary'}
                 >
                   {bankingUnlocked ? (
                     <>
-                      <Lock className="w-3.5 h-3.5" />
+                      <Lock className="w-4 h-4" />
                       Lock Fields
                     </>
                   ) : (
                     <>
-                      <Unlock className="w-3.5 h-3.5" />
-                      Unlock to Edit Banking
+                      <Unlock className="w-4 h-4" />
+                      Unlock to Edit
                     </>
                   )}
                 </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F7F8FA] border border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
+                  <Lock className="w-3.5 h-3.5" />
+                  Owner-Only Edit
+                </span>
               )}
             </div>
 
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setBankingError('');
-                if (!canEditBanking || !bankingUnlocked) return;
-                if (confirmSwift.trim().toUpperCase() !== bankingDraft.swiftCode.trim().toUpperCase()) {
-                  setBankingError(
-                    'SWIFT verification failed. Please re-enter the exact SWIFT / BIC code to confirm.'
-                  );
-                  return;
-                }
-                if (verificationReason.trim().length < 8) {
-                  setBankingError(
-                    'Please provide a clear verification reason (at least 8 characters) for the audit trail.'
-                  );
-                  return;
-                }
-                setSavingBanking(true);
-                try {
-                  await onSaveBankingDetails(
-                    { ...settings, ...bankingDraft },
-                    verificationReason.trim()
-                  );
-                  setBankingUnlocked(false);
-                  setConfirmSwift('');
-                  setVerificationReason('');
-                } finally {
-                  setSavingBanking(false);
-                }
-              }}
-              className="space-y-4"
-            >
+            <form onSubmit={handleSaveBanking} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
-                  { key: 'bankName', label: 'Bank Name' },
+                  { key: 'bankName', label: 'Bank Name *' },
                   { key: 'bankBranch', label: 'Branch Name' },
-                  { key: 'accountName', label: 'Beneficiary Account Name' },
-                  { key: 'accountNumber', label: 'Account Number', mono: true },
-                  { key: 'swiftCode', label: 'SWIFT / BIC Code', mono: true },
-                  { key: 'bankAddress', label: 'Bank Street Address' },
+                  { key: 'accountName', label: 'Beneficiary Account Name *' },
+                  { key: 'accountNumber', label: 'Account Number *' },
+                  { key: 'iban', label: 'IBAN (Optional)' },
+                  { key: 'sortCode', label: 'UK Sort Code (Optional)' },
+                  { key: 'swiftCode', label: 'SWIFT / BIC Code' },
+                  { key: 'bankAddress', label: 'Bank Address' },
                 ].map((f) => (
                   <div key={f.key}>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-[12px] font-semibold text-[#111827] mb-1">
                       {f.label}
                     </label>
                     <input
                       type="text"
-                      required
                       disabled={!bankingUnlocked}
                       value={bankingDraft[f.key as keyof typeof bankingDraft]}
                       onChange={(e) =>
@@ -496,87 +768,74 @@ export function AdminSettingsPanel({
                           [f.key]: f.key === 'swiftCode' ? e.target.value.toUpperCase() : e.target.value,
                         }))
                       }
-                      className={`w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-70 ${
-                        f.mono ? 'font-mono' : ''
-                      }`}
+                      className="auzio-input w-full disabled:bg-[#F7F8FA] disabled:text-[#6B7280]"
                     />
                   </div>
                 ))}
               </div>
 
-              {bankingUnlocked && canEditBanking && (
-                <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 space-y-3">
-                  <div className="text-xs font-bold text-red-900 dark:text-red-300 flex items-center gap-1.5">
+              {bankingUnlocked && allowBankingEdit && (
+                <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3">
+                  <div className="text-[13px] font-semibold text-[#DC2626] flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4" />
-                    Secondary Verification Required Before Saving
+                    Owner Identity Confirmation Required
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-red-900 dark:text-red-200 mb-1">
-                        Re-enter SWIFT Code ({bankingDraft.swiftCode}) *
+                      <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                        Password (leave blank if signed in with Google)
                       </label>
                       <input
-                        type="text"
-                        required
-                        value={confirmSwift}
-                        onChange={(e) => setConfirmSwift(e.target.value.toUpperCase())}
-                        placeholder="Confirm SWIFT / BIC"
-                        className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-red-300 dark:border-red-800 rounded-lg text-slate-900 dark:text-white"
+                        type="password"
+                        value={reauthPassword}
+                        onChange={(e) => setReauthPassword(e.target.value)}
+                        placeholder="Enter password to re-authenticate"
+                        className="auzio-input w-full"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-red-900 dark:text-red-200 mb-1">
-                        Reason for Banking Change (Audit Log) *
+                      <label className="block text-[12px] font-semibold text-[#111827] mb-1">
+                        Reason for Change (Audit Log) *
                       </label>
                       <input
                         type="text"
                         required
                         value={verificationReason}
                         onChange={(e) => setVerificationReason(e.target.value)}
-                        placeholder="e.g. Verified branch transition approved by director"
-                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-red-300 dark:border-red-800 rounded-lg text-slate-900 dark:text-white"
+                        placeholder="e.g. Updated corporate UK GBP account"
+                        className="auzio-input w-full"
                       />
                     </div>
                   </div>
-                  {bankingError && (
-                    <div className="text-xs font-semibold text-red-700 dark:text-red-300">
-                      {bankingError}
-                    </div>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={savingBanking}
-                    className="px-5 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer disabled:opacity-60"
-                  >
-                    {savingBanking
-                      ? 'Verifying & Saving...'
-                      : 'Confirm & Save Verified Banking Details'}
+                  {bankingError && <div className="text-[12px] font-semibold text-[#DC2626]">{bankingError}</div>}
+                  <button type="submit" disabled={savingBanking} className="auzio-btn-primary">
+                    {savingBanking ? 'Re-authenticating & Saving...' : 'Confirm & Save Banking Details'}
                   </button>
                 </div>
               )}
             </form>
           </div>
 
-          <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-            <h4 className="text-sm font-bold text-slate-950 dark:text-white">
-              Banking Change Audit History
-            </h4>
+          <div className="lg:col-span-4 auzio-card p-5 space-y-3">
+            <h4 className="text-[16px] font-semibold text-[#111827]">Banking Change History</h4>
             {bankingAuditLogs.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                No corporate wire detail modifications have been logged yet. Every future edit will
-                appear here permanently.
+              <p className="text-[12px] text-[#6B7280]">
+                No banking modifications recorded yet. Every change logs actor, before/after state, and timestamp permanently.
               </p>
             ) : (
               <div className="space-y-2.5">
-                {bankingAuditLogs.slice(0, 8).map((log) => (
+                {bankingAuditLogs.slice(0, 10).map((log) => (
                   <div
                     key={log.id}
-                    className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1"
+                    className="p-3 rounded-lg bg-[#F7F8FA] border border-[#E5E7EB] text-[12px] space-y-1"
                   >
-                    <div className="font-semibold text-slate-900 dark:text-white">
-                      {log.actorEmail}
+                    <div className="font-semibold text-[#111827]">
+                      {log.actorName || log.actorEmail}
                     </div>
-                    <div className="text-slate-600 dark:text-slate-300">{log.summary}</div>
+                    <div className="text-[#6B7280]">{log.summary}</div>
+                    <div className="text-[11px] text-[#6B7280] tabular-nums">
+                      {formatDateTime(log.createdAt)}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -585,164 +844,150 @@ export function AdminSettingsPanel({
         </div>
       )}
 
-      {/* TAB 4: BACKUPS, SECURITY AUDIT TRAIL & DEV-ONLY CONTROLS */}
-      {subTab === 'security' && (
+      {/* TAB 4: READ-ONLY AUDIT LOG, BACKUPS & OWNER TEST DATA CLEANUP */}
+      {subTab === 'audit' && (
         <div className="space-y-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                <Database className="w-4 h-4 text-[#c8102e]" />
-                Database Backup &amp; Export
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Download a complete, timestamped JSON snapshot of your live inventory, customers,
-                orders, quotations, finance records, HR, and settings.
-              </p>
-            </div>
-            {canExport && (
-              <button
-                type="button"
-                onClick={onDownloadFullBackup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg shrink-0 cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                Download Full JSON Backup
-              </button>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {allowBackup && (
+              <div className="auzio-card p-5 flex flex-col justify-between gap-4">
+                <div>
+                  <h3 className="text-[16px] font-semibold text-[#111827] flex items-center gap-2">
+                    <Database className="w-4 h-4 text-[#C8102E]" />
+                    Full Database JSON Backup (Owner Only)
+                  </h3>
+                  <p className="text-[12px] text-[#6B7280] mt-1">
+                    Download a timestamped snapshot of all business collections. Every export is logged in the Audit Trail.
+                  </p>
+                </div>
+                <div>
+                  <button type="button" onClick={onDownloadFullBackup} className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B]">
+                    <Download className="w-4 h-4" />
+                    Download Full JSON Backup
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isOwner && (
+              <div className="auzio-card p-5 flex flex-col justify-between gap-4">
+                <div>
+                  <h3 className="text-[16px] font-semibold text-[#111827] flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#C8102E]" />
+                    Clean Up Test &amp; Placeholder Data
+                  </h3>
+                  <p className="text-[12px] text-[#6B7280] mt-1">
+                    Safely archives any leftover test records (such as &ldquo;dsfj&rdquo;, &ldquo;Gg&rdquo;, &ldquo;Dd&rdquo;, &ldquo;custumer 33&rdquo;, &ldquo;Alitesting&rdquo;, or placeholder names) without permanently deleting history.
+                  </p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setCleanupModalOpen(true)}
+                    className="auzio-btn-secondary"
+                  >
+                    Archive Test Records
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 
-          {/* Audit Log Viewer */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Read-Only Audit Trail Table */}
+          <div className="auzio-card overflow-hidden">
+            <div className="p-5 border-b border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                  Immutable Security Audit Trail ({auditLogs.length})
+                <h3 className="text-[18px] font-semibold text-[#111827]">
+                  Immutable Audit Log ({auditLogs.length})
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Tracks logins, permission updates, banking modifications, auction bid checks, and
-                  inventory actions.
+                <p className="text-[12px] text-[#6B7280]">
+                  Read-only record of who, what, before, after, and when. Nobody can edit or clear audit logs.
                 </p>
               </div>
               <input
                 type="text"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
-                placeholder="Filter logs by action, actor, summary..."
-                className="px-3.5 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white sm:w-72"
+                placeholder="Filter by action, actor, summary..."
+                className="auzio-input sm:w-72"
               />
             </div>
 
             {filteredAuditLogs.length === 0 ? (
-              <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
+              <p className="text-[13px] text-[#6B7280] py-8 text-center">
                 No audit log entries match your filter.
               </p>
             ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
-                {filteredAuditLogs.slice(0, 60).map((log) => (
-                  <div
-                    key={log.id}
-                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold uppercase text-[#c8102e] dark:text-red-400">
-                          {log.action}
-                        </span>
-                        <span className="text-slate-400">·</span>
-                        <span className="text-slate-600 dark:text-slate-300 font-medium">
-                          {log.actorEmail} ({log.actorRole})
-                        </span>
-                      </div>
-                      <p className="text-slate-700 dark:text-slate-200">{log.summary}</p>
-                    </div>
-                    <span className="font-mono text-[11px] text-slate-400 shrink-0">
-                      {log.targetType}/{log.targetId}
-                    </span>
-                  </div>
-                ))}
+              <div className="overflow-x-auto max-h-[520px]">
+                <table className="w-full text-left text-[12px]">
+                  <thead className="bg-[#F7F8FA] text-[#6B7280] sticky top-0 border-b border-[#E5E7EB]">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">When</th>
+                      <th className="px-4 py-2.5 font-semibold">Who</th>
+                      <th className="px-4 py-2.5 font-semibold">What</th>
+                      <th className="px-4 py-2.5 font-semibold">Target</th>
+                      <th className="px-4 py-2.5 font-semibold">Before → After</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E7EB]">
+                    {filteredAuditLogs.slice(0, 100).map((log) => (
+                      <tr key={log.id} className="hover:bg-[#F7F8FA] align-top">
+                        <td className="px-4 py-2.5 whitespace-nowrap text-[#6B7280] tabular-nums">
+                          {formatDateTime(log.createdAt)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-[#111827]">
+                            {log.actorName || log.actorEmail}
+                          </div>
+                          <div className="text-[#6B7280]">{log.actorRole}</div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="font-semibold text-[#C8102E] uppercase text-[11px]">
+                            {log.action.replace(/_/g, ' ')}
+                          </span>
+                          <div className="text-[#111827] mt-0.5">{log.summary}</div>
+                        </td>
+                        <td className="px-4 py-2.5 text-[#6B7280] whitespace-nowrap">
+                          {log.targetType}/{log.targetId}
+                        </td>
+                        <td className="px-4 py-2.5 max-w-xs text-[11px] text-[#6B7280]">
+                          {log.before || log.after ? (
+                            <div className="space-y-0.5">
+                              {log.before && (
+                                <div className="truncate">
+                                  <strong className="text-[#111827]">Before:</strong>{' '}
+                                  {JSON.stringify(log.before)}
+                                </div>
+                              )}
+                              {log.after && (
+                                <div className="truncate">
+                                  <strong className="text-[#111827]">After:</strong>{' '}
+                                  {JSON.stringify(log.after)}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
-
-          {/* Restricted Developer Environment — Strictly Hidden in Production */}
-          {isDevAdmin ? (
-            <div className="bg-red-50/50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-mono font-bold uppercase text-red-700 dark:text-red-400">
-                    Local Development Environment Only
-                  </div>
-                  <div className="text-sm font-bold text-slate-950 dark:text-white">
-                    Database Seed &amp; Reset Controls
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDevPanelOpen((p) => !p)}
-                  className="px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 border border-red-300 dark:border-red-800 rounded-lg cursor-pointer"
-                >
-                  {devPanelOpen ? 'Hide Developer Controls' : 'Expand Developer Controls'}
-                </button>
-              </div>
-              {devPanelOpen && (
-                <div className="pt-3 border-t border-red-200 dark:border-red-900 space-y-3">
-                  <p className="text-xs text-red-900 dark:text-red-200">
-                    These controls are automatically stripped from production builds. Type{' '}
-                    <code className="font-mono font-bold">CONFIRM-RESET-DEV</code> below to enable.
-                  </p>
-                  <input
-                    type="text"
-                    value={devConfirmPhrase}
-                    onChange={(e) => setDevConfirmPhrase(e.target.value)}
-                    placeholder="Type CONFIRM-RESET-DEV"
-                    className="px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 border border-red-300 dark:border-red-800 rounded-lg text-slate-900 dark:text-white w-64"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={devConfirmPhrase !== 'CONFIRM-RESET-DEV' || runningDevAction}
-                      onClick={async () => {
-                        setRunningDevAction(true);
-                        try {
-                          await onSeedDatabase();
-                          setDevConfirmPhrase('');
-                        } finally {
-                          setRunningDevAction(false);
-                        }
-                      }}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg disabled:opacity-40 cursor-pointer"
-                    >
-                      Seed Development Sample Records
-                    </button>
-                    <button
-                      type="button"
-                      disabled={devConfirmPhrase !== 'CONFIRM-RESET-DEV' || runningDevAction}
-                      onClick={async () => {
-                        setRunningDevAction(true);
-                        try {
-                          await onClearSampleData();
-                          setDevConfirmPhrase('');
-                        } finally {
-                          setRunningDevAction(false);
-                        }
-                      }}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-red-600 rounded-lg disabled:opacity-40 cursor-pointer"
-                    >
-                      Clear Development Sample Data
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs text-slate-600 dark:text-slate-400 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
-              Production Safeguard Active: Destructive database reset and sample-data clearing tools
-              are disabled in production environments.
-            </div>
-          )}
         </div>
       )}
+
+      <ConfirmModal
+        open={cleanupModalOpen}
+        title="Archive Test & Placeholder Records"
+        message="This will scan users, HR employees, inquiries, vehicles, and orders for known test/placeholder records (dsfj, Gg, Dd, custumer 33, Alitesting, etc.) and mark them archived. All business history stays intact."
+        confirmLabel="Archive Test Records"
+        loading={cleaningUp}
+        onCancel={() => setCleanupModalOpen(false)}
+        onConfirm={() => void handleRunTestCleanup()}
+      />
     </div>
   );
 }

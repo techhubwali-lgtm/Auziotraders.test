@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -154,18 +153,22 @@ export function subscribeCompanySettings(
 
 export function subscribeUsers(
   isStaff: boolean,
-  onData: (users: UserProfile[]) => void
+  onData: (users: UserProfile[]) => void,
+  salesScope?: { uid: string; email: string } | null
 ): Unsubscribe {
   if (!isStaff) {
     onData([]);
     return () => {};
   }
+  const q = salesScope?.uid
+    ? query(collection(db, 'users'), where('assignedRepUid', '==', salesScope.uid))
+    : collection(db, 'users');
   return onSnapshot(
-    collection(db, 'users'),
+    q,
     (snap) => {
       const list = snap.docs
         .map((d) => d.data() as UserProfile)
-        .sort((a, b) => a.displayName.localeCompare(b.displayName));
+        .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || ''));
       onData(list);
     },
     (error) => {
@@ -181,14 +184,17 @@ export function subscribeUsers(
 export function subscribeSourcingRequests(
   isStaff: boolean,
   customerUid: string | null,
-  onData: (items: SourcingRequest[]) => void
+  onData: (items: SourcingRequest[]) => void,
+  salesScope?: { uid: string; email: string } | null
 ): Unsubscribe {
   if (!isStaff && !customerUid) {
     onData([]);
     return () => {};
   }
   const q = isStaff
-    ? query(collection(db, 'sourcingRequests'))
+    ? salesScope?.uid
+      ? query(collection(db, 'sourcingRequests'), where('assignedStaffId', '==', salesScope.uid))
+      : query(collection(db, 'sourcingRequests'))
     : query(collection(db, 'sourcingRequests'), where('customerId', '==', customerUid));
 
   return onSnapshot(
@@ -212,14 +218,17 @@ export function subscribeSourcingRequests(
 export function subscribeQuotations(
   isStaff: boolean,
   customerUid: string | null,
-  onData: (items: Quotation[]) => void
+  onData: (items: Quotation[]) => void,
+  salesScope?: { uid: string; email: string } | null
 ): Unsubscribe {
   if (!isStaff && !customerUid) {
     onData([]);
     return () => {};
   }
   const q = isStaff
-    ? query(collection(db, 'quotations'))
+    ? salesScope?.uid
+      ? query(collection(db, 'quotations'), where('preparedByStaffId', '==', salesScope.uid))
+      : query(collection(db, 'quotations'))
     : query(collection(db, 'quotations'), where('customerId', '==', customerUid));
 
   return onSnapshot(
@@ -243,14 +252,17 @@ export function subscribeQuotations(
 export function subscribeOrders(
   isStaff: boolean,
   customerUid: string | null,
-  onData: (items: ExportOrder[]) => void
+  onData: (items: ExportOrder[]) => void,
+  salesScope?: { uid: string; email: string } | null
 ): Unsubscribe {
   if (!isStaff && !customerUid) {
     onData([]);
     return () => {};
   }
   const q = isStaff
-    ? query(collection(db, 'orders'))
+    ? salesScope?.uid
+      ? query(collection(db, 'orders'), where('assignedRepUid', '==', salesScope.uid))
+      : query(collection(db, 'orders'))
     : query(collection(db, 'orders'), where('customerId', '==', customerUid));
 
   return onSnapshot(
@@ -369,14 +381,18 @@ export function subscribeAuditLogs(
 
 export function subscribeInquiries(
   isStaff: boolean,
-  onData: (inquiries: Inquiry[]) => void
+  onData: (inquiries: Inquiry[]) => void,
+  salesScope?: { uid: string; email: string } | null
 ): Unsubscribe {
   if (!isStaff) {
     onData([]);
     return () => {};
   }
+  const q = salesScope?.uid
+    ? query(collection(db, 'inquiries'), where('assignedRepUid', '==', salesScope.uid))
+    : collection(db, 'inquiries');
   return onSnapshot(
-    collection(db, 'inquiries'),
+    q,
     (snapshot) => {
       const list: Inquiry[] = snapshot.docs
         .map((snap) => ({
@@ -478,9 +494,10 @@ export async function registerCustomerProfile(input: {
     defaultPortId: input.defaultPortId.trim().slice(0, 64),
     phone: input.phone.trim().slice(0, 40),
     consigneeAddress: input.consigneeAddress.trim().slice(0, 240),
-    assignedRepName: 'Kenji Takahashi',
-    assignedRepEmail: 'k.takahashi@auziotraders.com',
+    assignedRepName: '',
+    assignedRepEmail: '',
     verified: false,
+    archived: false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -630,8 +647,8 @@ export async function createSourcingRequest(input: {
       customerId: input.customerId,
       customerName: input.customerName.trim().slice(0, 100),
       customerCompany: input.customerCompany.trim().slice(0, 120),
-      assignedStaffId: 'staff-sales-01',
-      assignedStaffName: 'Kenji Takahashi',
+      assignedStaffId: '',
+      assignedStaffName: '',
       make: input.make.trim().slice(0, 40),
       model: input.model.trim().slice(0, 60),
       yearMin: Math.max(1985, Math.min(2027, Math.round(input.yearMin))),
@@ -1135,9 +1152,20 @@ export async function toggleDocumentVisibility(
 export async function deleteExportDocument(docId: string): Promise<void> {
   const path = `documents/${docId}`;
   try {
-    await deleteDoc(doc(db, 'documents', docId));
+    await updateDoc(doc(db, 'documents', docId), {
+      archived: true,
+      isCustomerVisible: false,
+      updatedAt: serverTimestamp(),
+    });
+    void recordAuditLog({
+      actorRole: 'operations',
+      action: 'document_archived',
+      targetType: 'document',
+      targetId: docId,
+      summary: `Archived export document ${docId} (records are never permanently deleted).`,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1292,9 +1320,13 @@ export async function saveVehicle(
     originPort: vehicle.originPort,
     volumeM3: Math.min(40, Math.max(5, Number(vehicle.volumeM3))),
     fobPriceUsd: Math.min(500000, Math.max(500, Math.round(vehicle.fobPriceUsd))),
+    sellingCurrency: vehicle.sellingCurrency || 'GBP',
+    showOnWebsite: vehicle.showOnWebsite !== false,
+    auctionSheetUrl: (vehicle.auctionSheetUrl || '').trim(),
     status: vehicle.status,
     featured: Boolean(vehicle.featured),
-    images: vehicle.images.slice(0, 6),
+    archived: Boolean(vehicle.archived),
+    images: vehicle.images.slice(0, 10),
     features: vehicle.features
       .map((f) => f.trim().slice(0, 80))
       .filter(Boolean)
@@ -1361,9 +1393,21 @@ export async function updateVehicleStatus(
 export async function deleteVehicle(vehicleId: string): Promise<void> {
   const path = `vehicles/${vehicleId}`;
   try {
-    await deleteDoc(doc(db, 'vehicles', vehicleId));
+    await updateDoc(doc(db, 'vehicles', vehicleId), {
+      status: 'archived',
+      archived: true,
+      showOnWebsite: false,
+      updatedAt: serverTimestamp(),
+    });
+    void recordAuditLog({
+      actorRole: 'operations',
+      action: 'vehicle_archived',
+      targetType: 'vehicle',
+      targetId: vehicleId,
+      summary: `Archived vehicle ${vehicleId} (removed from public website; retained in archive).`,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1677,10 +1721,14 @@ export async function saveTestimonial(
 
 export async function deleteTestimonial(testimonialId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'testimonials', testimonialId));
+    await updateDoc(doc(db, 'testimonials', testimonialId), {
+      approved: false,
+      archived: true,
+      updatedAt: serverTimestamp(),
+    });
     void recordAuditLog({
       actorRole: 'admin',
-      action: 'testimonial_deleted',
+      action: 'testimonial_archived',
       targetType: 'testimonial',
       targetId: testimonialId,
       summary: `Deleted testimonial ${testimonialId}.`,
@@ -1787,17 +1835,25 @@ export async function createFinanceRecord(
   try {
     await setDoc(doc(db, 'financeRecords', id), {
       type: input.type,
+      ...(input.invoiceKind ? { invoiceKind: input.invoiceKind } : {}),
       referenceCode: input.referenceCode.trim().slice(0, 40),
       orderId: input.orderId.trim().slice(0, 128),
       orderNumber: input.orderNumber.trim().slice(0, 40),
+      ...(input.containerId ? { containerId: input.containerId.slice(0, 128) } : {}),
       counterpartyName: input.counterpartyName.trim().slice(0, 120),
       category: input.category.trim().slice(0, 80),
       amountUsd: Math.max(0, Math.round(Number(input.amountUsd) || 0)),
+      ...(input.nativeAmount !== undefined ? { nativeAmount: Math.round(Number(input.nativeAmount) || 0) } : {}),
+      ...(input.lockedExchangeRate !== undefined ? { lockedExchangeRate: Number(input.lockedExchangeRate) || 1 } : {}),
       currency: input.currency.trim().toUpperCase().slice(0, 3) || 'USD',
       status: input.status,
       reconciled: Boolean(input.reconciled),
+      ...(input.proofFileUrl ? { proofFileUrl: input.proofFileUrl } : {}),
+      ...(input.proofFileName ? { proofFileName: input.proofFileName } : {}),
+      ...(input.dueDate ? { dueDate: input.dueDate.trim().slice(0, 32) } : {}),
       transactionDate: input.transactionDate.trim().slice(0, 32),
       notes: input.notes.trim().slice(0, 800),
+      archived: false,
       createdByUid: input.createdByUid.slice(0, 128),
       createdByName: input.createdByName.trim().slice(0, 100),
       createdAt: serverTimestamp(),
@@ -1815,6 +1871,8 @@ export async function createFinanceRecord(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+export const saveFinanceRecord = createFinanceRecord;
 
 export async function updateFinanceRecordStatus(
   id: string,
@@ -1846,9 +1904,20 @@ export async function updateFinanceRecordStatus(
 export async function deleteFinanceRecord(id: string): Promise<void> {
   const path = `financeRecords/${id}`;
   try {
-    await deleteDoc(doc(db, 'financeRecords', id));
+    await updateDoc(doc(db, 'financeRecords', id), {
+      archived: true,
+      status: 'reversed',
+      updatedAt: serverTimestamp(),
+    });
+    void recordAuditLog({
+      actorRole: 'accounts',
+      action: 'finance_record_archived',
+      targetType: 'financeRecord',
+      targetId: id,
+      summary: `Marked finance entry ${id} reversed/archived (financial entries are never deleted).`,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1858,14 +1927,18 @@ export async function deleteFinanceRecord(id: string): Promise<void> {
 
 export function subscribeHrEmployees(
   canView: boolean,
-  onData: (items: HrEmployee[]) => void
+  onData: (items: HrEmployee[]) => void,
+  selfEmail?: string | null
 ): Unsubscribe {
   if (!canView) {
     onData([]);
     return () => {};
   }
+  const q = selfEmail
+    ? query(collection(db, 'hrEmployees'), where('email', '==', selfEmail))
+    : collection(db, 'hrEmployees');
   return onSnapshot(
-    collection(db, 'hrEmployees'),
+    q,
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<HrEmployee, 'id'>) }))
@@ -1919,22 +1992,37 @@ export async function saveHrEmployee(
 
 export async function deleteHrEmployee(id: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'hrEmployees', id));
+    await updateDoc(doc(db, 'hrEmployees', id), {
+      status: 'inactive',
+      archived: true,
+      updatedAt: serverTimestamp(),
+    });
+    void recordAuditLog({
+      actorRole: 'hr',
+      action: 'employee_deactivated',
+      targetType: 'hrEmployee',
+      targetId: id,
+      summary: `Deactivated HR employee ${id} (employee history preserved).`,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `hrEmployees/${id}`);
+    handleFirestoreError(error, OperationType.UPDATE, `hrEmployees/${id}`);
   }
 }
 
 export function subscribeHrLeaveRequests(
   canView: boolean,
-  onData: (items: HrLeaveRequest[]) => void
+  onData: (items: HrLeaveRequest[]) => void,
+  selfUid?: string | null
 ): Unsubscribe {
   if (!canView) {
     onData([]);
     return () => {};
   }
+  const q = selfUid
+    ? query(collection(db, 'hrLeaveRequests'), where('employeeUid', '==', selfUid))
+    : collection(db, 'hrLeaveRequests');
   return onSnapshot(
-    collection(db, 'hrLeaveRequests'),
+    q,
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<HrLeaveRequest, 'id'>) }))
@@ -1952,13 +2040,18 @@ export function subscribeHrLeaveRequests(
 }
 
 export async function createHrLeaveRequest(
-  input: Omit<HrLeaveRequest, 'id' | 'status' | 'reviewedByName' | 'createdAt' | 'updatedAt'>
+  input: Omit<HrLeaveRequest, 'id' | 'status' | 'reviewedByName' | 'createdAt' | 'updatedAt'> & {
+    status?: HrLeaveRequest['status'];
+    reviewedByName?: string;
+  }
 ): Promise<string> {
   const id = generateDocumentId('lv');
   const path = `hrLeaveRequests/${id}`;
   try {
     await setDoc(doc(db, 'hrLeaveRequests', id), {
       employeeId: input.employeeId.slice(0, 128),
+      ...(input.employeeUid ? { employeeUid: input.employeeUid.slice(0, 128) } : {}),
+      ...(input.teamLeadUid ? { teamLeadUid: input.teamLeadUid.slice(0, 128) } : {}),
       employeeName: input.employeeName.trim().slice(0, 100),
       department: input.department.trim().slice(0, 60),
       leaveType: input.leaveType,
@@ -1966,8 +2059,8 @@ export async function createHrLeaveRequest(
       endDate: input.endDate.trim().slice(0, 32),
       days: Math.max(1, Math.min(90, Math.round(Number(input.days) || 1))),
       reason: input.reason.trim().slice(0, 500),
-      status: 'pending',
-      reviewedByName: '',
+      status: input.status || 'pending',
+      reviewedByName: input.reviewedByName || '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1976,6 +2069,8 @@ export async function createHrLeaveRequest(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+export const saveHrLeaveRequest = createHrLeaveRequest;
 
 export async function reviewHrLeaveRequest(
   id: string,
@@ -2040,10 +2135,15 @@ export async function createTeamTask(
       title: input.title.trim().slice(0, 140),
       description: input.description.trim().slice(0, 800),
       department: input.department.trim().slice(0, 60),
+      ...(input.assignedToUid ? { assignedToUid: input.assignedToUid.slice(0, 128) } : {}),
       assignedToName: input.assignedToName.trim().slice(0, 100),
+      ...(input.linkedType ? { linkedType: input.linkedType } : {}),
+      ...(input.linkedId ? { linkedId: input.linkedId.slice(0, 128) } : {}),
+      ...(input.linkedCode ? { linkedCode: input.linkedCode.trim().slice(0, 60) } : {}),
       priority: input.priority,
       status: input.status,
       dueDate: input.dueDate.trim().slice(0, 32),
+      archived: false,
       createdByUid: input.createdByUid.slice(0, 128),
       createdByName: input.createdByName.trim().slice(0, 100),
       createdAt: serverTimestamp(),
@@ -2054,6 +2154,8 @@ export async function createTeamTask(
     handleFirestoreError(error, OperationType.CREATE, `teamTasks/${id}`);
   }
 }
+
+export const saveTeamTask = createTeamTask;
 
 export async function updateTeamTaskStatus(id: string, status: TeamTask['status']): Promise<void> {
   try {
@@ -2103,9 +2205,12 @@ export async function updateTeamTaskDetails(
 
 export async function deleteTeamTask(id: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'teamTasks', id));
+    await updateDoc(doc(db, 'teamTasks', id), {
+      archived: true,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `teamTasks/${id}`);
+    handleFirestoreError(error, OperationType.UPDATE, `teamTasks/${id}`);
   }
 }
 
@@ -2164,14 +2269,18 @@ export async function postTeamChannelMessage(input: {
 
 export function subscribeSalesTargets(
   isStaff: boolean,
-  onData: (items: SalesTarget[]) => void
+  onData: (items: SalesTarget[]) => void,
+  salesScope?: { uid: string; email: string } | null
 ): Unsubscribe {
   if (!isStaff) {
     onData([]);
     return () => {};
   }
+  const q = salesScope?.email
+    ? query(collection(db, 'salesTargets'), where('staffEmail', '==', salesScope.email))
+    : collection(db, 'salesTargets');
   return onSnapshot(
-    collection(db, 'salesTargets'),
+    q,
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<SalesTarget, 'id'>) }))
@@ -2219,9 +2328,12 @@ export async function saveSalesTarget(
 
 export async function deleteSalesTarget(id: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'salesTargets', id));
+    await updateDoc(doc(db, 'salesTargets', id), {
+      archived: true,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `salesTargets/${id}`);
+    handleFirestoreError(error, OperationType.UPDATE, `salesTargets/${id}`);
   }
 }
 
@@ -2349,6 +2461,7 @@ export async function claimPendingStaffInvitation(params: {
       assignedRepName: '',
       assignedRepEmail: '',
       verified: true,
+      archived: false,
     };
 
     const batch = writeBatch(db);
@@ -2634,16 +2747,20 @@ export async function updateVesselManualUpdate(params: {
 export async function deleteVessel(vesselId: string): Promise<void> {
   const path = `vessels/${vesselId}`;
   try {
-    await deleteDoc(doc(db, 'vessels', vesselId));
+    await updateDoc(doc(db, 'vessels', vesselId), {
+      trackingEnabled: false,
+      archived: true,
+      updatedAt: serverTimestamp(),
+    });
     void recordAuditLog({
       actorRole: 'operations',
-      action: 'vessel_deleted',
+      action: 'vessel_archived',
       targetType: 'vessel',
       targetId: vesselId,
-      summary: `Removed registered vessel ${vesselId} from tracking roster.`,
+      summary: `Archived vessel ${vesselId} from active tracking roster.`,
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

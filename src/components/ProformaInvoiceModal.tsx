@@ -101,8 +101,8 @@ export function ProformaInvoiceModal({
               type="text"
               value={consigneePhone}
               onChange={(e) => setConsigneePhone(e.target.value)}
-              placeholder="+254 700 000 000"
-              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#c8102e]"
+              placeholder="+44 7700 900000"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-[#E5E7EB] rounded-md focus:outline-none focus:border-[#0B1B33]"
             />
           </div>
           <div>
@@ -122,45 +122,56 @@ export function ProformaInvoiceModal({
         {/* Printable A4 Commercial Invoice Body */}
         <div className="p-8 sm:p-10 space-y-8 text-slate-900 bg-white">
           {/* Letterhead */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b-2 border-slate-900">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b-2 border-[#0B1B33]">
             <div>
-              <div className="text-2xl font-bold tracking-tight text-slate-950">
-                {settings.companyName}
+              <div className="text-[24px] font-bold tracking-tight text-[#111827]">
+                {settings.companyName || 'Auzio Traders'}
               </div>
-              <p className="text-xs text-slate-600 mt-1">{settings.tagline}</p>
-              <p className="text-xs text-slate-600 mt-2 max-w-md leading-relaxed">
-                {settings.officeAddress}
-              </p>
-              <p className="text-xs font-mono text-slate-700 mt-1">
-                {settings.supportEmail} · Tel/WhatsApp: {settings.whatsappPhone}
-              </p>
+              {settings.tagline && <p className="text-xs text-[#6B7280] mt-1">{settings.tagline}</p>}
+              {settings.officeAddress && (
+                <p className="text-xs text-[#6B7280] mt-2 max-w-md leading-relaxed">
+                  {settings.officeAddress}
+                </p>
+              )}
+              {(settings.supportEmail || settings.whatsappPhone || settings.whatsappNumber) && (
+                <p className="text-xs text-[#111827] mt-1 tabular-nums">
+                  {[
+                    settings.supportEmail,
+                    settings.whatsappNumber || settings.whatsappPhone
+                      ? `Tel/WhatsApp: ${settings.whatsappNumber || settings.whatsappPhone}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
             </div>
 
             <div className="sm:text-right">
-              <div className="text-xl font-bold tracking-tight text-slate-950">
+              <div className="text-[18px] font-bold tracking-tight text-[#0B1B33]">
                 PROFORMA INVOICE
               </div>
-              <div className="mt-2 space-y-1 text-xs font-mono tabular-nums">
+              <div className="mt-2 space-y-1 text-xs tabular-nums">
                 <div>
-                  <span className="text-slate-500">Invoice No.: </span>
-                  <span className="font-semibold text-slate-950">{draft.invoiceNumber}</span>
+                  <span className="text-[#6B7280]">Invoice No.: </span>
+                  <span className="font-semibold text-[#111827]">{draft.invoiceNumber}</span>
                 </div>
                 {draft.trackingCode && (
                   <div>
-                    <span className="text-slate-500">Order Ref.: </span>
-                    <span className="font-semibold text-[#c8102e]">{draft.trackingCode}</span>
+                    <span className="text-[#6B7280]">Order Ref.: </span>
+                    <span className="font-semibold text-[#C8102E]">{draft.trackingCode}</span>
                   </div>
                 )}
                 <div>
-                  <span className="text-slate-500">Issue Date: </span>
+                  <span className="text-[#6B7280]">Issue Date: </span>
                   <span>{draft.issueDate}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500">Valid Until: </span>
+                  <span className="text-[#6B7280]">Valid Until: </span>
                   <span>{draft.validUntilDate}</span>
                 </div>
                 {draft.currency !== 'USD' && activeRate && (
-                  <div className="pt-1 text-[11px] text-emerald-800 font-semibold">
+                  <div className="pt-1 text-xs text-[#16A34A] font-semibold">
                     {draft.isRateLocked ? 'Locked FX: ' : 'Invoice FX: '}1 USD ={' '}
                     {activeRate.toFixed(activeRate >= 100 ? 2 : 4)} {draft.currency}
                   </div>
@@ -178,7 +189,7 @@ export function ProformaInvoiceModal({
               <div className="text-sm font-semibold text-slate-950">{consigneeName}</div>
               <div className="text-xs text-slate-700 mt-1">{consigneeAddress}</div>
               {(consigneePhone || consigneeEmail) && (
-                <div className="text-xs font-mono text-slate-600 mt-2">
+                <div className="text-xs tabular-nums text-slate-600 mt-2">
                   {[consigneePhone, consigneeEmail].filter(Boolean).join(' · ')}
                 </div>
               )}
@@ -202,7 +213,7 @@ export function ProformaInvoiceModal({
                   {SHIPPING_METHOD_LABELS[draft.cif.shippingMethod]}
                 </span>
                 <span className="text-slate-500">Trade Term:</span>
-                <span className="font-mono font-semibold text-slate-900">
+                <span className="tabular-nums font-semibold text-slate-900">
                   {draft.cif.includeInsurance ? 'CIF' : 'C&F'} ({draft.currency})
                 </span>
               </div>
@@ -219,9 +230,9 @@ export function ProformaInvoiceModal({
                 <tbody className="divide-y divide-slate-200">
                   <tr>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600 w-1/4">Stock Code</td>
-                    <td className="px-4 py-2.5 font-mono font-semibold">{draft.vehicle.stockCode}</td>
+                    <td className="px-4 py-2.5 tabular-nums font-semibold">{draft.vehicle.stockCode}</td>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600 w-1/4">Chassis / VIN</td>
-                    <td className="px-4 py-2.5 font-mono font-semibold">{draft.vehicle.chassisCode}</td>
+                    <td className="px-4 py-2.5 tabular-nums font-semibold">{draft.vehicle.chassisCode}</td>
                   </tr>
                   <tr>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600">Make & Model</td>
@@ -230,18 +241,18 @@ export function ProformaInvoiceModal({
                       {draft.vehicle.trim}
                     </td>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600">Auction Grade</td>
-                    <td className="px-4 py-2.5 font-mono">
+                    <td className="px-4 py-2.5 tabular-nums">
                       Ext {draft.vehicle.auctionReport.exteriorGrade} / Int{' '}
                       {draft.vehicle.auctionReport.interiorGrade}
                     </td>
                   </tr>
                   <tr>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600">Engine / Fuel</td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">
+                    <td className="px-4 py-2.5 tabular-nums">
                       {draft.vehicle.engineCc.toLocaleString()} cc · {draft.vehicle.fuelType}
                     </td>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600">Mileage</td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">
+                    <td className="px-4 py-2.5 tabular-nums">
                       {draft.vehicle.mileageKm.toLocaleString()} km
                     </td>
                   </tr>
@@ -251,7 +262,7 @@ export function ProformaInvoiceModal({
                       {draft.vehicle.transmission} · {draft.vehicle.drivetrain} · {draft.vehicle.steering}
                     </td>
                     <td className="px-4 py-2.5 bg-slate-50 text-slate-600">Color / Volume</td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">
+                    <td className="px-4 py-2.5 tabular-nums">
                       {draft.vehicle.exteriorColor} · {draft.vehicle.volumeM3} m³
                     </td>
                   </tr>
@@ -278,7 +289,7 @@ export function ProformaInvoiceModal({
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
+                <tbody className="divide-y divide-slate-200 tabular-nums">
                   <tr>
                     <td className="px-4 py-3 font-sans text-slate-800">
                       FOB Vehicle Value ({draft.vehicle.originPort} Port Release & Export Deregistration)
@@ -346,80 +357,77 @@ export function ProformaInvoiceModal({
           </div>
 
           {/* Official International Bank Details */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-950 mb-3">
-              <Building2 className="w-4 h-4 text-slate-700" />
+          <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg p-5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#111827] mb-3">
+              <Building2 className="w-4 h-4 text-[#0B1B33]" />
               <span>3. Official International Wire Transfer (TT) Bank Details</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs">
-              <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
-                <span className="text-slate-500">Beneficiary Name</span>
-                <span className="font-mono font-semibold text-slate-950 text-right">
-                  {settings.accountName}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
-                <span className="text-slate-500">SWIFT / BIC Code</span>
-                <span className="font-mono font-bold text-slate-950 text-right">
-                  {settings.swiftCode}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
-                <span className="text-slate-500">Bank Name</span>
-                <span className="font-medium text-slate-900 text-right">{settings.bankName}</span>
-              </div>
-              <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
-                <span className="text-slate-500">Account Number</span>
-                <span className="font-mono font-bold text-slate-950 text-right">
-                  {settings.accountNumber}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
-                <span className="text-slate-500">Branch</span>
-                <span className="text-slate-900 text-right">{settings.bankBranch}</span>
-              </div>
-              <div className="flex justify-between gap-2 border-b border-slate-200/80 pb-1.5">
-                <span className="text-slate-500">Remittance Reference</span>
-                <span className="font-mono font-semibold text-red-800 text-right">
-                  {draft.trackingCode || draft.invoiceNumber}
-                </span>
-              </div>
-            </div>
-            <p className="text-[11px] text-slate-600 mt-3 leading-relaxed">
-              Bank Address: {settings.bankAddress}. Remitter bears all intermediary bank wire charges.
-              Please email your TT remittance slip citing reference{' '}
-              <span className="font-mono font-semibold">
-                {draft.trackingCode || draft.invoiceNumber}
-              </span>{' '}
-              to {settings.supportEmail} within {settings.invoiceValidityDays} business days to lock vessel allocation.
-            </p>
+            {settings.bankName && settings.accountNumber ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs">
+                  <div className="flex justify-between gap-2 border-b border-[#E5E7EB] pb-1.5">
+                    <span className="text-[#6B7280]">Beneficiary Name</span>
+                    <span className="font-semibold text-[#111827] text-right">
+                      {settings.accountName}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 border-b border-[#E5E7EB] pb-1.5">
+                    <span className="text-[#6B7280]">SWIFT / BIC Code</span>
+                    <span className="font-bold text-[#111827] text-right tabular-nums">
+                      {settings.swiftCode}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 border-b border-[#E5E7EB] pb-1.5">
+                    <span className="text-[#6B7280]">Bank Name</span>
+                    <span className="font-medium text-[#111827] text-right">{settings.bankName}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 border-b border-[#E5E7EB] pb-1.5">
+                    <span className="text-[#6B7280]">Account Number</span>
+                    <span className="font-bold text-[#111827] text-right tabular-nums">
+                      {settings.accountNumber}
+                    </span>
+                  </div>
+                  {settings.bankBranch && (
+                    <div className="flex justify-between gap-2 border-b border-[#E5E7EB] pb-1.5">
+                      <span className="text-[#6B7280]">Branch</span>
+                      <span className="text-[#111827] text-right">{settings.bankBranch}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2 border-b border-[#E5E7EB] pb-1.5">
+                    <span className="text-[#6B7280]">Remittance Reference</span>
+                    <span className="font-semibold text-[#C8102E] text-right tabular-nums">
+                      {draft.trackingCode || draft.invoiceNumber}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-xs text-[#6B7280] mt-3 leading-relaxed">
+                  {settings.bankAddress ? `Bank Address: ${settings.bankAddress}. ` : ''}
+                  Remitter bears all intermediary bank wire charges. Please send your TT remittance
+                  slip citing reference{' '}
+                  <span className="font-semibold text-[#111827]">
+                    {draft.trackingCode || draft.invoiceNumber}
+                  </span>
+                  {settings.supportEmail ? ` to ${settings.supportEmail}` : ''} within{' '}
+                  {settings.invoiceValidityDays || 7} business days to lock vessel allocation.
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-[#6B7280]">
+                Corporate wire transfer details have not been configured yet. Contact our export desk
+                to receive verified bank settlement instructions.
+              </p>
+            )}
           </div>
 
-          <div className="pt-4 border-t border-slate-200 flex flex-wrap items-end justify-between gap-2 text-[11px] text-slate-500">
+          <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-end justify-between gap-2 text-xs text-[#6B7280]">
             <div>
-              Issued electronically by {settings.companyName} Export Desk. Estimated ocean transit:{' '}
-              {draft.cif.transitDaysRange}.
+              Issued electronically by {settings.companyName || 'Auzio Traders'}. Estimated ocean
+              transit: {draft.cif.transitDaysRange}.
               {draft.isRateLocked && draft.lockedRateDate && draft.currency !== 'USD'
                 ? ` Confirmed invoice exchange rate locked on ${draft.lockedRateDate.slice(0, 10)}.`
                 : ''}
-              {draft.currency !== 'USD' && (
-                <>
-                  {' '}
-                  <a
-                    href="https://www.exchangerate-api.com"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline hover:text-[#a30d25]"
-                  >
-                    Rates By Exchange Rate API
-                  </a>
-                  .
-                </>
-              )}
             </div>
-            <div className="font-mono text-slate-700 font-medium">
-              Authorized Export Desk
-            </div>
+            <div className="text-[#111827] font-medium">Authorized Export Desk</div>
           </div>
         </div>
       </div>

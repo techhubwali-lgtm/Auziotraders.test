@@ -266,7 +266,7 @@ export function VesselTrackingView({
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#c8102e] font-semibold">
+          <div className="inline-flex items-center gap-2 text-xs tabular-nums uppercase tracking-wider text-[#c8102e] font-semibold">
             <Radio className="w-3.5 h-3.5" />
             Live Global Maritime AIS Telemetry
           </div>
@@ -315,7 +315,7 @@ export function VesselTrackingView({
             </p>
           </div>
           <span
-            className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border ${
+            className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] tabular-nums font-semibold border ${
               aisStatus?.connected
                 ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
                 : 'bg-emerald-950/70 text-emerald-300 border-emerald-800'
@@ -336,7 +336,7 @@ export function VesselTrackingView({
               value={vesselQueryInput}
               onChange={(e) => setVesselQueryInput(e.target.value)}
               placeholder="Enter IMO (e.g. 9700524), MMSI (e.g. 265012000), or Vessel Name (e.g. HOEGH TARGET)..."
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono bg-slate-900 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-[#1557c0]"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm tabular-nums bg-slate-900 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-[#1557c0]"
             />
           </div>
           <button
@@ -370,7 +370,7 @@ export function VesselTrackingView({
                 setVesselQueryInput(ex.query);
                 void executeVesselLookup(ex.query);
               }}
-              className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-mono transition-colors cursor-pointer disabled:opacity-50"
+              className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 tabular-nums transition-colors cursor-pointer disabled:opacity-50"
             >
               {ex.label}
             </button>
@@ -397,7 +397,7 @@ export function VesselTrackingView({
                   className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-[#c8102e]/20 border border-slate-700 hover:border-[#c8102e] text-left text-[11px] transition-colors cursor-pointer"
                 >
                   <span className="font-bold text-white">{c.name}</span>
-                  {c.imo && <span className="text-red-400 font-mono ml-1.5">IMO {c.imo}</span>}
+                  {c.imo && <span className="text-red-400 tabular-nums ml-1.5">IMO {c.imo}</span>}
                   {c.vesselType && <span className="text-slate-400 ml-1.5">· {c.vesselType}</span>}
                 </button>
               ))}
@@ -441,7 +441,7 @@ export function VesselTrackingView({
                 <Ship className="w-4 h-4 text-[#c8102e]" />
                 Tracked Vessels ({filteredVessels.length})
               </span>
-              <span className="text-[10px] font-mono text-emerald-700 font-semibold">
+              <span className="text-[10px] tabular-nums text-emerald-700 font-semibold">
                 {aisStatus?.connected ? 'AISSTREAM' : 'GLOBAL AIS'}
               </span>
             </div>
@@ -484,7 +484,7 @@ export function VesselTrackingView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-sm truncate">{v.name}</span>
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-mono shrink-0">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] tabular-nums shrink-0">
                           <span className={`w-2 h-2 rounded-full ${dotColor}`} />
                           {freshness.status === 'live'
                             ? 'LIVE'
@@ -498,7 +498,7 @@ export function VesselTrackingView({
                         </span>
                       </div>
                       <div
-                        className={`text-[11px] font-mono ${
+                        className={`text-[11px] tabular-nums ${
                           isSelected ? 'text-red-400' : 'text-slate-500'
                         }`}
                       >
@@ -531,7 +531,7 @@ export function VesselTrackingView({
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
-                  <div className="text-xs font-mono text-[#c8102e] font-semibold">
+                  <div className="text-xs tabular-nums text-[#c8102e] font-semibold">
                     {activeVessel.imo ? `IMO ${activeVessel.imo}` : ''}
                     {activeVessel.imo && activeVessel.mmsi ? ' · ' : ''}
                     {activeVessel.mmsi ? `MMSI ${activeVessel.mmsi}` : ''}
@@ -610,7 +610,7 @@ export function VesselTrackingView({
                     <Gauge className="w-3 h-3 text-[#c8102e]" />
                     Speed (SOG)
                   </div>
-                  <div className="font-mono font-bold text-slate-950 text-sm mt-1">
+                  <div className="tabular-nums font-bold text-slate-950 text-sm mt-1">
                     {typeof activeVessel.speedKnots === 'number'
                       ? `${activeVessel.speedKnots.toFixed(1)} kn`
                       : 'N/A'}
@@ -622,7 +622,7 @@ export function VesselTrackingView({
                     <Compass className="w-3 h-3 text-[#c8102e]" />
                     Course / Heading
                   </div>
-                  <div className="font-mono font-bold text-slate-950 text-sm mt-1">
+                  <div className="tabular-nums font-bold text-slate-950 text-sm mt-1">
                     {typeof activeVessel.courseDeg === 'number'
                       ? `${activeVessel.courseDeg.toFixed(1)}°`
                       : '—'}
@@ -638,7 +638,7 @@ export function VesselTrackingView({
                     AIS Destination
                   </div>
                   <div
-                    className="font-mono font-bold text-slate-950 text-sm mt-1 truncate"
+                    className="tabular-nums font-bold text-slate-950 text-sm mt-1 truncate"
                     title={activeVessel.aisDestination || activeVessel.destinationPort || 'Pending'}
                   >
                     {activeVessel.aisDestination || activeVessel.destinationPort || 'Pending'}
@@ -650,7 +650,7 @@ export function VesselTrackingView({
                     <Clock className="w-3 h-3 text-[#c8102e]" />
                     Reported ETA
                   </div>
-                  <div className="font-mono font-bold text-slate-950 text-sm mt-1">
+                  <div className="tabular-nums font-bold text-slate-950 text-sm mt-1">
                     {activeVessel.etaReported || activeVessel.etaManual || 'Pending'}
                   </div>
                 </div>
@@ -662,7 +662,7 @@ export function VesselTrackingView({
                     <MapPin className="w-3 h-3 text-[#c8102e]" />
                     Live Coordinates &amp; Navigation Status
                   </div>
-                  <div className="font-mono text-slate-900 font-semibold">
+                  <div className="tabular-nums text-slate-900 font-semibold">
                     {typeof activeVessel.latitude === 'number' &&
                     typeof activeVessel.longitude === 'number'
                       ? `${activeVessel.latitude.toFixed(4)}°, ${activeVessel.longitude.toFixed(4)}°`
@@ -694,7 +694,7 @@ export function VesselTrackingView({
                       'When vessels sail outside coastal AIS range, operations coordinators post verified carrier checkpoints here.'}
                   </div>
                   {activeVessel.manualUpdatedAt && (
-                    <div className="text-[10px] font-mono text-blue-800">
+                    <div className="text-[10px] tabular-nums text-blue-800">
                       Posted: {new Date(activeVessel.manualUpdatedAt).toLocaleString()}
                     </div>
                   )}
@@ -712,7 +712,7 @@ export function VesselTrackingView({
                         key={ord.id}
                         type="button"
                         onClick={() => onOpenOrderTracker(ord.trackingCode)}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-lg font-mono cursor-pointer"
+                        className="inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-lg tabular-nums cursor-pointer"
                       >
                         <span className="font-semibold text-red-800">{ord.trackingCode}</span>
                         <span>· {ord.vehicleTitle}</span>

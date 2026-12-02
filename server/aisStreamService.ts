@@ -15,9 +15,11 @@ import WebSocket from 'ws';
 
 const AISSTREAM_WS_URL = 'wss://stream.aisstream.io/v0/stream';
 const MMSI_REGEX = /^\d{9}$/;
-const MAX_ERROR_LOGS = 50;
-const BASE_RECONNECT_MS = 5000;
-const MAX_RECONNECT_MS = 60000;
+const MAX_ERROR_LOGS = 80;
+const BACKOFF_SCHEDULE_MS = [60_000, 120_000, 240_000, 480_000]; // 1m, 2m, 4m, 8m
+const MAX_CONSECUTIVE_FAILURES = 5;
+const LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // Auto-purge logs older than 30 days
+const SCHEDULED_POLL_MS = 3.5 * 60 * 60 * 1000; // Every 3.5 hours
 
 export type AisConnectionState =
   | 'unconfigured'
@@ -68,6 +70,10 @@ export interface AisServiceStatus {
   lastMessageAt: string | null;
   lastSyncAt: string | null;
   reconnectAttempts: number;
+  consecutiveFailures?: number;
+  stoppedAfterFailures?: boolean;
+  ownerAlert?: string | null;
+  nextScheduledCheckAt?: string | null;
   trackedVesselCount: number;
   positions: Record<string, LiveVesselTelemetry>;
   errorLogs: AisErrorLogEntry[];
@@ -167,9 +173,41 @@ class AisStreamManager {
   private lastMessageAt: string | null = null;
   private lastSyncAt: string | null = null;
   private reconnectAttempts = 0;
+  private consecutiveFailures = 0;
+  private stoppedAfterFailures = false;
+  private ownerAlert: string | null = null;
+  private scheduledPollTimer: NodeJS.Timeout | null = null;
+  private nextScheduledCheckAt: string | null = null;
   private positions = new Map<string, LiveVesselTelemetry>();
   private errorLogs: AisErrorLogEntry[] = [];
   private mmsiWaiters = new Map<string, Array<(telemetry: LiveVesselTelemetry) => void>>();
+
+  constructor() {
+    this.startScheduledPolling();
+  }
+
+  private startScheduledPolling() {
+    if (this.scheduledPollTimer) clearInterval(this.scheduledPollTimer);
+    this.nextScheduledCheckAt = new Date(Date.now() + SCHEDULED_POLL_MS).toISOString();
+    this.scheduledPollTimer = setInterval(() => {
+      this.purgeOldLogs();
+      this.nextScheduledCheckAt = new Date(Date.now() + SCHEDULED_POLL_MS).toISOString();
+      if (this.enabled && getApiKey() && this.getEffectiveMmsis().length > 0 && !this.stoppedAfterFailures) {
+        if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+          this.reconnectAttempts = 0;
+          this.connect();
+        }
+      }
+    }, SCHEDULED_POLL_MS);
+  }
+
+  private purgeOldLogs() {
+    const cutoff = Date.now() - LOG_RETENTION_MS;
+    this.errorLogs = this.errorLogs.filter((entry) => {
+      const ts = Date.parse(entry.timestamp);
+      return Number.isNaN(ts) || ts >= cutoff;
+    });
+  }
 
   private getEffectiveMmsis(): string[] {
     const now = Date.now();
@@ -186,7 +224,7 @@ class AisStreamManager {
   }
 
   private pushLog(level: 'error' | 'warning' | 'info', message: string) {
-    // Scrub any accidental key leakage before logging
+    this.purgeOldLogs();
     const apiKey = getApiKey();
     const safeMsg = apiKey ? message.replaceAll(apiKey, '[REDACTED]') : message;
     this.errorLogs.unshift({
@@ -206,21 +244,30 @@ class AisStreamManager {
     }
   }
 
+  private safeCloseSocket(ws: WebSocket, reason?: string) {
+    try {
+      ws.removeAllListeners();
+      // Keep a no-op error listener attached: closing/terminating a CONNECTING socket
+      // emits "WebSocket was closed before the connection was established".
+      ws.on('error', () => {
+        // Swallow expected teardown errors
+      });
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.close(1000, reason || 'filter_update');
+      } else if (ws.readyState === WebSocket.CONNECTING) {
+        ws.terminate();
+      }
+    } catch {
+      // Ignore close errors
+    }
+  }
+
   private closeSocket(reason?: string) {
     this.clearReconnectTimer();
     if (this.socket) {
-      try {
-        this.socket.removeAllListeners();
-        if (
-          this.socket.readyState === WebSocket.OPEN ||
-          this.socket.readyState === WebSocket.CONNECTING
-        ) {
-          this.socket.close(1000, reason || 'filter_update');
-        }
-      } catch {
-        // Ignore close errors
-      }
+      const sock = this.socket;
       this.socket = null;
+      this.safeCloseSocket(sock, reason || 'filter_update');
     }
   }
 
@@ -259,6 +306,9 @@ class AisStreamManager {
 
     if (filtersChanged || !this.socket || this.socket.readyState === WebSocket.CLOSED) {
       this.reconnectAttempts = 0;
+      this.consecutiveFailures = 0;
+      this.stoppedAfterFailures = false;
+      this.ownerAlert = null;
       this.connect();
     }
 
@@ -484,6 +534,9 @@ class AisStreamManager {
         if (this.socket !== ws) return;
         this.state = 'connected';
         this.reconnectAttempts = 0;
+        this.consecutiveFailures = 0;
+        this.stoppedAfterFailures = false;
+        this.ownerAlert = null;
         this.lastConnectedAt = new Date().toISOString();
 
         // Send exact required subscription payload immediately (well within 3-second limit)
@@ -531,7 +584,7 @@ class AisStreamManager {
         if (this.enabled && this.getEffectiveMmsis().length > 0 && getApiKey()) {
           this.pushLog(
             'warning',
-            `AISStream socket closed (code ${code}${reason ? `: ${reason}` : ''}). Scheduling reconnect.`
+            `AISStream socket closed (code ${code}${reason ? `: ${reason}` : ''}).`
           );
           this.scheduleReconnect();
         }
@@ -550,12 +603,23 @@ class AisStreamManager {
     this.clearReconnectTimer();
     if (!this.enabled || this.getEffectiveMmsis().length === 0 || !getApiKey()) return;
 
+    this.consecutiveFailures += 1;
+    if (this.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      this.stoppedAfterFailures = true;
+      this.state = 'error';
+      this.ownerAlert = `AISStream failed ${MAX_CONSECUTIVE_FAILURES} consecutive times. Automatic retries paused to avoid spam — Owner action required in API Integrations.`;
+      this.pushLog('error', this.ownerAlert);
+      return;
+    }
+
     this.state = 'reconnecting';
-    const delay = Math.min(
-      MAX_RECONNECT_MS,
-      BASE_RECONNECT_MS * Math.pow(2, Math.min(this.reconnectAttempts, 4))
-    );
+    const delay =
+      BACKOFF_SCHEDULE_MS[Math.min(this.reconnectAttempts, BACKOFF_SCHEDULE_MS.length - 1)];
     this.reconnectAttempts += 1;
+    this.pushLog(
+      'info',
+      `Scheduling AISStream retry #${this.reconnectAttempts} in ${Math.round(delay / 60000)} minute(s).`
+    );
 
     this.reconnectTimer = setTimeout(() => {
       this.connect();
@@ -708,6 +772,10 @@ class AisStreamManager {
       lastMessageAt: this.lastMessageAt,
       lastSyncAt: this.lastSyncAt,
       reconnectAttempts: this.reconnectAttempts,
+      consecutiveFailures: this.consecutiveFailures,
+      stoppedAfterFailures: this.stoppedAfterFailures,
+      ownerAlert: this.ownerAlert,
+      nextScheduledCheckAt: this.nextScheduledCheckAt,
       trackedVesselCount: this.positions.size,
       positions: posObj,
       errorLogs: [...this.errorLogs],
@@ -781,17 +849,7 @@ class AisStreamManager {
         if (settled) return;
         settled = true;
         clearTimeout(overallTimer);
-        try {
-          testSocket.removeAllListeners();
-          if (
-            testSocket.readyState === WebSocket.OPEN ||
-            testSocket.readyState === WebSocket.CONNECTING
-          ) {
-            testSocket.close(1000, 'test_complete');
-          }
-        } catch {
-          // Ignore close errors
-        }
+        this.safeCloseSocket(testSocket, 'test_complete');
         resolve({
           ...result,
           testedAt,

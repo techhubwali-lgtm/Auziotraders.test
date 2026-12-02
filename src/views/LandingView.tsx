@@ -29,6 +29,7 @@ import { SearchableSelect, type SearchableOption } from '../components/Searchabl
 import { LANDING_MEDIA, WHY_CHOOSE_ITEMS } from '../data/landingDefaults';
 import { formatMoney, getPortById } from '../data/ports';
 import { WORLD_COUNTRIES, getWorldCountryByCode } from '../data/worldCountriesPorts';
+import { isValidEmail, isValidIntlPhone } from '../utils/formatters';
 import type {
   AppView,
   CatalogSourceMode,
@@ -36,6 +37,7 @@ import type {
   CompanySettings,
   CurrencyCode,
   CustomerTestimonial,
+  ExportOrder,
   LandingPageContent,
   LiveExchangeRateState,
   UserProfile,
@@ -45,6 +47,7 @@ import { CatalogView } from './CatalogView';
 
 interface LandingViewProps {
   vehicles: Vehicle[];
+  orders?: ExportOrder[];
   currency: CurrencyCode;
   liveFx: LiveExchangeRateState;
   settings: CompanySettings;
@@ -54,6 +57,7 @@ interface LandingViewProps {
   landingContent: LandingPageContent;
   testimonials: CustomerTestimonial[];
   compareIds: string[];
+  savedVehicleIds?: string[];
   canImportToFirestore: boolean;
   isAuthenticated: boolean;
   userProfile: UserProfile | null;
@@ -62,6 +66,7 @@ interface LandingViewProps {
   onCountryChange: (countryCode: string) => void;
   onPortChange: (portId: string) => void;
   onSourceModeChange: (mode: CatalogSourceMode) => void;
+  onToggleSavedVehicle?: (vehicleId: string) => void;
   onDealerInquirySubmitted?: (code: string) => void;
   onNavigateView: (
     view: AppView,
@@ -152,6 +157,7 @@ function AnimatedCounter({
 
 export function LandingView({
   vehicles,
+  orders = [],
   currency,
   liveFx,
   settings,
@@ -161,6 +167,7 @@ export function LandingView({
   landingContent,
   testimonials,
   compareIds,
+  savedVehicleIds = [],
   canImportToFirestore,
   isAuthenticated,
   userProfile,
@@ -169,6 +176,7 @@ export function LandingView({
   onCountryChange,
   onPortChange,
   onSourceModeChange,
+  onToggleSavedVehicle,
   onDealerInquirySubmitted,
   onNavigateView,
   onSelectVehicle,
@@ -223,6 +231,33 @@ export function LandingView({
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactTrackingCode, setContactTrackingCode] = useState('');
   const [contactError, setContactError] = useState('');
+  const [contactFieldErrors, setContactFieldErrors] = useState<{
+    email?: string;
+    phone?: string;
+  }>({});
+
+  // Real statistics computed strictly from live Firestore data (zero fake defaults)
+  const realStats = useMemo(() => {
+    const exportedCount = orders.filter((o) =>
+      ['shipped', 'arrived_port', 'completed'].includes(o.milestone)
+    ).length;
+    const countriesCount = new Set(
+      orders.map((o) => o.destinationCountry).filter((c): c is string => Boolean(c && c.trim()))
+    ).size;
+    const stockCount = vehicles.filter((v) => v.status !== 'archived').length;
+    return { exportedCount, countriesCount, stockCount };
+  }, [orders, vehicles]);
+
+  // Single source of company contact details (Settings > Company Profile first)
+  const resolvedAddress = (settings.officeAddress || landingContent.contactAddress || '').trim();
+  const resolvedPhone = (settings.phone || landingContent.contactPhone || '').trim();
+  const resolvedWhatsapp = (
+    settings.whatsappNumber ||
+    settings.whatsappPhone ||
+    landingContent.contactWhatsapp ||
+    ''
+  ).trim();
+  const resolvedEmail = (settings.supportEmail || landingContent.contactEmail || '').trim();
 
   const fmt = (usd: number) => formatMoney(usd, currency, liveFx.rates);
 
@@ -267,7 +302,17 @@ export function LandingView({
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactName.trim() || !contactEmail.trim() || !contactMessage.trim()) return;
+    const fieldErrs: { email?: string; phone?: string } = {};
+    if (!isValidEmail(contactEmail)) {
+      fieldErrs.email = 'Please enter a valid email address.';
+    }
+    if (contactPhone.trim() && !isValidIntlPhone(contactPhone)) {
+      fieldErrs.phone = 'Use international format with country code (e.g. +44 7700 900000).';
+    }
+    setContactFieldErrors(fieldErrs);
+    if (Object.keys(fieldErrs).length > 0) return;
+    if (!contactName.trim() || !contactMessage.trim()) return;
+
     setContactSubmitting(true);
     setContactError('');
     try {
@@ -288,7 +333,7 @@ export function LandingView({
       setContactMessage('');
     } catch {
       setContactError(
-        'We could not submit your inquiry right now. Please try again or reach us directly on WhatsApp.'
+        'We could not submit your inquiry right now. Please try again shortly.'
       );
     } finally {
       setContactSubmitting(false);
@@ -301,10 +346,10 @@ export function LandingView({
   );
 
   return (
-    <div className="bg-[#f3f5f9] text-[#0c0f16]">
+    <div className="bg-[#F7F8FA] text-[#111827]">
       {/* Optional Admin CMS Promotional Banner */}
       {landingContent.promoBannerEnabled && landingContent.promoBannerText && (
-        <div className="bg-gradient-to-r from-[#c8102e] to-[#dc2626] text-white">
+        <div className="bg-[#C8102E] text-white">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-center gap-3 text-xs font-semibold text-center">
             <span>{landingContent.promoBannerText}</span>
             {landingContent.promoBannerCtaLabel && (
@@ -321,61 +366,60 @@ export function LandingView({
       )}
 
       {/* =====================================================================
-          SECTION 1: HERO SECTION (Full-Bleed Cinematic Export Showcase)
+          SECTION 1: HERO SECTION
       ====================================================================== */}
-      <section className="relative bg-[#090b10] text-white overflow-hidden">
+      <section className="relative bg-[#0B1B33] text-white overflow-hidden">
         {/* Full-Bleed Automotive & Yokohama Port Backdrop */}
         <div className="absolute inset-0">
           <img
             src={landingContent.heroImageUrl || LANDING_MEDIA.yard}
             alt="Japanese used vehicles staged at Yokohama export port beside international Ro-Ro car carrier ship"
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center auzio-hero-zoom"
+            className="w-full h-full object-cover object-center opacity-35"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/95 via-[#0d1c3a]/85 to-[#1557c0]/50" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#090b10] via-[#0d1c3a]/30 to-[#090b10]/55" />
+          <div className="absolute inset-0 bg-[#0B1B33]/75" />
         </div>
 
         {/* Main Hero Content */}
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-12 sm:pt-20 sm:pb-16 lg:pt-24 lg:pb-20">
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-12 sm:pt-18 sm:pb-16 lg:pt-20 lg:pb-18">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             {/* Left Column: Commanding Editorial Copy & Focused Actions */}
-            <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-3 text-xs sm:text-sm font-semibold tracking-wide text-red-400">
-                <span className="w-8 h-px bg-red-500 shrink-0" aria-hidden="true" />
+            <div className="lg:col-span-7 space-y-5">
+              <div className="inline-flex items-center gap-3 text-xs font-semibold tracking-wide text-red-400">
+                <span className="w-8 h-px bg-[#C8102E] shrink-0" aria-hidden="true" />
                 <span>{landingContent.heroSecondaryHeadline}</span>
               </div>
 
-              <h1 className="text-3xl sm:text-5xl lg:text-[3.35rem] font-extrabold tracking-tight leading-[1.06] text-white [text-wrap:balance] max-w-2xl">
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-[1.1] text-white [text-wrap:balance] max-w-2xl">
                 {landingContent.heroHeadline}
               </h1>
 
-              <p className="text-base sm:text-lg text-slate-200/95 leading-relaxed max-w-xl">
+              <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
                 {landingContent.heroDescription}
               </p>
 
-              {/* Focused CTA Hierarchy: 1 Primary + 1 Secondary + 1 Quiet Action Link */}
-              <div className="flex flex-wrap items-center gap-3.5 pt-2">
+              {/* Focused CTA Hierarchy */}
+              <div className="flex flex-wrap items-center gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => jumpToCatalog('curated')}
-                  className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white font-bold text-sm transition-all shadow-lg shadow-red-600/25 cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <span>Browse Available Stock</span>
+                  <span>Browse Stock</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => jumpToCatalog('live_auctions')}
-                  className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl bg-white/12 hover:bg-white/20 backdrop-blur-md border border-white/25 text-white font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Gavel className="w-4 h-4 text-red-300" />
-                  <span>Explore Live Auctions</span>
+                  <span>Live Auctions</span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenSourcingWizard}
-                  className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-semibold text-sky-100 hover:text-red-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <span>Request a Vehicle</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -383,9 +427,9 @@ export function LandingView({
               </div>
             </div>
 
-            {/* Right Column: Sleek Translucent Export Corridor & Account Access Card */}
+            {/* Right Column: Export Corridor & Account Access Card */}
             <div className="lg:col-span-5">
-              <div className="rounded-2xl bg-[#090b10]/80 backdrop-blur-md border border-white/18 p-6 shadow-2xl space-y-5">
+              <div className="rounded-xl bg-[#0B1B33]/90 backdrop-blur-sm border border-white/15 p-6 shadow-xl space-y-5">
                 <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
                   <div>
                     <div className="text-xs font-medium text-slate-400">Active Export Corridor</div>
@@ -478,164 +522,102 @@ export function LandingView({
           </div>
         </div>
 
-        {/* Clean Architectural Bottom Trust Bar */}
-        <div className="relative border-t border-white/10 bg-[#090b10]/75 backdrop-blur-sm">
+        {/* Clean Factual Bottom Trust Bar */}
+        <div className="relative border-t border-white/10 bg-[#0B1B33]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-sky-100/85">
-              <span>Licensed Japanese Vehicle Exporter</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-slate-300">
+              <span>Yokohama Export Coordination</span>
               <span className="hidden sm:inline text-white/30" aria-hidden="true">
                 ·
               </span>
-              <span>Direct USS, TAA, HAA &amp; JU Auction Access</span>
+              <span>Itemized FOB &amp; CIF Proforma Invoices</span>
               <span className="hidden sm:inline text-white/30" aria-hidden="true">
                 ·
               </span>
-              <span>Transparent FOB &amp; CIF Invoices</span>
+              <span>UK &amp; Worldwide Ro-Ro / Container Shipping</span>
               <span className="hidden sm:inline text-white/30" aria-hidden="true">
                 ·
               </span>
-              <span>Worldwide Ro-Ro &amp; Container Logistics</span>
+              <span>Verified Pre-Export Documentation</span>
             </div>
           </div>
         </div>
       </section>
 
       {/* =====================================================================
-          SECTION 2: ANIMATED COMPANY STATISTICS STRIP
+          SECTION 2: VERIFIED REAL STATISTICS STRIP (Hidden when zero real exports)
       ====================================================================== */}
-      <section ref={statsRef} className="bg-white border-b border-[#dce6f4]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6">
-            {landingContent.stats.map((stat) => (
-              <div
-                key={stat.id}
-                className="flex flex-col justify-between p-4 sm:p-5 rounded-2xl bg-[#f4f8ff] border border-[#dce6f4]"
-              >
-                <div className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0c0f16] font-mono">
+      {realStats.exportedCount > 0 && (
+        <section ref={statsRef} className="bg-white border-b border-[#E5E7EB]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 lg:gap-6">
+              <div className="flex flex-col justify-between p-5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
+                <div className="text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
                   <AnimatedCounter
-                    target={stat.value}
-                    suffix={stat.suffix}
-                    displayText={stat.displayText}
+                    target={realStats.exportedCount}
+                    suffix=""
                     active={statsVisible}
                   />
                 </div>
                 <div className="mt-1.5">
-                  <div className="text-sm font-bold text-[#0c3c78]">{stat.label}</div>
-                  <div className="text-xs text-[#546e91] mt-0.5">{stat.sublabel}</div>
+                  <div className="text-sm font-semibold text-[#0B1B33]">Vehicles Exported</div>
+                  <div className="text-xs text-[#6B7280] mt-0.5">Shipped &amp; completed orders</div>
                 </div>
               </div>
-            ))}
+              <div className="flex flex-col justify-between p-5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
+                <div className="text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+                  <AnimatedCounter
+                    target={realStats.countriesCount}
+                    suffix=""
+                    active={statsVisible}
+                  />
+                </div>
+                <div className="mt-1.5">
+                  <div className="text-sm font-semibold text-[#0B1B33]">Destination Countries</div>
+                  <div className="text-xs text-[#6B7280] mt-0.5">Active export corridors</div>
+                </div>
+              </div>
+              <div className="flex flex-col justify-between p-5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
+                <div className="text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+                  <AnimatedCounter
+                    target={realStats.stockCount}
+                    suffix=""
+                    active={statsVisible}
+                  />
+                </div>
+                <div className="mt-1.5">
+                  <div className="text-sm font-semibold text-[#0B1B33]">Vehicles Available</div>
+                  <div className="text-xs text-[#6B7280] mt-0.5">Active inventory ready for export</div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* =====================================================================
           SECTION 3: UNIFIED BROWSE STOCK & LIVE JAPANESE AUCTIONS STOREFRONT
       ====================================================================== */}
       <section
         id="vehicle-catalog"
-        className="relative py-10 sm:py-14 bg-[#f3f5f9] border-b border-[#dce6f4] scroll-mt-24 overflow-hidden"
+        className="relative py-10 sm:py-12 bg-[#F7F8FA] border-b border-[#E5E7EB] scroll-mt-24"
       >
-        {/* Subtle Misty Alpine Mt. Fuji & Tokyo Tower Header Backdrop */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-64 overflow-hidden"
-        >
-          <div className="absolute inset-0 bg-gradient-to-b from-[#d8e6f8]/70 via-[#e8f0fa]/55 to-[#eef4fb]" />
-          <svg
-            viewBox="0 0 1440 220"
-            preserveAspectRatio="xMaxYMax slice"
-            className="absolute right-0 top-0 w-full h-full opacity-45"
-          >
-            <defs>
-              <linearGradient id="fujiSlope" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#1e4d8c" stopOpacity="0.45" />
-                <stop offset="100%" stopColor="#8bb2e0" stopOpacity="0.05" />
-              </linearGradient>
-              <linearGradient id="fujiSnow" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
-                <stop offset="100%" stopColor="#dbeafe" stopOpacity="0.55" />
-              </linearGradient>
-            </defs>
-            {/* Distant Mountain Ridge */}
-            <path
-              d="M620 220 L840 120 L1020 155 L1180 115 L1440 190 L1440 220 Z"
-              fill="#7ca6d6"
-              fillOpacity="0.18"
-            />
-            {/* Mount Fuji Silhouette */}
-            <path
-              d="M840 220 Q1035 168 1118 46 Q1138 38 1158 46 Q1240 168 1435 220 Z"
-              fill="url(#fujiSlope)"
-            />
-            {/* Mount Fuji Snow Cap */}
-            <path
-              d="M1073 104 Q1100 72 1118 46 Q1138 38 1158 46 Q1176 72 1203 104 L1180 94 L1162 110 L1142 92 L1122 108 L1102 93 Z"
-              fill="url(#fujiSnow)"
-            />
-            {/* Tokyo Tower Accent */}
-            <g transform="translate(1372, 26)" opacity="0.65">
-              <path d="M12 0 L15 55 L22 145 L16 145 L12 85 L8 145 L2 145 L9 55 Z" fill="#dc2626" />
-              <rect x="6" y="64" width="12" height="6" rx="1" fill="#ffffff" />
-              <rect x="3" y="106" width="18" height="6" rx="1" fill="#ffffff" />
-            </g>
-          </svg>
-        </div>
-
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-5">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <div className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#c8102e]">
-                Direct Yokohama Stock &amp; Real-Time Auction Lanes
-              </div>
-              <h2 className="text-2xl sm:text-3xl lg:text-[2.1rem] font-extrabold text-[#0c0f16] tracking-tight mt-1">
-                Browse Stock &amp; Live Japanese Auctions
-              </h2>
-              <p className="text-sm text-[#4a6280] mt-1">
-                Switch seamlessly between inspected Auzio export stock and live Japanese dealer
-                auctions with real-time CIF estimates to{' '}
-                <strong className="text-[#0c0f16]">
-                  {activePort.name}, {activePort.country}
-                </strong>
-                .
-              </p>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-5">
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
+              Direct Japan Export Inventory &amp; Auction Access
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onSourceModeChange('curated')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  catalogSourceMode === 'curated'
-                    ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white shadow-xs'
-                    : 'bg-white border border-[#dce6f4] text-[#1e3554] hover:border-[#1557c0]'
-                }`}
-              >
-                Available Stock
-              </button>
-              <button
-                type="button"
-                onClick={() => onSourceModeChange('live_auctions')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  catalogSourceMode === 'live_auctions'
-                    ? 'bg-gradient-to-r from-[#c8102e] to-[#dc2626] text-white shadow-xs'
-                    : 'bg-white border border-[#dce6f4] text-[#1e3554] hover:border-[#c8102e]'
-                }`}
-              >
-                <Gavel className="w-3.5 h-3.5" />
-                <span>Live Auctions</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSourceModeChange('dealer_stock')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  catalogSourceMode === 'dealer_stock'
-                    ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-red-300 shadow-xs'
-                    : 'bg-white border border-[#dce6f4] text-[#1e3554] hover:border-[#1557c0]'
-                }`}
-              >
-                <span>Dealer Stock</span>
-              </button>
-            </div>
+            <h2 className="text-2xl font-bold text-[#111827] tracking-tight mt-1">
+              Browse Stock &amp; Live Japanese Auctions
+            </h2>
+            <p className="text-sm text-[#6B7280] mt-1">
+              Switch between available export stock, live Japanese auctions, and JP direct dealers
+              with real-time CIF estimates to{' '}
+              <strong className="text-[#111827]">
+                {activePort.name}, {activePort.country}
+              </strong>
+              .
+            </p>
           </div>
         </div>
 
@@ -651,6 +633,7 @@ export function LandingView({
           userProfile={userProfile}
           externalSourceMode={catalogSourceMode}
           compareIds={compareIds}
+          savedVehicleIds={savedVehicleIds}
           canImportToFirestore={canImportToFirestore}
           onOpenLogin={onOpenLogin}
           onSourceModeChange={onSourceModeChange}
@@ -658,6 +641,7 @@ export function LandingView({
           onRegisterLiveVehicles={onRegisterLiveVehicles}
           onImportLiveLot={onImportLiveLot}
           onToggleCompare={onToggleCompare}
+          onToggleSavedVehicle={onToggleSavedVehicle}
           onSelectVehicle={onSelectVehicle}
           onOpenProforma={onOpenProforma}
           onStartBidRequest={onStartBidRequest}
@@ -671,36 +655,36 @@ export function LandingView({
       </section>
 
       {/* =====================================================================
-          SECTION 4: WHY CHOOSE AUZIO TRADERS? (6 Trust Cards + Services Link)
+          SECTION 4: WHY CHOOSE AUZIO TRADERS?
       ====================================================================== */}
-      <section className="py-16 sm:py-20 bg-white border-b border-[#dce6f4]">
+      <section className="py-14 sm:py-16 bg-white border-b border-[#E5E7EB]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
             <div className="max-w-2xl">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-[#c8102e]">
-                Trusted Japanese Vehicle Exporter
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
+                Direct Japan Export Coordination
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0c0f16] tracking-tight mt-1">
+              <h2 className="text-2xl font-bold text-[#111827] tracking-tight mt-1">
                 Why Choose Auzio Traders?
               </h2>
-              <p className="text-sm sm:text-base text-[#4a6280] mt-2">
+              <p className="text-sm text-[#6B7280] mt-2">
                 Every purchase is backed by verifiable Japanese inspection records, transparent
-                commercial terms, and licensed Yokohama export logistics.
+                commercial terms, and dedicated Yokohama export logistics.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => onNavigateView('how_to_buy', { anchor: 'services' })}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#090b10] to-[#1557c0] hover:opacity-95 text-white text-xs font-bold transition-opacity cursor-pointer shadow-xs"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
               >
                 <span>Our Services &amp; How to Buy</span>
-                <ArrowRight className="w-4 h-4 text-red-300" />
+                <ArrowRight className="w-4 h-4 text-red-400" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigateView('how_to_buy', { anchor: 'about' })}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#c7d9f5] hover:bg-[#edf4ff] text-[#0c3c78] text-xs font-bold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#E5E7EB] hover:border-[#0B1B33] text-[#111827] text-xs font-semibold transition-colors cursor-pointer"
               >
                 <span>About Auzio Traders</span>
               </button>
@@ -713,13 +697,13 @@ export function LandingView({
               return (
                 <div
                   key={item.id}
-                  className="bg-[#f4f8ff] rounded-2xl border border-[#dce6f4] p-6 hover:bg-white hover:shadow-[0_10px_24px_-10px_rgba(12,42,94,0.14)] hover:-translate-y-0.5 transition-all"
+                  className="bg-[#F7F8FA] rounded-xl border border-[#E5E7EB] p-6 hover:bg-white hover:shadow-sm transition-all"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#090b10] to-[#1557c0] text-red-300 flex items-center justify-center mb-4 shadow-xs">
+                  <div className="w-10 h-10 rounded-lg bg-[#0B1B33] text-white flex items-center justify-center mb-4">
                     <Icon className="w-5 h-5" />
                   </div>
-                  <h3 className="text-base font-bold text-[#0c0f16]">{item.title}</h3>
-                  <p className="text-sm text-[#4a6280] mt-2 leading-relaxed">{item.description}</p>
+                  <h3 className="text-base font-semibold text-[#111827]">{item.title}</h3>
+                  <p className="text-sm text-[#6B7280] mt-2 leading-relaxed">{item.description}</p>
                 </div>
               );
             })}
@@ -730,7 +714,7 @@ export function LandingView({
       {/* =====================================================================
           SECTION 5: GLOBAL SHIPPING NETWORK
       ====================================================================== */}
-      <section id="shipping-network" className="py-16 sm:py-20 bg-[#f3f5f9] scroll-mt-24">
+      <section id="shipping-network" className="py-14 sm:py-16 bg-[#F7F8FA] scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div className="max-w-2xl">
@@ -802,43 +786,43 @@ export function LandingView({
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold text-slate-950">
+                      <div className="text-sm font-bold text-[#111827]">
                         {activePort.name}, {activePort.country}
                         {activePort.unLocode && (
-                          <span className="ml-2 font-mono text-xs text-slate-500">
+                          <span className="ml-2 tabular-nums text-xs text-[#6B7280]">
                             [{activePort.unLocode}]
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-600 mt-0.5">{activePort.corridorNote}</div>
+                      <div className="text-xs text-[#6B7280] mt-0.5">{activePort.corridorNote}</div>
                     </div>
-                    <span className="text-xs font-bold text-emerald-700">
+                    <span className="text-xs font-semibold text-[#16A34A]">
                       Supported Destination
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E5E7EB] text-xs">
                     <div>
-                      <div className="text-slate-500">Ro-Ro Tariff</div>
-                      <div className="font-mono font-bold text-slate-950 mt-0.5 tabular-nums">
+                      <div className="text-[#6B7280]">Ro-Ro Tariff</div>
+                      <div className="font-semibold text-[#111827] mt-0.5 tabular-nums">
                         {fmt(activePort.roroRatePerM3Usd)} / m³
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">20ft Container</div>
-                      <div className="font-mono font-bold text-slate-950 mt-0.5 tabular-nums">
+                      <div className="text-[#6B7280]">20ft Container</div>
+                      <div className="font-semibold text-[#111827] mt-0.5 tabular-nums">
                         {fmt(activePort.container20ftUsd)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">Inspection</div>
-                      <div className="font-mono font-bold text-slate-950 mt-0.5 tabular-nums">
+                      <div className="text-[#6B7280]">Inspection</div>
+                      <div className="font-semibold text-[#111827] mt-0.5 tabular-nums">
                         {fmt(activePort.inspectionFeeUsd)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">Est. Sea Transit</div>
-                      <div className="font-mono font-bold text-slate-950 mt-0.5">
+                      <div className="text-[#6B7280]">Est. Sea Transit</div>
+                      <div className="font-semibold text-[#111827] mt-0.5 tabular-nums">
                         {activePort.transitDaysMin}–{activePort.transitDaysMax} days
                       </div>
                     </div>
@@ -847,11 +831,11 @@ export function LandingView({
               ) : (
                 <div className="rounded-xl bg-red-50 border border-red-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <div className="text-sm font-bold text-slate-950">
+                    <div className="text-sm font-bold text-[#111827]">
                       Custom Shipping Quote Required — {activePort.name}, {activePort.country}
                       {activePort.unLocode ? ` (${activePort.unLocode})` : ''}
                     </div>
-                    <p className="text-xs text-slate-700 mt-1">
+                    <p className="text-xs text-[#6B7280] mt-1">
                       Published online Ro-Ro/container rates are not yet listed for this destination
                       port. Request an exact carrier tariff from our Yokohama logistics desk.
                     </p>
@@ -864,7 +848,7 @@ export function LandingView({
                         `Hello Auzio Traders logistics team, please provide an exact ocean freight quotation (Ro-Ro and Container) from Japan to ${activePort.name}, ${activePort.country} (UN/LOCODE: ${activePort.unLocode || 'N/A'}).`
                       )
                     }
-                    className="shrink-0 px-4 py-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                    className="shrink-0 px-4 py-2.5 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                   >
                     Request Shipping Quote
                   </button>
@@ -873,19 +857,19 @@ export function LandingView({
             </div>
 
             {/* Japanese Departure Ports */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6">
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-950 mb-4">
-                <Anchor className="w-4 h-4 text-[#c8102e]" />
+            <div className="lg:col-span-5 bg-white rounded-xl border border-[#E5E7EB] p-6">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#111827] mb-4">
+                <Anchor className="w-4 h-4 text-[#C8102E]" />
                 <span>Japanese Departure Ports</span>
               </div>
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-[#E5E7EB]">
                 {JAPAN_EXPORT_PORTS.map((jp) => (
                   <div key={jp.code} className="py-2.5 flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-xs font-bold text-slate-950">{jp.name}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{jp.note}</div>
+                      <div className="text-xs font-semibold text-[#111827]">{jp.name}</div>
+                      <div className="text-xs text-[#6B7280] mt-0.5">{jp.note}</div>
                     </div>
-                    <span className="font-mono text-[11px] font-semibold text-slate-600 shrink-0">
+                    <span className="tabular-nums text-xs font-semibold text-[#6B7280] shrink-0">
                       {jp.code}
                     </span>
                   </div>
@@ -1040,113 +1024,123 @@ export function LandingView({
       {/* =====================================================================
           SECTION 7: CONTACT US & SHIPPING QUOTE DESK
       ====================================================================== */}
-      <section id="contact" className="py-16 sm:py-20 bg-[#f3f5f9] scroll-mt-24">
+      <section id="contact" className="py-14 sm:py-16 bg-[#F7F8FA] scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-            {/* Left: Verified Contact Channels */}
+            {/* Left: Verified Contact Channels (Single source from Settings > Company Profile) */}
             <div className="lg:col-span-5 space-y-6">
               <div>
-                <div className="text-xs font-extrabold uppercase tracking-wider text-[#c8102e]">
-                  Direct Yokohama Export Desk
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
+                  Direct Japan Export Desk
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0c0f16] tracking-tight mt-1">
-                  Contact Auzio Traders
+                <h2 className="text-2xl font-bold text-[#111827] tracking-tight mt-1">
+                  Contact {settings.companyName || 'Auzio Traders'}
                 </h2>
-                <p className="text-sm text-[#4a6280] mt-2 leading-relaxed">
+                <p className="text-sm text-[#6B7280] mt-2 leading-relaxed">
                   Need a custom shipping quotation, dealer volume pricing, or auction sheet
-                  translation? Reach our Japan export specialists directly.
+                  translation? Reach our export specialists directly.
                 </p>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#dce6f4] p-6 space-y-4 text-sm shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)]">
-                <div className="flex items-start gap-3">
-                  <MapPin className="w-5 h-5 text-[#c8102e] shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-[#0c0f16]">Headquarters &amp; Export Yard</div>
-                    <div className="text-[#4a6280] text-xs mt-0.5 leading-relaxed">
-                      {landingContent.contactAddress}
+              {(resolvedAddress || resolvedPhone || resolvedWhatsapp || resolvedEmail) && (
+                <div className="bg-white rounded-xl border border-[#E5E7EB] p-6 space-y-4 text-sm">
+                  {resolvedAddress && (
+                    <div className="flex items-start gap-3">
+                      <MapPin className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-semibold text-[#111827]">Office &amp; Export Desk</div>
+                        <div className="text-[#6B7280] text-xs mt-0.5 leading-relaxed">
+                          {resolvedAddress}
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  )}
+                  {resolvedPhone && (
+                    <div className="flex items-start gap-3">
+                      <Phone className="w-5 h-5 text-[#0B1B33] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-semibold text-[#111827]">Telephone</div>
+                        <a
+                          href={`tel:${resolvedPhone.replace(/\s+/g, '')}`}
+                          className="text-[#6B7280] hover:text-[#0B1B33] tabular-nums text-xs"
+                        >
+                          {resolvedPhone}
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                  {resolvedWhatsapp && (
+                    <div className="flex items-start gap-3">
+                      <MessageCircle className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-semibold text-[#111827]">WhatsApp Direct</div>
+                        <a
+                          href={`https://wa.me/${resolvedWhatsapp.replace(/[^\d]/g, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#16A34A] hover:underline tabular-nums text-xs"
+                        >
+                          {resolvedWhatsapp}
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                  {resolvedEmail && (
+                    <div className="flex items-start gap-3">
+                      <Mail className="w-5 h-5 text-[#0B1B33] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-semibold text-[#111827]">Export Sales Email</div>
+                        <a
+                          href={`mailto:${resolvedEmail}`}
+                          className="text-[#6B7280] hover:text-[#0B1B33] text-xs"
+                        >
+                          {resolvedEmail}
+                        </a>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-start gap-3">
-                  <Phone className="w-5 h-5 text-[#1557c0] shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-[#0c0f16]">Telephone</div>
-                    <a
-                      href={`tel:${landingContent.contactPhone.replace(/\s+/g, '')}`}
-                      className="text-[#4a6280] hover:text-[#1557c0] font-mono text-xs"
-                    >
-                      {landingContent.contactPhone}
-                    </a>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <MessageCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-[#0c0f16]">WhatsApp Direct</div>
-                    <a
-                      href={`https://wa.me/${landingContent.contactWhatsapp.replace(/[^\d]/g, '')}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-emerald-700 hover:underline font-mono text-xs"
-                    >
-                      {landingContent.contactWhatsapp}
-                    </a>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <Mail className="w-5 h-5 text-[#1557c0] shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-[#0c0f16]">Export Sales Email</div>
-                    <a
-                      href={`mailto:${landingContent.contactEmail}`}
-                      className="text-[#4a6280] hover:text-[#1557c0] text-xs"
-                    >
-                      {landingContent.contactEmail}
-                    </a>
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
 
             {/* Right: Real Validated Inquiry Form */}
             <div className="lg:col-span-7">
-              <div className="bg-white rounded-2xl border border-[#dce6f4] p-6 sm:p-8 shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)]">
-                <h3 className="text-lg font-bold text-[#0c0f16]">
+              <div className="bg-white rounded-xl border border-[#E5E7EB] p-6 sm:p-8">
+                <h3 className="text-lg font-bold text-[#111827]">
                   Send an Export or Shipping Quote Inquiry
                 </h3>
-                <p className="text-xs text-[#546e91] mt-1">
+                <p className="text-xs text-[#6B7280] mt-1">
                   Destination pre-filled:{' '}
-                  <strong className="text-[#0c0f16]">
+                  <strong className="text-[#111827]">
                     {activePort.name}, {activeCountry.name}
                   </strong>
-                  . Every inquiry generates an official Auzio Traders tracking reference.
+                  . Every inquiry generates an official tracking reference.
                 </p>
 
                 {contactTrackingCode && (
-                  <div className="mt-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <div className="mt-4 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
                       Inquiry Received — Reference:{' '}
-                      <span className="font-mono">{contactTrackingCode}</span>
+                      <span className="tabular-nums font-bold">{contactTrackingCode}</span>
                     </div>
                     <p>
-                      Our Yokohama export desk has logged your inquiry and will respond shortly. You
-                      can check status anytime via Track Order.
+                      Our export desk has logged your inquiry and will respond shortly. You can
+                      check status anytime via Track Order.
                     </p>
                   </div>
                 )}
 
                 {contactError && (
-                  <div className="mt-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                  <div className="mt-4 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#DC2626]">
                     {contactError}
                   </div>
                 )}
 
-                <form onSubmit={handleContactSubmit} className="mt-5 space-y-4 text-xs">
+                <form onSubmit={handleContactSubmit} className="mt-5 space-y-4 text-xs" noValidate>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-bold text-[#1e3554] mb-1">
+                      <label className="block font-semibold text-[#111827] mb-1">
                         Full Name *
                       </label>
                       <input
@@ -1155,52 +1149,76 @@ export function LandingView({
                         value={contactName}
                         onChange={(e) => setContactName(e.target.value)}
                         placeholder="Your name or dealership"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#f8fbff] border border-[#cddcf0] focus:outline-none focus:border-[#1557c0] focus:bg-white"
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#0B1B33]"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-[#1e3554] mb-1">
+                      <label className="block font-semibold text-[#111827] mb-1">
                         Email Address *
                       </label>
                       <input
                         type="email"
                         required
                         value={contactEmail}
-                        onChange={(e) => setContactEmail(e.target.value)}
+                        onChange={(e) => {
+                          setContactEmail(e.target.value);
+                          if (contactFieldErrors.email) {
+                            setContactFieldErrors((prev) => ({ ...prev, email: undefined }));
+                          }
+                        }}
                         placeholder="name@company.com"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#f8fbff] border border-[#cddcf0] focus:outline-none focus:border-[#1557c0] focus:bg-white"
+                        className={`w-full px-3.5 py-2.5 rounded-lg bg-white border text-sm focus:outline-none ${
+                          contactFieldErrors.email
+                            ? 'border-[#DC2626]'
+                            : 'border-[#E5E7EB] focus:border-[#0B1B33]'
+                        }`}
                       />
+                      {contactFieldErrors.email && (
+                        <p className="text-xs text-[#DC2626] mt-1">{contactFieldErrors.email}</p>
+                      )}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-bold text-[#1e3554] mb-1">
+                      <label className="block font-semibold text-[#111827] mb-1">
                         WhatsApp / Phone Number
                       </label>
                       <input
                         type="tel"
                         value={contactPhone}
-                        onChange={(e) => setContactPhone(e.target.value)}
-                        placeholder="+254 / +61 / +44 ..."
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#f8fbff] border border-[#cddcf0] focus:outline-none focus:border-[#1557c0] focus:bg-white"
+                        onChange={(e) => {
+                          setContactPhone(e.target.value);
+                          if (contactFieldErrors.phone) {
+                            setContactFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                          }
+                        }}
+                        placeholder="+44 7700 900000"
+                        className={`w-full px-3.5 py-2.5 rounded-lg bg-white border text-sm focus:outline-none ${
+                          contactFieldErrors.phone
+                            ? 'border-[#DC2626]'
+                            : 'border-[#E5E7EB] focus:border-[#0B1B33]'
+                        }`}
                       />
+                      {contactFieldErrors.phone && (
+                        <p className="text-xs text-[#DC2626] mt-1">{contactFieldErrors.phone}</p>
+                      )}
                     </div>
                     <div>
-                      <label className="block font-bold text-[#1e3554] mb-1">
+                      <label className="block font-semibold text-[#111827] mb-1">
                         Inquiry Topic
                       </label>
                       <input
                         type="text"
                         value={contactSubject}
                         onChange={(e) => setContactSubject(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#f8fbff] border border-[#cddcf0] focus:outline-none focus:border-[#1557c0] focus:bg-white"
+                        className="w-full px-3.5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#0B1B33]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-[#1e3554] mb-1">
+                    <label className="block font-semibold text-[#111827] mb-1">
                       Message &amp; Vehicle Requirements *
                     </label>
                     <textarea
@@ -1209,14 +1227,14 @@ export function LandingView({
                       value={contactMessage}
                       onChange={(e) => setContactMessage(e.target.value)}
                       placeholder="Tell us the vehicle make/model, target year, budget, or destination port shipping quote you need..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#f8fbff] border border-[#cddcf0] focus:outline-none focus:border-[#1557c0] focus:bg-white"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#0B1B33]"
                     />
                   </div>
 
                   <button
                     type="submit"
                     disabled={contactSubmitting}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white font-bold text-sm transition-all shadow-sm cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <Send className="w-4 h-4" />
                     <span>{contactSubmitting ? 'Submitting Inquiry...' : 'Submit Inquiry'}</span>
@@ -1231,21 +1249,21 @@ export function LandingView({
       {/* =====================================================================
           SECTION 8: FINAL CALL-TO-ACTION BANNER
       ====================================================================== */}
-      <section className="relative bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white overflow-hidden">
+      <section className="relative bg-[#0B1B33] text-white overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center opacity-15"
           style={{ backgroundImage: `url(${LANDING_MEDIA.shipping})` }}
           aria-hidden="true"
         />
-        <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20 text-center space-y-6">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-red-300">
+        <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 text-center space-y-5">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-red-400">
             <Compass className="w-4 h-4" />
             <span>Global Vehicle Export From Japan</span>
           </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Your Next Vehicle Is Waiting in Japan.
           </h2>
-          <p className="text-sm sm:text-base text-sky-100/90 max-w-2xl mx-auto leading-relaxed">
+          <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
             Explore verified Japanese used vehicles, access live car auctions, and experience a
             reliable international vehicle export service with Auzio Traders.
           </p>
@@ -1253,7 +1271,7 @@ export function LandingView({
             <button
               type="button"
               onClick={() => jumpToCatalog('curated')}
-              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] text-white font-bold text-sm transition-all shadow-lg cursor-pointer"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold text-sm transition-colors cursor-pointer"
             >
               <span>Explore Vehicles</span>
               <ArrowRight className="w-4 h-4" />
@@ -1261,14 +1279,14 @@ export function LandingView({
             <button
               type="button"
               onClick={() => scrollToContactWithSubject('Speak With Export Team')}
-              className="px-6 py-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/25 text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-sm transition-colors cursor-pointer"
             >
               Contact Our Team
             </button>
             <button
               type="button"
               onClick={() => onNavigateView('how_to_buy')}
-              className="px-6 py-3.5 rounded-xl border border-white/25 hover:border-white/50 text-sky-100 hover:text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="px-6 py-3 rounded-lg border border-white/20 hover:border-white/40 text-slate-200 hover:text-white font-semibold text-sm transition-colors cursor-pointer"
             >
               Services &amp; How to Buy
             </button>

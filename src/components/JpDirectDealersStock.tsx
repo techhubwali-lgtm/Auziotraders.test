@@ -25,7 +25,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   calculateDealerLandedPrice,
   formatJpyAmount,
@@ -39,6 +39,13 @@ import {
   submitJpDirectInquiry,
   triggerJpDirectManualSync,
 } from '../services/jpDirectDealersClient';
+import {
+  calculateUkLandedEstimate,
+  formatDateTime,
+  formatUsdInCurrency,
+  isValidEmail,
+  isValidIntlPhone,
+} from '../utils/formatters';
 import type {
   CompanySettings,
   CurrencyCode,
@@ -100,14 +107,7 @@ const TRANSMISSIONS = ['Automatic', 'CVT', 'Manual'];
 
 function formatSyncTimestamp(iso: string | null): string {
   if (!iso) return 'Syncing...';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatDateTime(iso);
 }
 
 export function JpDirectDealersStock({
@@ -177,25 +177,30 @@ export function JpDirectDealersStock({
   const effectiveUsdRates = liveFxRates || settings.exchangeRates;
   const displayCurrency = currency || 'GBP';
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
+  const showThirdPartyBadges = Boolean(settings.showThirdPartyBadges);
+  const isUkDestination =
+    activePort.country === 'United Kingdom' ||
+    selectedPortId === 'southampton-uk' ||
+    selectedPortId === 'liverpool-uk';
 
-  const loadCached = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetchJpDirectCachedListings(signal);
-        if (signal?.aborted) return;
-        setCachedData(res);
-        onCountLoaded?.(res.totalAvailableCount, res.totalCached);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setError('Unable to load JP Direct Dealers stock right now. Please try again.');
-      } finally {
-        if (!signal?.aborted) setLoading(false);
-      }
-    },
-    [onCountLoaded]
-  );
+  const onCountLoadedRef = useRef(onCountLoaded);
+  onCountLoadedRef.current = onCountLoaded;
+
+  const loadCached = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetchJpDirectCachedListings(signal);
+      if (signal?.aborted) return;
+      setCachedData(res);
+      onCountLoadedRef.current?.(res.totalAvailableCount, res.totalCached);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError('Unable to load JP Direct Dealers stock right now. Please try again.');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -445,8 +450,16 @@ export function JpDirectDealersStock({
   const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inquiryCar) return;
-    if (!inqName.trim() || !inqEmail.trim() || !inqEmail.includes('@')) {
-      setInqError('Please enter your name and a valid email address.');
+    if (!inqName.trim()) {
+      setInqError('Please enter your full name.');
+      return;
+    }
+    if (!isValidEmail(inqEmail)) {
+      setInqError('Please enter a valid email address.');
+      return;
+    }
+    if (inqWhatsapp.trim() && !isValidIntlPhone(inqWhatsapp)) {
+      setInqError('Phone / WhatsApp must include country code (e.g. +44 7700 900000).');
       return;
     }
 
@@ -545,43 +558,47 @@ export function JpDirectDealersStock({
   return (
     <div className="space-y-4">
       {/* Header Banner: Cars We Can Source From Japan */}
-      <div className="bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white rounded-2xl p-5 border border-[#1d54a0] shadow-sm space-y-3">
+      <div className="bg-[#0B1B33] text-white rounded-xl p-5 border border-[#0B1B33] space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-red-300">
               <Globe2 className="w-3.5 h-3.5" />
-              <span>JP Direct Dealers Network · Live Japan Stock</span>
+              <span>Japan Direct Stock Network</span>
             </div>
-            <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+            <h2 className="text-[18px] font-bold tracking-tight text-white">
               Cars We Can Source From Japan
             </h2>
-            <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-              Browse instant cached vehicles or search{' '}
-              <strong className="text-white">
-                {(cachedData?.totalAvailableCount || 9500).toLocaleString()}+ live Japanese dealer cars
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Browse cached vehicles or search{' '}
+              <strong className="text-white tabular-nums">
+                {(cachedData?.totalAvailableCount || 0).toLocaleString()}
               </strong>{' '}
-              from Apple Auto Network &amp; FLEX Japan. Every listing is translated to English with
-              landed export pricing in <strong className="text-white">{displayCurrency}</strong>.
+              live Japanese dealer listings
+              {showThirdPartyBadges ? ' from Apple Auto Network & FLEX Japan' : ''}. Every listing
+              is normalized in English with estimated landed pricing in{' '}
+              <strong className="text-white">{displayCurrency}</strong>.
             </p>
           </div>
 
           <div className="flex flex-col items-start sm:items-end gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-              <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
-                Apple Auto: {(cachedData?.sourceAvailableCounts?.apple_auto || 0).toLocaleString()} live
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
-                FLEX Japan: {(cachedData?.sourceAvailableCounts?.flex_japan || 0).toLocaleString()} live
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] text-blue-200/80 font-mono">
-              <span>Last synced: {formatSyncTimestamp(cachedData?.lastSyncedAt || null)}</span>
+            {showThirdPartyBadges && (
+              <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
+                  Apple Auto: {(cachedData?.sourceAvailableCounts?.apple_auto || 0).toLocaleString()}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
+                  FLEX Japan: {(cachedData?.sourceAvailableCounts?.flex_japan || 0).toLocaleString()}
+                </span>
+              </div>
+            )}
+            <div className="flex items-center gap-2 text-xs text-slate-300 tabular-nums">
+              <span>Updated: {formatSyncTimestamp(cachedData?.lastSyncedAt || null)}</span>
               {canManualSync && (
                 <button
                   type="button"
                   onClick={handleManualAdminSync}
                   disabled={syncingNow}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-sans font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C8102E] hover:bg-[#a60d25] text-white font-semibold text-xs cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3 h-3 ${syncingNow ? 'animate-spin' : ''}`} />
                   {syncingNow ? 'Syncing...' : 'Refresh Cache'}
@@ -599,59 +616,65 @@ export function JpDirectDealersStock({
       </div>
 
       {/* Filter Bar + "Search Full Japan Stock" Live Search Trigger */}
-      <div className="bg-white border border-[#dce6f4] rounded-2xl p-4 shadow-2xs space-y-3">
-        {/* Source Filter Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                {
-                  id: 'all',
-                  label: 'All JP Direct Dealers',
-                  count: cachedData?.totalCached || 0,
-                },
-                {
-                  id: 'apple_auto',
-                  label: 'Apple Auto Network',
-                  count: cachedData?.sourceCachedCounts?.apple_auto || 0,
-                },
-                {
-                  id: 'flex_japan',
-                  label: 'FLEX Japan (Land Cruiser & HiAce)',
-                  count: cachedData?.sourceCachedCounts?.flex_japan || 0,
-                },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setSourceFilter(tab.id);
-                  setCachePage(1);
-                  if (liveMode) setLiveMode(false);
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                  sourceFilter === tab.id
-                    ? 'bg-[#090b10] text-white border-[#090b10]'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-[#1557c0] hover:text-[#1557c0]'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-                {tab.count > 0 && (
-                  <span
-                    className={`font-mono text-[10px] px-1.5 py-0.5 rounded-full ${
-                      sourceFilter === tab.id
-                        ? 'bg-[#c8102e] text-white'
-                        : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+      <div className="bg-white border border-[#E5E7EB] rounded-xl p-4 space-y-3">
+        {/* Source Filter Tabs (third-party source names hidden unless enabled in Settings) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E7EB]">
+          {showThirdPartyBadges ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  {
+                    id: 'all',
+                    label: 'All JP Direct Dealers',
+                    count: cachedData?.totalCached || 0,
+                  },
+                  {
+                    id: 'apple_auto',
+                    label: 'Apple Auto Network',
+                    count: cachedData?.sourceCachedCounts?.apple_auto || 0,
+                  },
+                  {
+                    id: 'flex_japan',
+                    label: 'FLEX Japan',
+                    count: cachedData?.sourceCachedCounts?.flex_japan || 0,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setSourceFilter(tab.id);
+                    setCachePage(1);
+                    if (liveMode) setLiveMode(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    sourceFilter === tab.id
+                      ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                      : 'bg-[#F7F8FA] text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  {tab.count > 0 && (
+                    <span
+                      className={`text-xs tabular-nums px-1.5 py-0.5 rounded-full ${
+                        sourceFilter === tab.id
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-slate-200 text-[#111827]'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs font-semibold text-[#111827] tabular-nums">
+              Japan Direct Network · {(cachedData?.totalCached || 0).toLocaleString()} cached
+            </div>
+          )}
 
           <div className="flex items-center gap-2">
             <select
@@ -927,8 +950,8 @@ export function JpDirectDealersStock({
           </div>
           <p className="text-xs text-slate-600 max-w-md mx-auto">
             {cachedData && cachedData.totalCached === 0
-              ? 'Our server is politely fetching the first pages from Apple Auto Network and FLEX Japan. This takes a few seconds.'
-              : 'Try clicking "Search Full Japan Stock" above to query thousands of additional live listings directly from Japan, or broaden your filters.'}
+              ? 'Our server is syncing live Japan dealer listings. This takes a few seconds.'
+              : 'Try clicking "Search Full Japan Stock" above to query additional live listings directly from Japan, or broaden your filters.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             {!liveMode && (
@@ -958,10 +981,21 @@ export function JpDirectDealersStock({
           {activeListings.map((car) => {
             const landed = computePrice(car.priceJpy);
             const cover = car.photos[0] || '';
+            const usdPerJpy =
+              effectiveUsdRates?.JPY && effectiveUsdRates.JPY > 0
+                ? 1 / effectiveUsdRates.JPY
+                : 1 / 155;
+            const ukEstimate = isUkDestination
+              ? calculateUkLandedEstimate({
+                  carPriceUsd: Math.round(car.priceJpy * usdPerJpy),
+                  shippingUsd: Math.round((landed.shippingJpy + landed.exportFeeJpy) * usdPerJpy),
+                })
+              : null;
+
             return (
               <article
                 key={car.refId}
-                className="group bg-white border border-[#dce6f4] hover:border-[#1557c0] rounded-2xl overflow-hidden shadow-2xs hover:shadow-md transition-all flex flex-col"
+                className="group bg-white border border-[#E5E7EB] hover:border-[#0B1B33] rounded-xl overflow-hidden shadow-xs transition-all flex flex-col"
               >
                 {/* Photo */}
                 <button
@@ -985,23 +1019,25 @@ export function JpDirectDealersStock({
 
                   {/* Top Badges */}
                   <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-                    <span className="px-2 py-0.5 rounded-md bg-slate-950/85 text-white text-[10px] font-mono font-bold backdrop-blur-xs">
+                    <span className="px-2 py-0.5 rounded-md bg-[#0B1B33]/90 text-white text-xs font-semibold tabular-nums">
                       {car.refId}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-[#1557c0]/90 text-white text-[10px] font-bold backdrop-blur-xs">
-                      {car.source === 'flex_japan' ? 'FLEX Japan' : 'Apple Network'}
-                    </span>
+                    {showThirdPartyBadges && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/90 text-white text-xs font-semibold">
+                        {car.source === 'flex_japan' ? 'FLEX Japan' : 'Apple Network'}
+                      </span>
+                    )}
                   </div>
 
                   {/* Repair History Badge */}
                   <div className="absolute bottom-2.5 left-2.5">
                     {car.repairHistory === 'No Repair History' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600/90 text-white text-[10px] font-bold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#16A34A] text-white text-xs font-semibold">
                         <ShieldCheck className="w-3 h-3" />
                         No Repair History
                       </span>
                     ) : car.repairHistory === 'Repair History Noted' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600/95 text-white text-[10px] font-bold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D97706] text-white text-xs font-semibold">
                         <AlertTriangle className="w-3 h-3" />
                         Repair History Noted
                       </span>
@@ -1016,29 +1052,29 @@ export function JpDirectDealersStock({
                       <button
                         type="button"
                         onClick={() => openDetailModal(car)}
-                        className="text-left text-sm font-extrabold text-slate-950 hover:text-[#1557c0] line-clamp-1 cursor-pointer"
+                        className="text-left text-[16px] font-semibold text-[#111827] hover:text-[#C8102E] line-clamp-1 cursor-pointer"
                       >
                         {car.year > 0 ? `${car.year} ` : ''}
                         {car.make} {car.model}
                       </button>
                       {car.trim && (
-                        <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                        <p className="text-xs text-[#6B7280] line-clamp-1 mt-0.5">
                           {car.trim}
                         </p>
                       )}
                     </div>
 
                     {/* Core Specs Grid */}
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-600 pt-1">
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-[#6B7280] pt-1">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="font-mono font-semibold text-slate-800">
+                        <span className="font-semibold text-[#111827] tabular-nums">
                           {car.yearLabel}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Gauge className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="font-mono">
+                        <span className="tabular-nums">
                           {car.mileageKm !== null ? `${car.mileageKm.toLocaleString()} km` : 'Verify km'}
                         </span>
                       </div>
@@ -1064,40 +1100,45 @@ export function JpDirectDealersStock({
                   </div>
 
                   {/* Landed Pricing + CTA */}
-                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="pt-3 border-t border-[#E5E7EB] space-y-2.5">
                     {canViewDealerPrices ? (
                       <div>
                         <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                            Est. Landed ({displayCurrency})
+                          <span className="text-xs font-semibold text-[#6B7280]">
+                            Est. CIF ({displayCurrency})
                           </span>
-                          <span className="text-lg font-extrabold font-mono text-slate-950 tabular-nums">
+                          <span className="text-[18px] font-bold text-[#111827] tabular-nums">
                             {landed.formattedFinal}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-slate-500 mt-0.5">
+                        {ukEstimate && (
+                          <div className="flex items-center justify-between text-xs text-[#0B1B33] bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg px-2.5 py-1 mt-1.5">
+                            <span>UK Landed (est. +10% duty, 20% VAT)</span>
+                            <span className="font-bold tabular-nums">
+                              {formatUsdInCurrency(ukEstimate.totalLandedUsd, displayCurrency, effectiveUsdRates)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between text-xs text-[#6B7280] mt-1 tabular-nums">
                           <span>Japan Base: {formatJpyAmount(car.priceJpy)}</span>
                           {car.color && car.color !== 'Not Specified' && (
                             <span className="truncate max-w-[110px]">{car.color}</span>
                           )}
                         </div>
-                        <p className="text-[10px] text-slate-400 mt-1">
-                          Price and availability to be confirmed.
-                        </p>
                       </div>
                     ) : (
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
-                          <Lock className="w-3.5 h-3.5 text-[#c8102e]" />
-                          <span>Dealer Landed Price</span>
+                      <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg p-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                          <Lock className="w-3.5 h-3.5 text-[#C8102E]" />
+                          <span>Dealer Pricing</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => onOpenLogin('login')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090b10] hover:bg-[#1557c0] text-white text-[11px] font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                         >
                           <LogIn className="w-3 h-3" />
-                          Log in to see price
+                          Log in
                         </button>
                       </div>
                     )}
@@ -1106,14 +1147,14 @@ export function JpDirectDealersStock({
                       <button
                         type="button"
                         onClick={() => openDetailModal(car)}
-                        className="px-3 py-2 text-xs font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer transition-colors"
+                        className="px-3 py-2 text-xs font-semibold text-[#111827] bg-white border border-[#E5E7EB] hover:bg-[#F7F8FA] rounded-lg cursor-pointer transition-colors"
                       >
                         Specs &amp; Photos
                       </button>
                       <button
                         type="button"
                         onClick={() => openInquiryModal(car)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#1557c0] hover:bg-[#0e3f91] rounded-xl cursor-pointer transition-colors"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#C8102E] hover:bg-[#a60d25] rounded-lg cursor-pointer transition-colors"
                       >
                         <Send className="w-3.5 h-3.5" />
                         Inquire / Quote
@@ -1176,10 +1217,11 @@ export function JpDirectDealersStock({
           <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
             <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-5 py-3.5 flex items-center justify-between gap-3">
               <div>
-                <div className="text-[11px] font-mono font-bold text-[#1557c0]">
-                  REF: {detailCar.refId} · {detailCar.sourceLabel}
+                <div className="text-xs font-semibold text-[#C8102E] tabular-nums">
+                  REF: {detailCar.refId}
+                  {showThirdPartyBadges ? ` · ${detailCar.sourceLabel}` : ''}
                 </div>
-                <h3 className="text-base sm:text-lg font-extrabold text-slate-950">
+                <h3 className="text-[18px] font-bold text-[#111827]">
                   {detailCar.year > 0 ? `${detailCar.year} ` : ''}
                   {detailCar.make} {detailCar.model} {detailCar.trim}
                 </h3>
@@ -1257,19 +1299,19 @@ export function JpDirectDealersStock({
                 {(() => {
                   const landed = computePrice(detailCar.priceJpy);
                   return canViewDealerPrices ? (
-                    <div className="bg-slate-950 text-white rounded-xl p-4 space-y-1.5">
-                      <div className="text-[11px] font-mono uppercase tracking-wider text-amber-400">
+                    <div className="bg-[#0B1B33] text-white rounded-xl p-4 space-y-1.5">
+                      <div className="text-xs uppercase tracking-wider text-slate-300">
                         Estimated Landed Price ({displayCurrency})
                       </div>
-                      <div className="text-2xl font-extrabold font-mono tabular-nums">
+                      <div className="text-[24px] font-bold tabular-nums">
                         {landed.formattedFinal}
                       </div>
-                      <div className="text-xs text-slate-300 font-mono">
-                        Japan Base: {formatJpyAmount(detailCar.priceJpy)} · Incl. export fee, ocean
-                        shipping &amp; sourcing margin
+                      <div className="text-xs text-slate-300 tabular-nums">
+                        Japan Base: {formatJpyAmount(detailCar.priceJpy)} · Incl. export fee &amp;
+                        ocean freight
                       </div>
-                      <p className="text-[11px] text-slate-400 pt-1">
-                        Price and availability to be confirmed by our Yokohama Export Desk.
+                      <p className="text-xs text-slate-400 pt-1">
+                        Estimate only. Final price and availability confirmed by our export desk.
                       </p>
                     </div>
                   ) : (
@@ -1345,7 +1387,7 @@ export function JpDirectDealersStock({
                   {detailCar.engineCc && (
                     <div className="flex justify-between">
                       <span className="text-slate-500">Engine Displacement</span>
-                      <span className="font-mono font-bold text-slate-900">
+                      <span className="tabular-nums font-bold text-slate-900">
                         {detailCar.engineCc.toLocaleString()} cc
                       </span>
                     </div>
@@ -1353,7 +1395,7 @@ export function JpDirectDealersStock({
                   {detailCar.chassisCode && (
                     <div className="flex justify-between">
                       <span className="text-slate-500">Model / Chassis Code</span>
-                      <span className="font-mono font-bold text-slate-900">
+                      <span className="tabular-nums font-bold text-slate-900">
                         {detailCar.chassisCode}
                       </span>
                     </div>
@@ -1384,7 +1426,7 @@ export function JpDirectDealersStock({
           <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <div className="text-[11px] font-mono font-bold text-[#1557c0]">
+                <div className="text-[11px] tabular-nums font-bold text-[#1557c0]">
                   INTERNAL REF: {inquiryCar.refId}
                 </div>
                 <h3 className="text-base font-extrabold text-slate-950">
@@ -1412,7 +1454,7 @@ export function JpDirectDealersStock({
                     <strong>{inqSuccess.carTitle}</strong> ({inqSuccess.refId}).
                   </p>
                 </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 font-mono text-xs">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 tabular-nums text-xs">
                   Tracking Reference: <strong className="text-[#1557c0]">{inqSuccess.trackingCode}</strong>
                 </div>
                 <button
@@ -1430,13 +1472,13 @@ export function JpDirectDealersStock({
                     <div className="font-bold text-slate-950 truncate">
                       {inquiryCar.year} {inquiryCar.make} {inquiryCar.model}
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono">
+                    <div className="text-[11px] text-slate-500 tabular-nums">
                       Ref: {inquiryCar.refId} · {inquiryCar.location}
                     </div>
                   </div>
                   {canViewDealerPrices && (
                     <div className="text-right shrink-0">
-                      <div className="font-mono font-extrabold text-slate-950">
+                      <div className="tabular-nums font-extrabold text-slate-950">
                         {computePrice(inquiryCar.priceJpy).formattedFinal}
                       </div>
                       <div className="text-[10px] text-slate-500">Est. Landed</div>
@@ -1500,8 +1542,8 @@ export function JpDirectDealersStock({
                       type="tel"
                       value={inqWhatsapp}
                       onChange={(e) => setInqWhatsapp(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
-                      placeholder="+44 / +254 / +61..."
+                      className="w-full px-3 py-2 text-xs border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#0B1B33]"
+                      placeholder="+44 7700 900000"
                     />
                   </div>
                 </div>

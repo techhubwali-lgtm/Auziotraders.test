@@ -151,7 +151,7 @@ function VesselMarkerItem({
               />
             </svg>
           </div>
-          <div className="mt-1 px-1.5 py-0.5 rounded bg-slate-950/85 border border-white/20 text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-md">
+          <div className="mt-1 px-1.5 py-0.5 rounded bg-slate-950/85 border border-white/20 text-[10px] tabular-nums font-bold text-white whitespace-nowrap shadow-md">
             {vessel.name}
           </div>
         </div>
@@ -162,7 +162,7 @@ function VesselMarkerItem({
           <div className="min-w-[230px] text-xs text-slate-900 leading-snug space-y-2 p-0.5">
             <div>
               <div className="font-bold text-sm text-slate-950">{vessel.name}</div>
-              <div className="text-[11px] font-mono text-slate-500">
+              <div className="text-[11px] tabular-nums text-slate-500">
                 {vessel.imo ? `IMO ${vessel.imo}` : ''}
                 {vessel.imo && vessel.mmsi ? ' · ' : ''}
                 {vessel.mmsi ? `MMSI ${vessel.mmsi}` : ''}
@@ -172,26 +172,26 @@ function VesselMarkerItem({
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 bg-slate-50 border border-slate-200 rounded-md p-2">
               <div>
                 <span className="block text-[10px] text-slate-500 uppercase">Speed</span>
-                <strong className="font-mono text-slate-950">{speedText}</strong>
+                <strong className="tabular-nums text-slate-950">{speedText}</strong>
               </div>
               <div>
                 <span className="block text-[10px] text-slate-500 uppercase">Course</span>
-                <strong className="font-mono text-slate-950">{courseText}</strong>
+                <strong className="tabular-nums text-slate-950">{courseText}</strong>
               </div>
               <div className="col-span-2">
                 <span className="block text-[10px] text-slate-500 uppercase">Destination</span>
-                <strong className="font-mono text-slate-950">{destText}</strong>
+                <strong className="tabular-nums text-slate-950">{destText}</strong>
               </div>
               <div className="col-span-2">
                 <span className="block text-[10px] text-slate-500 uppercase">Reported ETA</span>
-                <strong className="font-mono text-slate-950">{etaText}</strong>
+                <strong className="tabular-nums text-slate-950">{etaText}</strong>
               </div>
             </div>
 
             <div className="text-[11px] text-slate-700 space-y-0.5">
               <div>
                 <strong>Coordinates:</strong>{' '}
-                <span className="font-mono">
+                <span className="tabular-nums">
                   {lat.toFixed(4)}°, {lng.toFixed(4)}°
                 </span>
               </div>
@@ -332,7 +332,7 @@ export function VesselLeafletMap({
           <Layers className="w-8 h-8 text-red-400 mx-auto" />
           <div className="text-sm font-bold">Google Maps Satellite API Key Required</div>
           <p className="text-xs text-slate-300">
-            Configure <span className="font-mono text-red-300">VITE_GOOGLE_MAPS_API_KEY</span> in
+            Configure <span className="tabular-nums text-red-300">VITE_GOOGLE_MAPS_API_KEY</span> in
             your environment secrets to load live Google Maps satellite imagery.
           </p>
         </div>

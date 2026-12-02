@@ -554,7 +554,7 @@ export function ExecutiveDashboardPanel({
                 {kpiGroup === 'all' ? 'Showing All 6 Groups' : 'View All 6 KPI Groups'}
               </button>
             </div>
-            <span className="text-[11px] font-mono text-slate-500">
+            <span className="text-[11px] tabular-nums text-slate-500">
               Period: {resolvedRange.label} · Comparing vs {resolvedRange.prevLabel}
             </span>
           </div>
@@ -692,7 +692,7 @@ export function ExecutiveDashboardPanel({
             <div className="flex flex-wrap items-center gap-2 text-xs text-red-400 font-semibold uppercase tracking-wider">
               <span>{roleMeta?.label || 'Super Admin'} Command Center</span>
               <span className="text-slate-600">·</span>
-              <span className="text-slate-300 font-mono">
+              <span className="text-slate-300 tabular-nums">
                 {isLiveFirestoreMode ? 'Cloud Firestore Connected' : 'Local Mode'}
               </span>
             </div>
@@ -710,7 +710,7 @@ export function ExecutiveDashboardPanel({
               aria-label="Dashboard Currency"
               value={dashCurrency}
               onChange={(e) => setDashCurrency(e.target.value)}
-              className="px-2.5 py-2 text-xs font-mono font-bold rounded-lg bg-slate-900 border border-slate-700 text-white cursor-pointer"
+              className="px-2.5 py-2 text-xs tabular-nums font-bold rounded-lg bg-slate-900 border border-slate-700 text-white cursor-pointer"
             >
               {availableCurrencies.map((c) => (
                 <option key={c} value={c}>
@@ -837,14 +837,14 @@ export function ExecutiveDashboardPanel({
                 type="date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white tabular-nums"
               />
               <span className="text-slate-400">to</span>
               <input
                 type="date"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white tabular-nums"
               />
             </div>
           )}

@@ -14,20 +14,29 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatMoney, getPortById, GLOBAL_PORTS } from '../../data/ports';
+import { reviewCustomerKyc } from '../../services/enterpriseService';
+import { canExportCsv, isManagerPlusRole } from '../../data/permissions';
+import { formatDateTime } from '../../utils/formatters';
 import type {
   CurrencyCode,
   ExportOrder,
   Inquiry,
+  KycSubmission,
   OrderMilestone,
   Quotation,
   SalesTarget,
   SourcingRequest,
   UserProfile,
+  UserRole,
   Vehicle,
 } from '../../types/portal';
 
 interface CrmSalesPanelProps {
   mode: 'crm' | 'sales';
+  currentRole?: UserRole;
+  currentUser?: UserProfile | null;
+  kycSubmissions?: KycSubmission[];
+  onToast?: (msg: string) => void;
   currency: CurrencyCode;
   fxRates: Record<string, number>;
   users: UserProfile[];
@@ -86,6 +95,10 @@ const INQUIRY_STATUSES: Array<{ value: OrderMilestone; label: string }> = [
 
 export function CrmSalesPanel({
   mode,
+  currentRole = 'sales',
+  currentUser = null,
+  kycSubmissions = [],
+  onToast,
   currency,
   fxRates,
   users,
@@ -107,9 +120,45 @@ export function CrmSalesPanel({
   onOpenAiFollowup,
 }: CrmSalesPanelProps) {
   const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  const isSalesRepOnly = currentRole === 'sales';
+  const showCommissionCalc = !isSalesRepOnly && isManagerPlusRole(currentRole);
+  const allowCsvExport = canExport && canExportCsv(currentRole);
+  const canReviewKyc = isManagerPlusRole(currentRole) || currentRole === 'accounts';
+
+  // Role-scoped records (Sales Reps only see their own leads/customers/quotes/orders/targets)
+  const scopedInquiries = useMemo(() => {
+    const active = inquiries.filter((i) => !i.archived);
+    if (!isSalesRepOnly || !currentUser) return active;
+    return active.filter(
+      (i) =>
+        !i.assignedRepUid ||
+        i.assignedRepUid === currentUser.uid ||
+        (i.assignedRepEmail || '').toLowerCase() === currentUser.email.toLowerCase()
+    );
+  }, [inquiries, isSalesRepOnly, currentUser]);
+
+  const scopedQuotations = useMemo(() => {
+    if (!isSalesRepOnly || !currentUser) return quotations;
+    return quotations.filter((q) => q.createdByUid === currentUser.uid);
+  }, [quotations, isSalesRepOnly, currentUser]);
+
+  const scopedTargets = useMemo(() => {
+    if (!isSalesRepOnly || !currentUser) return salesTargets;
+    return salesTargets.filter(
+      (t) =>
+        (t.staffEmail || '').toLowerCase() === currentUser.email.toLowerCase() ||
+        t.staffName.toLowerCase() === currentUser.displayName.toLowerCase()
+    );
+  }, [salesTargets, isSalesRepOnly, currentUser]);
+
+  const scopedOrders = useMemo(() => {
+    const active = orders.filter((o) => !o.archived);
+    if (!isSalesRepOnly || !currentUser) return active;
+    return active.filter((o) => o.assignedRepUid === currentUser.uid);
+  }, [orders, isSalesRepOnly, currentUser]);
 
   // CRM State
-  const [crmSubTab, setCrmSubTab] = useState<'leads' | 'customers'>('leads');
+  const [crmSubTab, setCrmSubTab] = useState<'leads' | 'customers' | 'kyc'>('leads');
   const [crmSearch, setCrmSearch] = useState('');
   const [editingInquiryId, setEditingInquiryId] = useState<string | null>(null);
   const [inqStatusDraft, setInqStatusDraft] = useState<OrderMilestone>('received');
@@ -134,7 +183,7 @@ export function CrmSalesPanel({
   const [targetNotes, setTargetNotes] = useState('');
   const [savingTarget, setSavingTarget] = useState(false);
 
-  // Commission Calculator State
+  // Commission Calculator State (Managers/Owner only)
   const [calcDealCifUsd, setCalcDealCifUsd] = useState(24500);
   const [calcMarginUsd, setCalcMarginUsd] = useState(2200);
   const [calcBasis, setCalcBasis] = useState<'cif' | 'margin'>('margin');
@@ -143,10 +192,15 @@ export function CrmSalesPanel({
   const [calcBonusUsd, setCalcBonusUsd] = useState(300);
 
   // Quotation Builder State
-  const customerUsers = useMemo(
-    () => users.filter((u) => u.role === 'customer' || u.role === 'dealer'),
-    [users]
-  );
+  const customerUsers = useMemo(() => {
+    const base = users.filter((u) => !u.archived && (u.role === 'customer' || u.role === 'dealer'));
+    if (!isSalesRepOnly || !currentUser) return base;
+    return base.filter(
+      (u) =>
+        !u.assignedRepEmail ||
+        u.assignedRepEmail.toLowerCase() === currentUser.email.toLowerCase()
+    );
+  }, [users, isSalesRepOnly, currentUser]);
   const [qCustomerId, setQCustomerId] = useState(customerUsers[0]?.uid || '');
   const [qSourcingId, setQSourcingId] = useState('');
   const [qVehicleId, setQVehicleId] = useState(vehicles[0]?.id || '');
@@ -154,7 +208,7 @@ export function CrmSalesPanel({
     vehicles[0] ? `${vehicles[0].year} ${vehicles[0].make} ${vehicles[0].model}` : ''
   );
   const [qStockCode, setQStockCode] = useState(vehicles[0]?.stockCode || '');
-  const [qPortId, setQPortId] = useState('mombasa-ke');
+  const [qPortId, setQPortId] = useState('southampton-uk');
   const [qFob, setQFob] = useState(vehicles[0]?.fobPriceUsd || 18500);
   const [qAuctionFee, setQAuctionFee] = useState(550);
   const [qExportDocs, setQExportDocs] = useState(250);
@@ -181,8 +235,8 @@ export function CrmSalesPanel({
 
   const filteredInquiries = useMemo(() => {
     const q = crmSearch.trim().toLowerCase();
-    if (!q) return inquiries;
-    return inquiries.filter(
+    if (!q) return scopedInquiries;
+    return scopedInquiries.filter(
       (i) =>
         i.buyerName.toLowerCase().includes(q) ||
         i.buyerEmail.toLowerCase().includes(q) ||
@@ -190,7 +244,7 @@ export function CrmSalesPanel({
         i.vehicleTitle.toLowerCase().includes(q) ||
         i.trackingCode.toLowerCase().includes(q)
     );
-  }, [inquiries, crmSearch]);
+  }, [scopedInquiries, crmSearch]);
 
   const exportSalesCsv = () => {
     const rows = [
@@ -246,23 +300,36 @@ export function CrmSalesPanel({
               onClick={() => setCrmSubTab('leads')}
               className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
                 crmSubTab === 'leads'
-                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                  ? 'bg-[#0B1B33] text-white'
+                  : 'bg-white text-slate-700 border border-slate-200'
               }`}
             >
-              Leads &amp; Inquiries ({inquiries.length})
+              Leads &amp; Inquiries ({scopedInquiries.length})
             </button>
             <button
               type="button"
               onClick={() => setCrmSubTab('customers')}
               className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
                 crmSubTab === 'customers'
-                  ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                  ? 'bg-[#0B1B33] text-white'
+                  : 'bg-white text-slate-700 border border-slate-200'
               }`}
             >
               Customers &amp; Dealers ({customerUsers.length})
             </button>
+            {canReviewKyc && (
+              <button
+                type="button"
+                onClick={() => setCrmSubTab('kyc')}
+                className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+                  crmSubTab === 'kyc'
+                    ? 'bg-[#0B1B33] text-white'
+                    : 'bg-white text-slate-700 border border-slate-200'
+                }`}
+              >
+                KYC Review ({kycSubmissions.filter((k) => k.status !== 'approved').length})
+              </button>
+            )}
           </div>
         </div>
 
@@ -272,7 +339,7 @@ export function CrmSalesPanel({
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Total Buyer Accounts
             </div>
-            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1 font-mono">
+            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1 tabular-nums">
               {customerUsers.length}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -283,7 +350,7 @@ export function CrmSalesPanel({
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               New Unworked Leads
             </div>
-            <div className="text-2xl font-bold text-[#c8102e] dark:text-red-400 mt-1 font-mono">
+            <div className="text-2xl font-bold text-[#c8102e] dark:text-red-400 mt-1 tabular-nums">
               {newLeadsCount}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -294,7 +361,7 @@ export function CrmSalesPanel({
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Active Sourcing Requests
             </div>
-            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1 font-mono">
+            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1 tabular-nums">
               {sourcingRequests.filter((r) => r.status !== 'closed').length}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -305,7 +372,7 @@ export function CrmSalesPanel({
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Active Export Orders
             </div>
-            <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 font-mono">
+            <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
               {orders.length}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -346,7 +413,7 @@ export function CrmSalesPanel({
                       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
+                            <span className="tabular-nums text-xs font-bold text-[#c8102e] dark:text-red-400">
                               {inq.trackingCode}
                             </span>
                             <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
@@ -366,7 +433,7 @@ export function CrmSalesPanel({
                               {inq.buyerEmail}
                             </span>
                             {inq.buyerPhone && (
-                              <span className="inline-flex items-center gap-1 font-mono">
+                              <span className="inline-flex items-center gap-1 tabular-nums">
                                 <Phone className="w-3.5 h-3.5" />
                                 {inq.buyerPhone}
                               </span>
@@ -375,7 +442,7 @@ export function CrmSalesPanel({
                               Destination: {inq.destinationPortName} ({inq.buyerCountry})
                             </span>
                             {inq.quotedCifUsd > 0 && (
-                              <span className="font-mono font-semibold text-slate-900 dark:text-slate-200">
+                              <span className="tabular-nums font-semibold text-slate-900 dark:text-slate-200">
                                 Quoted CIF: {fmt(inq.quotedCifUsd)}
                               </span>
                             )}
@@ -546,7 +613,7 @@ export function CrmSalesPanel({
                         <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300">
                           {c.assignedRepName || 'Unassigned'}
                         </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs">
+                        <td className="px-4 py-3.5 text-right tabular-nums text-xs">
                           <div className="font-bold text-slate-950 dark:text-white">
                             {fmt(totalSpend)}
                           </div>
@@ -559,6 +626,116 @@ export function CrmSalesPanel({
                   })}
                 </tbody>
               </table>
+            )}
+          </div>
+        )}
+
+        {crmSubTab === 'kyc' && canReviewKyc && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-950">Customer KYC Verification Queue</h3>
+                <p className="text-xs text-slate-500">
+                  Review uploaded UK dealer IDs and trade registrations (Pending → Under review → Approved / Rejected).
+                </p>
+              </div>
+            </div>
+            {kycSubmissions.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                No customer KYC documents submitted yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {kycSubmissions.map((kyc) => (
+                  <div key={kyc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-950 text-sm">{kyc.customerName}</span>
+                        <span className="px-2 py-0.5 rounded font-semibold uppercase text-[11px] bg-slate-100 text-slate-700">
+                          {kyc.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <div className="text-slate-600">
+                        {kyc.companyName || kyc.customerEmail || 'Dealer Account'} · Document:{' '}
+                        <strong>{(kyc.docCategory || 'ID / Business KYC').replace(/_/g, ' ')}</strong> (
+                        {kyc.idDocumentName || kyc.fileName || 'Document'})
+                      </div>
+                      <div className="text-slate-500">
+                        Submitted {formatDateTime(kyc.createdAt)}
+                        {kyc.reviewNote || kyc.reviewerNote
+                          ? ` · Note: ${kyc.reviewNote || kyc.reviewerNote}`
+                          : ''}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {(kyc.idDocumentUrl || kyc.fileUrl) && (
+                        <a
+                          href={kyc.idDocumentUrl || kyc.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                        >
+                          View File
+                        </a>
+                      )}
+                      {kyc.status !== 'under_review' && kyc.status !== 'approved' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await reviewCustomerKyc({
+                              kyc,
+                              nextStatus: 'under_review',
+                              note: 'Marked under review',
+                              actorName: currentUser?.displayName || 'Manager',
+                              actorRole: currentRole,
+                            });
+                            onToast?.(`KYC for ${kyc.customerName} marked Under Review.`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold cursor-pointer"
+                        >
+                          Under Review
+                        </button>
+                      )}
+                      {kyc.status !== 'approved' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await reviewCustomerKyc({
+                              kyc,
+                              nextStatus: 'approved',
+                              note: 'KYC verified and approved',
+                              actorName: currentUser?.displayName || 'Manager',
+                              actorRole: currentRole,
+                            });
+                            onToast?.(`KYC approved for ${kyc.customerName}.`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+                        >
+                          Approve KYC
+                        </button>
+                      )}
+                      {kyc.status !== 'rejected' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await reviewCustomerKyc({
+                              kyc,
+                              nextStatus: 'rejected',
+                              note: 'Unclear document — please re-upload clear copy',
+                              actorName: currentUser?.displayName || 'Manager',
+                              actorRole: currentRole,
+                            });
+                            onToast?.(`KYC rejected for ${kyc.customerName}.`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -587,39 +764,41 @@ export function CrmSalesPanel({
             onClick={() => setSalesSubTab('quotations')}
             className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               salesSubTab === 'quotations'
-                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                ? 'bg-[#0B1B33] text-white'
+                : 'bg-white text-slate-700 border border-slate-200'
             }`}
           >
-            Quotations ({quotations.length})
+            Quotations ({scopedQuotations.length})
           </button>
           <button
             type="button"
             onClick={() => setSalesSubTab('targets')}
             className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
               salesSubTab === 'targets'
-                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                ? 'bg-[#0B1B33] text-white'
+                : 'bg-white text-slate-700 border border-slate-200'
             }`}
           >
-            Targets &amp; Performance ({salesTargets.length})
+            Targets &amp; Performance ({scopedTargets.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setSalesSubTab('commission')}
-            className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
-              salesSubTab === 'commission'
-                ? 'bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            Commission Calculator
-          </button>
-          {canExport && (
+          {showCommissionCalc && (
+            <button
+              type="button"
+              onClick={() => setSalesSubTab('commission')}
+              className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+                salesSubTab === 'commission'
+                  ? 'bg-[#0B1B33] text-white'
+                  : 'bg-white text-slate-700 border border-slate-200'
+              }`}
+            >
+              Commission Calculator
+            </button>
+          )}
+          {allowCsvExport && (
             <button
               type="button"
               onClick={exportSalesCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
             >
               <Download className="w-4 h-4" />
               Export CSV
@@ -634,28 +813,28 @@ export function CrmSalesPanel({
           {/* Issued Quotations */}
           <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <h3 className="text-base font-bold text-slate-950 dark:text-white">
-              Issued Quotations ({quotations.length})
+              Issued Quotations ({scopedQuotations.length})
             </h3>
-            {quotations.length === 0 ? (
+            {scopedQuotations.length === 0 ? (
               <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
                 No quotations issued yet. Create one using the CIF builder.
               </p>
             ) : (
               <div className="space-y-3 max-h-[640px] overflow-y-auto pr-1">
-                {quotations.map((q) => (
+                {scopedQuotations.map((q) => (
                   <div
                     key={q.id}
                     className="p-4 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5 bg-slate-50/50 dark:bg-slate-800/30"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-mono text-xs font-bold text-[#c8102e] dark:text-red-400">
+                        <div className="tabular-nums text-xs font-bold text-[#c8102e] dark:text-red-400">
                           {q.quoteNumber} · {q.customerCompany}
                         </div>
                         <div className="font-bold text-sm text-slate-950 dark:text-white mt-0.5">
                           {q.vehicleTitle}
                         </div>
-                        <div className="font-mono text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        <div className="tabular-nums text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                           CIF {fmt(q.totalCifUsd)} · Ceiling {fmt(q.authorizedMaxBidUsd)}
                         </div>
                       </div>
@@ -809,7 +988,7 @@ export function CrmSalesPanel({
                     value={qStockCode}
                     onChange={(e) => setQStockCode(e.target.value.toUpperCase())}
                     placeholder="AUZ-2026-001"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                   />
                 </div>
               </div>
@@ -832,7 +1011,7 @@ export function CrmSalesPanel({
                       min={0}
                       value={f.val}
                       onChange={(e) => f.set(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                     />
                   </div>
                 ))}
@@ -849,14 +1028,14 @@ export function CrmSalesPanel({
                     min={0}
                     value={qMaxBid}
                     onChange={(e) => setQMaxBid(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white dark:bg-slate-950 border border-red-400 dark:border-red-700 rounded-lg text-slate-950 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums font-bold bg-white dark:bg-slate-950 border border-red-400 dark:border-red-700 rounded-lg text-slate-950 dark:text-white"
                   />
                 </div>
                 <div className="text-right">
                   <div className="text-xs text-slate-600 dark:text-slate-400">
                     Calculated Total CIF
                   </div>
-                  <div className="text-2xl font-extrabold font-mono text-slate-950 dark:text-white">
+                  <div className="text-2xl font-extrabold tabular-nums text-slate-950 dark:text-white">
                     {fmt(qFob + qAuctionFee + qExportDocs + qJevic + qFreight + qInsurance)}
                   </div>
                 </div>
@@ -948,7 +1127,7 @@ export function CrmSalesPanel({
                     required
                     value={targetStaffName}
                     onChange={(e) => setTargetStaffName(e.target.value)}
-                    placeholder="e.g. Kenji Takahashi"
+                    placeholder="Sales executive full name"
                     className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                   />
                 </div>
@@ -985,7 +1164,7 @@ export function CrmSalesPanel({
                     min={0}
                     value={targetRevenueUsd}
                     onChange={(e) => setTargetRevenueUsd(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -997,7 +1176,7 @@ export function CrmSalesPanel({
                     min={0}
                     value={achievedRevenueUsd}
                     onChange={(e) => setAchievedRevenueUsd(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
@@ -1011,7 +1190,7 @@ export function CrmSalesPanel({
                       value={targetUnits}
                       onChange={(e) => setTargetUnits(Number(e.target.value))}
                       placeholder="Target"
-                      className="px-2.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      className="px-2.5 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                     />
                     <input
                       type="number"
@@ -1019,7 +1198,7 @@ export function CrmSalesPanel({
                       value={soldUnits}
                       onChange={(e) => setSoldUnits(Number(e.target.value))}
                       placeholder="Sold"
-                      className="px-2.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      className="px-2.5 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                     />
                   </div>
                 </div>
@@ -1034,7 +1213,7 @@ export function CrmSalesPanel({
                     max={35}
                     value={targetCommPct}
                     onChange={(e) => setTargetCommPct(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -1088,7 +1267,7 @@ export function CrmSalesPanel({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs font-mono font-semibold text-[#c8102e] dark:text-red-400">
+                        <div className="text-xs tabular-nums font-semibold text-[#c8102e] dark:text-red-400">
                           {t.period}
                         </div>
                         <div className="text-base font-bold text-slate-950 dark:text-white">
@@ -1117,7 +1296,7 @@ export function CrmSalesPanel({
                         <span className="text-slate-600 dark:text-slate-400">
                           Revenue Attainment
                         </span>
-                        <span className="font-mono font-bold text-slate-950 dark:text-white">
+                        <span className="tabular-nums font-bold text-slate-950 dark:text-white">
                           {fmt(t.achievedRevenueUsd)} / {fmt(t.targetRevenueUsd)} ({pct}%)
                         </span>
                       </div>
@@ -1132,19 +1311,19 @@ export function CrmSalesPanel({
                     <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                       <div>
                         <div className="text-slate-500 dark:text-slate-400">Units Sold</div>
-                        <div className="font-mono font-bold text-slate-950 dark:text-white">
+                        <div className="tabular-nums font-bold text-slate-950 dark:text-white">
                           {t.soldUnits} / {t.targetUnits}
                         </div>
                       </div>
                       <div>
                         <div className="text-slate-500 dark:text-slate-400">Comm. Rate</div>
-                        <div className="font-mono font-bold text-slate-950 dark:text-white">
+                        <div className="tabular-nums font-bold text-slate-950 dark:text-white">
                           {t.commissionRatePct}%
                         </div>
                       </div>
                       <div className="text-right">
                         <div className="text-slate-500 dark:text-slate-400">Est. Payout</div>
-                        <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        <div className="tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
                           {fmt(earnedCommission)}
                         </div>
                       </div>
@@ -1157,8 +1336,8 @@ export function CrmSalesPanel({
         </div>
       )}
 
-      {/* SUBTAB 3: SALES COMMISSION CALCULATOR */}
-      {salesSubTab === 'commission' && (
+      {/* SUBTAB 3: SALES COMMISSION CALCULATOR (MANAGERS / OWNER ONLY) */}
+      {salesSubTab === 'commission' && showCommissionCalc && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
             <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1193,7 +1372,7 @@ export function CrmSalesPanel({
                   max={50}
                   value={calcRatePct}
                   onChange={(e) => setCalcRatePct(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -1206,7 +1385,7 @@ export function CrmSalesPanel({
                   step={500}
                   value={calcDealCifUsd}
                   onChange={(e) => setCalcDealCifUsd(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -1219,7 +1398,7 @@ export function CrmSalesPanel({
                   step={100}
                   value={calcMarginUsd}
                   onChange={(e) => setCalcMarginUsd(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -1231,7 +1410,7 @@ export function CrmSalesPanel({
                   min={1}
                   value={calcDealsCount}
                   onChange={(e) => setCalcDealsCount(Math.max(0, Number(e.target.value)))}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 />
               </div>
               <div>
@@ -1244,7 +1423,7 @@ export function CrmSalesPanel({
                   step={50}
                   value={calcBonusUsd}
                   onChange={(e) => setCalcBonusUsd(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 />
               </div>
             </div>
@@ -1252,12 +1431,12 @@ export function CrmSalesPanel({
 
           <div className="lg:col-span-5 bg-slate-950 text-white rounded-xl p-6 flex flex-col justify-between space-y-6">
             <div className="space-y-4">
-              <div className="text-xs font-mono uppercase tracking-wider text-red-400">
+              <div className="text-xs tabular-nums uppercase tracking-wider text-red-400">
                 Projected Payout Breakdown
               </div>
               <div>
                 <div className="text-xs text-slate-400">Commission per Vehicle</div>
-                <div className="text-2xl font-extrabold font-mono text-white mt-0.5">
+                <div className="text-2xl font-extrabold tabular-nums text-white mt-0.5">
                   {fmt(Math.round(singleDealCommissionUsd))}
                 </div>
               </div>
@@ -1266,20 +1445,20 @@ export function CrmSalesPanel({
                   <span className="text-slate-400">
                     {calcDealsCount} closed vehicle{calcDealsCount === 1 ? '' : 's'}
                   </span>
-                  <span className="font-mono font-semibold">
+                  <span className="tabular-nums font-semibold">
                     {fmt(Math.round(singleDealCommissionUsd * calcDealsCount))}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Volume Bonus</span>
-                  <span className="font-mono font-semibold">{fmt(calcBonusUsd)}</span>
+                  <span className="tabular-nums font-semibold">{fmt(calcBonusUsd)}</span>
                 </div>
               </div>
             </div>
 
             <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
               <div className="text-xs text-slate-400">Total Estimated Commission Payout</div>
-              <div className="text-3xl font-extrabold font-mono text-emerald-400 mt-1">
+              <div className="text-3xl font-extrabold tabular-nums text-emerald-400 mt-1">
                 {fmt(Math.round(projectedMonthlyCommissionUsd))}
               </div>
             </div>

@@ -61,7 +61,7 @@ export function WorkflowStatusModal({
                 1. Japanese Auto Auctions (auziotraders.com / AJES Feed)
               </span>
               <span
-                className={`text-xs font-mono font-semibold ${
+                className={`text-xs tabular-nums font-semibold ${
                   feedStatus?.reachable ? 'text-emerald-800' : 'text-red-800'
                 }`}
               >
@@ -70,18 +70,20 @@ export function WorkflowStatusModal({
                   : feedStatus.reachable
                     ? feedStatus.mode === 'ajes_api'
                       ? 'Official AJES SQL API + Staff Bidding'
-                      : 'Live Proxy Connected + Staff Bidding'
+                      : feedStatus.mode === 'auc_vip'
+                        ? 'VIP Portal Connected + Staff Bidding'
+                        : 'Live Proxy Connected + Staff Bidding'
                     : 'Staff-Managed Workflow'}
               </span>
             </div>
             {feedStatus && (
-              <p className="text-[11px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
+              <p className="text-[11px] tabular-nums text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
                 {feedStatus.message}
               </p>
             )}
             <p className="text-xs text-slate-600 leading-relaxed">
-              Live auction lots (<span className="font-mono text-slate-800">main</span>) and sold
-              price statistics (<span className="font-mono text-slate-800">stats</span>) are queried
+              Live auction lots (<span className="tabular-nums text-slate-800">main</span>) and sold
+              price statistics (<span className="tabular-nums text-slate-800">stats</span>) are queried
               live on-demand (with full inspection details loaded by lot ID, never bulk-copied).
               Actual bid placement at Japanese auction lanes (USS/TAA/CAA/HAA) is executed by
               licensed AUZIO TRADERS Yokohama staff strictly within your authorized Maximum Bid
@@ -95,7 +97,7 @@ export function WorkflowStatusModal({
                 <Ship className="w-4 h-4 text-slate-600" />
                 2. Vessel Schedules & Shipment Tracking
               </span>
-              <span className="text-xs font-mono font-semibold text-red-800">
+              <span className="text-xs tabular-nums font-semibold text-red-800">
                 Staff-Managed Workflow
               </span>
             </div>
@@ -110,14 +112,14 @@ export function WorkflowStatusModal({
                 <Building2 className="w-4 h-4 text-slate-600" />
                 3. Settlement & Official Proforma Invoices
               </span>
-              <span className="text-xs font-mono font-semibold text-emerald-800">
+              <span className="text-xs tabular-nums font-semibold text-emerald-800">
                 Bank TT Only (SMBC Tokyo)
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               {EN_COPY.transparency.paymentNotice}
             </p>
-            <p className="text-xs font-mono text-slate-700 pt-1">
+            <p className="text-xs tabular-nums text-slate-700 pt-1">
               Beneficiary: {settings.accountName} · Bank: {settings.bankName} · SWIFT:{' '}
               {settings.swiftCode}
             </p>

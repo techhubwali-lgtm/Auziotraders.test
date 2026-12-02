@@ -582,7 +582,7 @@ export function DashboardApprovalsTasks({
                       <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
                         {item.details}
                       </p>
-                      <div className="text-[11px] font-mono text-slate-500">
+                      <div className="text-[11px] tabular-nums text-slate-500">
                         Date: {item.dateLabel} · Status: {item.status}
                       </div>
                     </div>
@@ -718,7 +718,7 @@ export function DashboardApprovalsTasks({
                         </div>
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono text-slate-500 shrink-0">{r.due}</span>
+                    <span className="text-[11px] tabular-nums text-slate-500 shrink-0">{r.due}</span>
                   </div>
                 ))
               )}
@@ -772,7 +772,7 @@ export function DashboardApprovalsTasks({
 
                     <div className="flex items-center gap-3 text-xs shrink-0">
                       <span
-                        className={`inline-flex items-center gap-1 font-mono text-[11px] ${
+                        className={`inline-flex items-center gap-1 tabular-nums text-[11px] ${
                           isOverdue
                             ? 'text-rose-600 dark:text-rose-400 font-bold'
                             : 'text-slate-500'

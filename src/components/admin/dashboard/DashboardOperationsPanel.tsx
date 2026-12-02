@@ -313,7 +313,7 @@ export function DashboardOperationsPanel({
                     const amt = formatOrderHistoricalAmount(row.order, currency, fxRates);
                     return (
                       <tr key={row.order.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-2.5 font-mono font-bold text-slate-950 dark:text-white whitespace-nowrap">
+                        <td className="px-3 py-2.5 tabular-nums font-bold text-slate-950 dark:text-white whitespace-nowrap">
                           {row.order.orderNumber}
                           <div className="text-[10px] font-normal text-slate-500">{row.order.trackingCode}</div>
                         </td>
@@ -344,7 +344,7 @@ export function DashboardOperationsPanel({
                               <div className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">
                                 {row.order.vehicleTitle}
                               </div>
-                              <div className="text-[10px] font-mono text-slate-500">{row.chassisCode}</div>
+                              <div className="text-[10px] tabular-nums text-slate-500">{row.chassisCode}</div>
                             </div>
                           </div>
                         </td>
@@ -362,7 +362,7 @@ export function DashboardOperationsPanel({
                             {amt.primary}
                           </div>
                           {amt.lockedNote && (
-                            <div className="text-[10px] text-slate-500 font-mono">{amt.lockedNote}</div>
+                            <div className="text-[10px] text-slate-500 tabular-nums">{amt.lockedNote}</div>
                           )}
                         </td>
                         <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(row.statuses.paymentStatus)}`}>
@@ -374,7 +374,7 @@ export function DashboardOperationsPanel({
                         <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(row.statuses.shippingStatus)}`}>
                           {row.statuses.shippingStatus}
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-slate-500 whitespace-nowrap">
+                        <td className="px-3 py-2.5 tabular-nums text-slate-500 whitespace-nowrap">
                           {row.dateLabel}
                         </td>
                         <td className="px-3 py-2.5 text-right">
@@ -410,7 +410,7 @@ export function DashboardOperationsPanel({
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-2 font-mono font-semibold text-slate-900 dark:text-white">
+                <span className="px-2 tabular-nums font-semibold text-slate-900 dark:text-white">
                   {safePage} / {totalPages}
                 </span>
                 <button
@@ -442,7 +442,7 @@ export function DashboardOperationsPanel({
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Real AIS vessel telemetry & destination port throughput · Last AIS sync:{' '}
-                <span className="font-mono">
+                <span className="tabular-nums">
                   {aisStatus?.lastSyncAt ? new Date(aisStatus.lastSyncAt).toLocaleString() : 'Not synced yet'}
                 </span>
               </p>
@@ -534,7 +534,7 @@ export function DashboardOperationsPanel({
                             {p.inTransit} in transit{p.delayed > 0 ? ` · ${p.delayed} delayed` : ''}
                           </div>
                         </div>
-                        <span className="font-mono font-bold text-slate-950 dark:text-white shrink-0">
+                        <span className="tabular-nums font-bold text-slate-950 dark:text-white shrink-0">
                           {p.shipments}
                         </span>
                       </div>
@@ -595,7 +595,7 @@ export function DashboardOperationsPanel({
                         >
                           <td className="px-3 py-2.5">
                             <div className="font-bold text-slate-950 dark:text-white">{v.name}</div>
-                            <div className="text-[10px] font-mono text-slate-500">
+                            <div className="text-[10px] tabular-nums text-slate-500">
                               MMSI {v.mmsi} {v.voyageNumber ? `· Voy ${v.voyageNumber}` : ''}
                             </div>
                           </td>
@@ -605,13 +605,13 @@ export function DashboardOperationsPanel({
                           <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
                             {v.destinationPort || v.aisDestination || '—'}
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-[11px]">
+                          <td className="px-3 py-2.5 tabular-nums text-[11px]">
                             <div>ETD: {etd}</div>
                             <div className="text-slate-500">ETA: {eta}</div>
                           </td>
                           <td className="px-3 py-2.5">
                             {typeof v.latitude === 'number' && typeof v.longitude === 'number' ? (
-                              <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                              <div className="tabular-nums text-[11px] text-slate-800 dark:text-slate-200">
                                 {v.latitude.toFixed(3)}, {v.longitude.toFixed(3)}
                                 {v.speedKnots !== null ? ` · ${v.speedKnots} kn` : ''}
                               </div>
@@ -635,7 +635,7 @@ export function DashboardOperationsPanel({
                             >
                               {freshness.label}
                             </div>
-                            <div className="text-[10px] font-mono text-slate-400">
+                            <div className="text-[10px] tabular-nums text-slate-400">
                               {v.lastAisUpdateAt
                                 ? new Date(v.lastAisUpdateAt).toLocaleString()
                                 : v.manualUpdatedAt
@@ -660,7 +660,7 @@ export function DashboardOperationsPanel({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-mono text-[#c8102e] dark:text-red-400 font-bold">
+                <div className="text-xs tabular-nums text-[#c8102e] dark:text-red-400 font-bold">
                   {inspectOrder.orderNumber} · {inspectOrder.trackingCode}
                 </div>
                 <h4 className="text-base font-bold text-slate-950 dark:text-white mt-0.5">
@@ -696,7 +696,7 @@ export function DashboardOperationsPanel({
                   {formatOrderHistoricalAmount(inspectOrder, currency, fxRates).primary}
                 </div>
                 {inspectOrder.lockedExchangeRate && (
-                  <div className="text-[10px] text-slate-500 font-mono">
+                  <div className="text-[10px] text-slate-500 tabular-nums">
                     Locked Rate: {inspectOrder.lockedExchangeRate} ({inspectOrder.lockedCurrency})
                   </div>
                 )}
@@ -706,7 +706,7 @@ export function DashboardOperationsPanel({
                 <div className="font-semibold text-slate-950 dark:text-white mt-0.5">
                   {inspectOrder.vesselName || 'Not assigned'}
                 </div>
-                <div className="text-[11px] font-mono text-slate-500">
+                <div className="text-[11px] tabular-nums text-slate-500">
                   ETD {inspectOrder.etdDate || '—'} · ETA {inspectOrder.etaDate || '—'}
                 </div>
               </div>

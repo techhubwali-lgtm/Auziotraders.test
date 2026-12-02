@@ -299,7 +299,7 @@ export function DashboardFinancialSales({
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Revenue vs. Expenses & Profit Trend (6 Months)
                 </h4>
-                <span className="text-[11px] text-slate-500 font-mono">{currency}</span>
+                <span className="text-[11px] text-slate-500 tabular-nums">{currency}</span>
               </div>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -346,7 +346,7 @@ export function DashboardFinancialSales({
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Monthly Cash Flow (Verified Inflow vs Paid Outflow)
                 </h4>
-                <span className="text-[11px] text-slate-500 font-mono">{currency}</span>
+                <span className="text-[11px] text-slate-500 tabular-nums">{currency}</span>
               </div>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -537,7 +537,7 @@ export function DashboardFinancialSales({
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {analytics.profitPerVehicle.slice(0, 6).map((p) => (
                       <tr key={p.orderId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white">
+                        <td className="px-3 py-2 tabular-nums font-semibold text-slate-900 dark:text-white">
                           {p.orderNumber}
                         </td>
                         <td className="px-3 py-2 text-slate-700 dark:text-slate-300 truncate max-w-[220px]">
@@ -613,7 +613,7 @@ export function DashboardFinancialSales({
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   {salesGranularity} Sales Revenue & Units Sold
                 </h4>
-                <span className="text-[11px] font-mono text-slate-500">{currency}</span>
+                <span className="text-[11px] tabular-nums text-slate-500">{currency}</span>
               </div>
               <div className="h-60">
                 <ResponsiveContainer width="100%" height="100%">
@@ -653,7 +653,7 @@ export function DashboardFinancialSales({
                     {analytics.revenueByCountry.slice(0, 4).map((c) => (
                       <div key={c.country} className="flex items-center justify-between">
                         <span className="text-slate-700 dark:text-slate-300 truncate">{c.country}</span>
-                        <span className="font-mono font-semibold text-slate-950 dark:text-white">
+                        <span className="tabular-nums font-semibold text-slate-950 dark:text-white">
                           {c.units} · {fmt(c.revenueUsd)}
                         </span>
                       </div>
@@ -673,7 +673,7 @@ export function DashboardFinancialSales({
                     {analytics.bestModels.slice(0, 4).map((m) => (
                       <div key={m.name} className="flex items-center justify-between">
                         <span className="text-slate-700 dark:text-slate-300 truncate max-w-[165px]">{m.name}</span>
-                        <span className="font-mono font-semibold text-[#c8102e] dark:text-red-400">
+                        <span className="tabular-nums font-semibold text-[#c8102e] dark:text-red-400">
                           {m.units} sold
                         </span>
                       </div>
@@ -866,7 +866,7 @@ export function DashboardFinancialSales({
                 <div className="text-2xl font-bold text-slate-950 dark:text-white tabular-nums mt-2">
                   {stage.count}
                 </div>
-                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1 truncate">
+                <div className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400 mt-1 truncate">
                   {stage.estimatedValueUsd > 0 ? fmt(stage.estimatedValueUsd) : 'No value est.'}
                 </div>
               </button>
@@ -933,7 +933,7 @@ export function DashboardFinancialSales({
                             {f.priority}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 font-mono">
+                        <td className="px-3 py-2.5 tabular-nums">
                           <span
                             className={
                               f.isOverdue
@@ -944,7 +944,7 @@ export function DashboardFinancialSales({
                             {f.scheduledDate} {f.isOverdue ? '· OVERDUE' : ''}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono text-slate-500">{f.reference}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{f.reference}</td>
                       </tr>
                     ))}
                   </tbody>

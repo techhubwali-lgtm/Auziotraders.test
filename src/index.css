@@ -2,56 +2,152 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --color-brand-red: #c8102e;
-  --color-brand-red-dark: #a30d25;
-  --color-brand-black: #090b10;
-  --color-brand-blue: #1557c0;
-  --color-brand-blue-dark: #0c2a63;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-brand-red: #C8102E;
+  --color-brand-red-dark: #A30D25;
+  --color-brand-navy: #0B1B33;
+  --color-brand-navy-light: #13294B;
+  --color-canvas: #F7F8FA;
+  --color-surface: #FFFFFF;
+  --color-border: #E5E7EB;
+  --color-ink: #111827;
+  --color-muted: #6B7280;
+  --color-status-green: #16A34A;
+  --color-status-amber: #D97706;
+  --color-status-red: #DC2626;
+  --color-status-blue: #2563EB;
 }
 
 @layer base {
   html {
     scroll-behavior: smooth;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 16px;
   }
 
   body {
-    font-family: var(--font-sans);
-    background-color: #f3f5f9;
-    color: #0c0f16;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #F7F8FA;
+    color: #111827;
+    font-size: 14px;
+    line-height: 1.5;
   }
 
   h1, h2, h3 {
     text-wrap: balance;
   }
+
+  code, pre {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+/* Enforce Inter everywhere outside code/pre while keeping clean numeric alignment */
+.font-mono {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-variant-numeric: tabular-nums;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes auzioHeroSlowPan {
-  0% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.045);
-  }
-  100% {
-    transform: scale(1);
-  }
+/* Design System Reusable Component Primitives */
+.auzio-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  border: 1px solid #E5E7EB;
+  box-shadow: 0 1px 2px 0 rgb(11 27 51 / 0.04);
+}
+
+.auzio-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background-color: #C8102E;
+  color: #FFFFFF;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.auzio-btn-primary:hover:not(:disabled) {
+  background-color: #A30D25;
+}
+
+.auzio-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.auzio-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background-color: #FFFFFF;
+  color: #111827;
+  border: 1px solid #E5E7EB;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.auzio-btn-secondary:hover:not(:disabled) {
+  background-color: #F7F8FA;
+  border-color: #D1D5DB;
+}
+
+.auzio-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background-color: #FFFFFF;
+  color: #DC2626;
+  border: 1px solid #FCA5A5;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.auzio-btn-danger:hover:not(:disabled) {
+  background-color: #FEF2F2;
+}
+
+.auzio-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #E5E7EB;
+  background-color: #FFFFFF;
+  color: #111827;
+  font-size: 14px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.auzio-input:focus {
+  outline: none;
+  border-color: #0B1B33;
+  box-shadow: 0 0 0 3px rgb(11 27 51 / 0.08);
 }
 
 @keyframes auzioRouteDash {
   to {
     stroke-dashoffset: -44;
   }
-}
-
-.auzio-hero-zoom {
-  animation: auzioHeroSlowPan 22s ease-in-out infinite;
-  will-change: transform;
 }
 
 .auzio-route-dash {
@@ -63,7 +159,6 @@
     scroll-behavior: auto;
   }
 
-  .auzio-hero-zoom,
   .auzio-route-dash {
     animation: none !important;
   }
@@ -77,7 +172,7 @@
 
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #111827 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

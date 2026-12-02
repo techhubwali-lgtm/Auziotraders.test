@@ -65,7 +65,7 @@ export function ShippingRatesView({
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#dce6f4] pb-6">
         <div className="space-y-1.5">
-          <div className="text-xs font-mono font-bold text-[#c8102e] uppercase tracking-wider">
+          <div className="text-xs tabular-nums font-bold text-[#c8102e] uppercase tracking-wider">
             Global Maritime Freight &amp; Inspection Directory
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0c0f16] tracking-tight">
@@ -91,7 +91,7 @@ export function ShippingRatesView({
       {/* Interactive Landed CIF Simulator for Active Port */}
       <div className="bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white rounded-2xl p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center shadow-md border border-[#1d54a0]">
         <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center gap-2 text-xs font-mono font-bold text-red-300">
+          <div className="flex items-center gap-2 text-xs tabular-nums font-bold text-red-300">
             <Ship className="w-4 h-4" />
             <span>ACTIVE PORT CIF SIMULATOR — {activeEstimate.port.name.toUpperCase()}, {activeEstimate.port.country.toUpperCase()}</span>
           </div>
@@ -105,7 +105,7 @@ export function ShippingRatesView({
                 step={500}
                 value={sampleFobUsd}
                 onChange={(e) => setSampleFobUsd(Math.max(1000, Number(e.target.value)))}
-                className="w-full px-3 py-2 text-sm font-mono bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
+                className="w-full px-3 py-2 text-sm tabular-nums bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
               />
             </div>
             <div>
@@ -119,7 +119,7 @@ export function ShippingRatesView({
                 step={0.5}
                 value={sampleVolumeM3}
                 onChange={(e) => setSampleVolumeM3(Math.max(8, Number(e.target.value)))}
-                className="w-full px-3 py-2 text-sm font-mono bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
+                className="w-full px-3 py-2 text-sm tabular-nums bg-[#090b10]/75 border border-white/20 rounded-xl text-white focus:outline-none focus:border-blue-400"
               />
             </div>
             <div>
@@ -149,30 +149,30 @@ export function ShippingRatesView({
         <div className="lg:col-span-5 bg-[#090b10]/75 border border-white/15 rounded-xl p-5 space-y-2.5 text-xs">
           <div className="flex justify-between text-sky-100">
             <span>Vehicle FOB</span>
-            <span className="font-mono tabular-nums">{fmt(activeEstimate.fobUsd)}</span>
+            <span className="tabular-nums">{fmt(activeEstimate.fobUsd)}</span>
           </div>
           <div className="flex justify-between text-sky-100">
             <span>Ocean Freight ({shippingMethod.replace('_', ' ')})</span>
-            <span className="font-mono tabular-nums">{fmt(activeEstimate.freightUsd)}</span>
+            <span className="tabular-nums">{fmt(activeEstimate.freightUsd)}</span>
           </div>
           <div className="flex justify-between text-sky-100">
             <span className="truncate pr-2">{activeEstimate.inspectionLabel}</span>
-            <span className="font-mono tabular-nums shrink-0">{fmt(activeEstimate.inspectionUsd)}</span>
+            <span className="tabular-nums shrink-0">{fmt(activeEstimate.inspectionUsd)}</span>
           </div>
           <div className="flex justify-between text-sky-100">
             <span>Marine Insurance</span>
-            <span className="font-mono tabular-nums">
+            <span className="tabular-nums">
               {includeInsurance ? fmt(activeEstimate.insuranceUsd) : 'Declined'}
             </span>
           </div>
           <div className="pt-2.5 border-t border-white/15 flex items-baseline justify-between">
             <div>
               <div className="text-xs font-bold text-white">Estimated Landed CIF</div>
-              <div className="text-[11px] font-mono text-sky-200/80">
+              <div className="text-[11px] tabular-nums text-sky-200/80">
                 Est. Transit: {activeEstimate.transitDaysRange}
               </div>
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums text-red-300">
+            <div className="text-xl font-bold tabular-nums text-red-300">
               {fmt(activeEstimate.totalCifUsd)}
             </div>
           </div>
@@ -258,22 +258,22 @@ export function ShippingRatesView({
                     <td className="py-3.5 px-4 text-slate-700 whitespace-nowrap">
                       {port.region}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-950 tabular-nums whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-slate-950 tabular-nums whitespace-nowrap">
                       {fmt(port.roroRatePerM3Usd)}/m³
                     </td>
-                    <td className="py-3.5 px-4 text-right font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-right tabular-nums text-slate-800 tabular-nums whitespace-nowrap">
                       {fmt(port.container20ftUsd)}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-right tabular-nums text-slate-800 tabular-nums whitespace-nowrap">
                       {fmt(port.container40ftUsd)}
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="text-slate-900 font-medium">{port.inspectionName}</div>
-                      <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                      <div className="tabular-nums text-[11px] text-slate-600 tabular-nums">
                         {fmt(port.inspectionFeeUsd)}
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 font-mono text-slate-700 whitespace-nowrap">
+                    <td className="py-3.5 px-4 tabular-nums text-slate-700 whitespace-nowrap">
                       {port.transitDaysMin}–{port.transitDaysMax} days
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">

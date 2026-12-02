@@ -155,7 +155,7 @@ export function DualLoginModal({
             <form onSubmit={handleRegisterSubmit} className="space-y-4">
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-700">
                 Signed in as{' '}
-                <span className="font-mono font-semibold text-slate-950">
+                <span className="tabular-nums font-semibold text-slate-950">
                   {firebaseUser.email}
                 </span>
                 . Complete your dealer consignee profile to activate your portal.

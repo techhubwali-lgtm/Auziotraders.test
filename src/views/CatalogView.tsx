@@ -13,6 +13,7 @@ import {
   Gavel,
   GitCompare,
   Globe2,
+  Heart,
   Info,
   Lock,
   LogIn,
@@ -36,10 +37,6 @@ import {
   PRICE_TIERS,
   type CatalogFilterState,
 } from '../components/SearchFilterBanner';
-import {
-  TokyoAuctionSearchPanel,
-  type AuctionSearchModelOption,
-} from '../components/TokyoAuctionSearchPanel';
 import { VehicleImage } from '../components/VehicleImage';
 import { calculateCif, formatJpyConverted, formatMoney, getPortById } from '../data/ports';
 import { HERO_EXPORT_IMAGE } from '../data/seedData';
@@ -58,12 +55,14 @@ import {
   matchesTransmission,
   normalizeBodyTypeLabel,
 } from '../utils/catalogFilterUtils';
+import { calculateUkLandedEstimate } from '../utils/formatters';
 import type {
   AuctionFeedTable,
   CatalogSourceMode,
   CifBreakdown,
   CompanySettings,
   CurrencyCode,
+  LiveAuctionFeedMode,
   LiveAuctionMetaResponse,
   UserProfile,
   Vehicle,
@@ -83,6 +82,7 @@ interface CatalogViewProps {
   externalSearchNonce?: number;
   embedded?: boolean;
   compareIds: string[];
+  savedVehicleIds?: string[];
   canImportToFirestore: boolean;
   onOpenLogin?: (mode?: 'login' | 'signup') => void;
   onSourceModeChange?: (mode: CatalogSourceMode) => void;
@@ -90,6 +90,7 @@ interface CatalogViewProps {
   onRegisterLiveVehicles: (items: Vehicle[]) => void;
   onImportLiveLot: (vehicle: Vehicle) => void;
   onToggleCompare: (vehicleId: string) => void;
+  onToggleSavedVehicle?: (vehicleId: string) => void;
   onSelectVehicle: (vehicle: Vehicle) => void;
   onOpenProforma: (params: { vehicle: Vehicle; cif: CifBreakdown }) => void;
   onStartBidRequest: (vehicle: Vehicle) => void;
@@ -141,6 +142,7 @@ export function CatalogView({
   externalSearchNonce,
   embedded = false,
   compareIds,
+  savedVehicleIds = [],
   canImportToFirestore,
   onOpenLogin,
   onSourceModeChange,
@@ -148,6 +150,7 @@ export function CatalogView({
   onRegisterLiveVehicles,
   onImportLiveLot,
   onToggleCompare,
+  onToggleSavedVehicle,
   onSelectVehicle,
   onOpenProforma,
   onStartBidRequest,
@@ -159,10 +162,11 @@ export function CatalogView({
   const [sourceMode, setSourceModeState] = useState<CatalogSourceMode>(
     externalSourceMode || 'curated'
   );
-  const [dealerStockCount, setDealerStockCount] = useState<number>(0);
   const [jpDirectAvailableCount, setJpDirectAvailableCount] = useState<number>(0);
-  const [dealerFilteredCount, setDealerFilteredCount] = useState<number | null>(null);
-  const [dealerSummary, setDealerSummary] = useState<DealerStockCatalogSummary | null>(null);
+  const [carapisAvailableCount, setCarapisAvailableCount] = useState<number>(0);
+  const [dealerStockSummary, setDealerStockSummary] = useState<DealerStockCatalogSummary | null>(
+    null
+  );
   const [resetNonce, setResetNonce] = useState(0);
   const [filters, setFilters] = useState<CatalogFilterState>({
     ...INITIAL_FILTERS,
@@ -198,19 +202,22 @@ export function CatalogView({
   const [liveAuctionHouse, setLiveAuctionHouse] = useState<string>('ALL');
   const [liveItems, setLiveItems] = useState<Vehicle[]>([]);
   const [liveTotalMatches, setLiveTotalMatches] = useState(0);
+  const [liveRawUpstreamMatches, setLiveRawUpstreamMatches] = useState(0);
+  const [liveGuestLockedRows, setLiveGuestLockedRows] = useState(0);
   const [livePage, setLivePage] = useState(1);
   const [liveTotalPages, setLiveTotalPages] = useState(1);
+  const [pageJumpInput, setPageJumpInput] = useState('');
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveError, setLiveError] = useState('');
   const [liveSyncedAt, setLiveSyncedAt] = useState('');
   const [liveCached, setLiveCached] = useState(false);
-  const [liveFeedMode, setLiveFeedMode] = useState<'ajes_api' | 'live_proxy' | 'unavailable'>('live_proxy');
+  const [liveFeedMode, setLiveFeedMode] = useState<LiveAuctionFeedMode>('live_proxy');
   const [liveRefreshTick, setLiveRefreshTick] = useState(0);
 
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
   const fmt = (usd: number) => formatMoney(usd, currency, liveFxRates || settings.exchangeRates);
 
-  // Fetch live make/model metadata from auc.auziotraders.com + local cached dealer summary once on mount
+  // Fetch live make/model metadata + Goo-net/CarSensor & JP Direct Dealers cached counts once on mount
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -220,36 +227,10 @@ export function CatalogView({
     void fetchCachedDealerStock(controller.signal)
       .then((res) => {
         if (!active || controller.signal.aborted) return;
-        setDealerStockCount(res.totalCached);
-        const makeCountsMap: Record<string, number> = {};
-        const bodyCountsMap: Record<string, number> = {};
-        const modelMap = new Map<string, Map<string, number>>();
-        for (const item of res.listings) {
-          makeCountsMap[item.make] = (makeCountsMap[item.make] || 0) + 1;
-          const normBody = normalizeBodyTypeLabel(item.bodyType);
-          bodyCountsMap[normBody] = (bodyCountsMap[normBody] || 0) + 1;
-          let mMap = modelMap.get(item.make);
-          if (!mMap) {
-            mMap = new Map<string, number>();
-            modelMap.set(item.make, mMap);
-          }
-          mMap.set(item.model, (mMap.get(item.model) || 0) + 1);
-        }
-        const modelsByMake: Record<string, { name: string; count: number }[]> = {};
-        for (const [mk, mMap] of modelMap.entries()) {
-          modelsByMake[mk] = Array.from(mMap.entries())
-            .sort((a, b) => a[0].localeCompare(b[0]))
-            .map(([name, count]) => ({ name, count }));
-        }
-        setDealerSummary({
-          total: res.totalCached,
-          makeCounts: makeCountsMap,
-          bodyCounts: bodyCountsMap,
-          modelsByMake,
-        });
+        setCarapisAvailableCount(res.listings?.length || 0);
       })
       .catch(() => {
-        // Non-blocking: dealer tab handles its own retry/error display
+        // Non-blocking: Goo-net & CarSensor tab handles its own retry/error display
       });
     void fetchJpDirectCachedListings(controller.signal)
       .then((res) => {
@@ -283,7 +264,7 @@ export function CatalogView({
       void searchLiveAuctions(
         {
           table: liveTable,
-          make: filters.make !== 'ALL' ? filters.make : 'Toyota',
+          make: filters.make !== 'ALL' ? filters.make : undefined,
           model: filters.model !== 'ALL' ? filters.model : undefined,
           auction: liveAuctionHouse !== 'ALL' ? liveAuctionHouse : undefined,
           yearMin: filters.yearMin || undefined,
@@ -304,10 +285,14 @@ export function CatalogView({
             setLiveError(res.message || 'Unable to fetch live lots from auction feed.');
             setLiveItems([]);
             setLiveTotalMatches(0);
+            setLiveRawUpstreamMatches(0);
+            setLiveGuestLockedRows(0);
             setLiveTotalPages(1);
           } else {
             setLiveItems(res.items);
             setLiveTotalMatches(res.totalMatches);
+            setLiveRawUpstreamMatches(res.rawUpstreamMatches ?? res.totalMatches);
+            setLiveGuestLockedRows(res.guestLockedRows ?? 0);
             setLiveTotalPages(res.totalPages);
             setLiveSyncedAt(res.syncedAt);
             setLiveCached(res.cached);
@@ -384,13 +369,17 @@ export function CatalogView({
   const activeBaseVehicles =
     sourceMode === 'live_auctions' ? liveItems : visibleCuratedVehicles;
 
-  const isLiveAjes = liveFeedMode === 'ajes_api' || liveMeta?.mode === 'ajes_api';
+  const isLiveAjes =
+    liveFeedMode === 'ajes_api' ||
+    liveFeedMode === 'auc_vip' ||
+    liveMeta?.mode === 'ajes_api' ||
+    liveMeta?.mode === 'auc_vip';
   const countsVerified = sourceMode !== 'live_auctions' || isLiveAjes;
 
   // Exact counts per make for sidebar and Tokyo Auction Search Dashboard
   const makeCounts = useMemo(() => {
-    if (sourceMode === 'dealer_stock' && dealerSummary) {
-      return dealerSummary.makeCounts;
+    if (sourceMode === 'dealer_stock' && dealerStockSummary) {
+      return dealerStockSummary.makeCounts;
     }
     if (sourceMode === 'live_auctions') {
       if (isLiveAjes && liveMeta?.ok) {
@@ -400,7 +389,6 @@ export function CatalogView({
         }
         return counts;
       }
-      // In live_proxy mode, only count actual viewable lots returned by the feed — never unverified upstream totals
       const counts: Record<string, number> = {};
       for (const v of liveItems) {
         counts[v.make] = (counts[v.make] || 0) + 1;
@@ -412,100 +400,11 @@ export function CatalogView({
       counts[v.make] = (counts[v.make] || 0) + 1;
     }
     return counts;
-  }, [sourceMode, dealerSummary, isLiveAjes, liveMeta, liveItems, visibleCuratedVehicles]);
-
-  // Dynamic model options + exact counts for TokyoAuctionSearchPanel
-  const searchModelsByMake = useMemo<Record<string, AuctionSearchModelOption[]>>(() => {
-    if (sourceMode === 'dealer_stock' && dealerSummary) {
-      return dealerSummary.modelsByMake;
-    }
-    if (sourceMode === 'live_auctions') {
-      if (isLiveAjes && liveMeta?.ok) {
-        const out: Record<string, AuctionSearchModelOption[]> = {};
-        for (const [mk, list] of Object.entries(liveMeta.modelsByMake)) {
-          out[mk] = list.map((m) => ({ name: m.name, count: m.count }));
-        }
-        return out;
-      }
-      // In live_proxy mode, compute exact counts from currently viewable liveItems while keeping model names searchable
-      const loadedCounts = new Map<string, Map<string, { name: string; count: number }>>();
-      for (const v of liveItems) {
-        const mkKey = v.make.toLowerCase();
-        let modMap = loadedCounts.get(mkKey);
-        if (!modMap) {
-          modMap = new Map();
-          loadedCounts.set(mkKey, modMap);
-        }
-        const modKey = v.model.toLowerCase();
-        const prev = modMap.get(modKey);
-        if (prev) {
-          prev.count += 1;
-        } else {
-          modMap.set(modKey, { name: v.model, count: 1 });
-        }
-      }
-
-      const out: Record<string, AuctionSearchModelOption[]> = {};
-      if (liveMeta?.ok) {
-        for (const [mk, list] of Object.entries(liveMeta.modelsByMake)) {
-          const mkLoaded = loadedCounts.get(mk.toLowerCase());
-          const seen = new Set<string>();
-          const merged: AuctionSearchModelOption[] = [];
-          for (const m of list) {
-            const mKey = m.name.toLowerCase();
-            seen.add(mKey);
-            const exactCount = mkLoaded?.get(mKey)?.count || 0;
-            merged.push({ name: m.name, count: exactCount });
-          }
-          if (mkLoaded) {
-            for (const [mKey, entry] of mkLoaded.entries()) {
-              if (!seen.has(mKey)) {
-                merged.push({ name: entry.name, count: entry.count });
-              }
-            }
-          }
-          merged.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-          out[mk] = merged;
-        }
-      }
-      // Ensure any make present in liveItems is represented even if missing from meta
-      for (const v of liveItems) {
-        const existingKey = Object.keys(out).find(
-          (k) => k.toLowerCase() === v.make.toLowerCase()
-        );
-        if (!existingKey) {
-          const mkLoaded = loadedCounts.get(v.make.toLowerCase());
-          out[v.make] = mkLoaded
-            ? Array.from(mkLoaded.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-            : [];
-        }
-      }
-      return out;
-    }
-    const map = new Map<string, Map<string, AuctionSearchModelOption>>();
-    for (const v of visibleCuratedVehicles) {
-      let mkMap = map.get(v.make);
-      if (!mkMap) {
-        mkMap = new Map<string, AuctionSearchModelOption>();
-        map.set(v.make, mkMap);
-      }
-      const prev = mkMap.get(v.model);
-      if (prev) {
-        prev.count += 1;
-      } else {
-        mkMap.set(v.model, { name: v.model, chassis: v.chassisCode, count: 1 });
-      }
-    }
-    const out: Record<string, AuctionSearchModelOption[]> = {};
-    for (const [mk, mkMap] of map.entries()) {
-      out[mk] = Array.from(mkMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-    }
-    return out;
-  }, [sourceMode, dealerSummary, isLiveAjes, liveMeta, liveItems, visibleCuratedVehicles]);
+  }, [sourceMode, dealerStockSummary, isLiveAjes, liveMeta, liveItems, visibleCuratedVehicles]);
 
   const bodyCounts = useMemo(() => {
-    if (sourceMode === 'dealer_stock' && dealerSummary) {
-      return dealerSummary.bodyCounts;
+    if (sourceMode === 'dealer_stock' && dealerStockSummary) {
+      return dealerStockSummary.bodyCounts;
     }
     const counts: Record<string, number> = {};
     for (const v of activeBaseVehicles) {
@@ -513,7 +412,7 @@ export function CatalogView({
       counts[norm] = (counts[norm] || 0) + 1;
     }
     return counts;
-  }, [sourceMode, dealerSummary, activeBaseVehicles]);
+  }, [sourceMode, dealerStockSummary, activeBaseVehicles]);
 
   const filteredVehicles = useMemo(() => {
     const minY = filters.yearMin ? Number(filters.yearMin) : 0;
@@ -612,40 +511,6 @@ export function CatalogView({
         }
       });
   }, [activeBaseVehicles, sourceMode, filters, sortBy, settings.exchangeRates.JPY]);
-
-  const totalCarsInJapan = useMemo(() => {
-    if (sourceMode === 'dealer_stock') {
-      return dealerSummary?.total ?? dealerStockCount;
-    }
-    if (sourceMode === 'curated') {
-      return visibleCuratedVehicles.length;
-    }
-    if (isLiveAjes && liveMeta?.ok && liveMeta.totalEstimatedLots > 0) {
-      return liveMeta.totalEstimatedLots;
-    }
-    return filteredVehicles.length;
-  }, [
-    sourceMode,
-    dealerSummary,
-    dealerStockCount,
-    visibleCuratedVehicles.length,
-    isLiveAjes,
-    liveMeta,
-    filteredVehicles.length,
-  ]);
-
-  const totalCounterLabel = useMemo(() => {
-    if (sourceMode === 'dealer_stock') return 'Dealer Vehicles';
-    if (sourceMode === 'curated') return 'Vehicles in Stock';
-    return isLiveAjes ? 'Active Auction Lots' : 'Live Lots Shown';
-  }, [sourceMode, isLiveAjes]);
-
-  const liveSearchMatchCount = useMemo(() => {
-    if (!isLiveAjes || filteredVehicles.length !== liveItems.length) {
-      return filteredVehicles.length;
-    }
-    return liveTotalMatches;
-  }, [isLiveAjes, filteredVehicles.length, liveItems.length, liveTotalMatches]);
 
   const activeChips = useMemo(() => {
     const chips: { label: string; clear: () => void }[] = [];
@@ -772,37 +637,35 @@ export function CatalogView({
     <div className={embedded ? 'space-y-6' : 'space-y-6 pb-16'}>
       {/* Compact Yokohama Export Hero (hidden when embedded on unified Home page) */}
       {!embedded && (
-        <section className="relative bg-slate-950 text-white overflow-hidden border-b border-slate-800">
+        <section className="relative bg-[#0B1B33] text-white overflow-hidden border-b border-slate-800">
           <div className="absolute inset-0">
             <img
               src={HERO_EXPORT_IMAGE}
               alt="AUZIO TRADERS Yokohama Ro-Ro export terminal"
-              className="w-full h-full object-cover object-center opacity-35"
+              className="w-full h-full object-cover object-center opacity-30"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/85 to-slate-950/45" />
+            <div className="absolute inset-0 bg-[#0B1B33]/80" />
           </div>
 
           <div className="relative max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-9 lg:py-11">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
               <div className="max-w-2xl space-y-3">
-                <div className="inline-flex items-center gap-2 text-xs font-mono text-red-400 tracking-wide">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-red-400 tracking-wide">
                   <span>YOKOHAMA · NAGOYA · KOBE · OSAKA</span>
-                  <span className="text-slate-600">|</span>
+                  <span className="text-slate-500">|</span>
                   <span>DIRECT JAPAN EXPORT DESK</span>
                 </div>
 
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-[1.15] text-white">
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-white">
                   Japanese Used Vehicles Sourced, Inspected &amp; Shipped CIF to Your Port.
                 </h1>
 
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-xl">
+                <p className="text-sm text-slate-300 leading-relaxed max-w-xl">
                   Transparent landed CIF pricing to{' '}
                   <span className="text-white font-semibold">
                     {activePort.name}, {activePort.country}
                   </span>{' '}
                   ({activePort.transitDaysMin}–{activePort.transitDaysMax} days est. transit).
-                  Browse AUZIO Direct Stock or search live Japanese auctions from{' '}
-                  <span className="font-mono text-red-300">auc.auziotraders.com</span>.
                 </p>
               </div>
 
@@ -814,7 +677,7 @@ export function CatalogView({
                     setLivePage(1);
                     jumpToResults();
                   }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#C8102E] rounded-lg hover:bg-[#A30D25] transition-colors cursor-pointer"
                 >
                   <Radio className="w-4 h-4" />
                   Browse Live Japanese Auctions
@@ -825,18 +688,18 @@ export function CatalogView({
                 <button
                   type="button"
                   onClick={onOpenSourcingWizard}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-200 bg-slate-900 border border-slate-700 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-white/10 border border-white/20 rounded-lg hover:bg-white/15 transition-colors cursor-pointer"
                 >
                   <Gavel className="w-4 h-4 text-red-400" />
-                  Submit Custom Sourcing Request
+                  Submit Sourcing Request
                 </button>
                 <button
                   type="button"
                   onClick={onNavigateShipping}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-slate-200 bg-slate-900 border border-slate-700 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-white/10 border border-white/20 rounded-lg hover:bg-white/15 transition-colors cursor-pointer"
                 >
                   <Ship className="w-4 h-4 text-red-400" />
-                  14-Country Tariffs
+                  Shipping Tariffs
                 </button>
               </div>
             </div>
@@ -853,13 +716,13 @@ export function CatalogView({
             <button
               type="button"
               onClick={() => setMobileSidebarOpen((p) => !p)}
-              className="w-full py-2.5 px-4 bg-white border border-[#dce6f4] rounded-xl text-xs font-bold text-[#0c0f16] flex items-center justify-between cursor-pointer shadow-2xs"
+              className="w-full py-2.5 px-4 bg-white border border-[#E5E7EB] rounded-xl text-xs font-semibold text-[#111827] flex items-center justify-between cursor-pointer"
             >
               <span className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-[#1557c0]" />
+                <Filter className="w-4 h-4 text-[#0B1B33]" />
                 Shop By Make, Price, Body Type &amp; Grade
               </span>
-              <span className="text-[#1557c0]">
+              <span className="text-[#C8102E] font-semibold">
                 {mobileSidebarOpen ? 'Hide' : 'Show'}
               </span>
             </button>
@@ -893,8 +756,8 @@ export function CatalogView({
 
           {/* Left Main Directory Column */}
           <div className="lg:col-span-9 xl:col-span-9 space-y-4 lg:order-1">
-            {/* Quick Collection Tabs + Live Auctions Tab + Shipping Origin Port Bar */}
-            <div className="bg-white border border-[#dce6f4] rounded-2xl p-4 space-y-3.5 shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)]">
+            {/* Quick Collection Tabs + Live Auctions Tab + JP Direct Dealers Tab */}
+            <div className="bg-white border border-[#E5E7EB] rounded-xl p-4 space-y-3.5 shadow-xs">
               {/* Row 1: Category Quick Tabs */}
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <button
@@ -908,24 +771,24 @@ export function CatalogView({
                       highGradeOnly: false,
                     });
                   }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                     sourceMode === 'curated' &&
                     filters.listingType === 'ALL' &&
                     !filters.todaysOfferOnly &&
                     !filters.highGradeOnly
-                      ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white border-[#090b10] shadow-xs'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0] hover:text-[#0c3c78]'
+                      ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
                   }`}
                 >
                   <span>Available Stock</span>
                   <span
-                    className={`font-mono text-[11px] px-2 py-0.5 rounded-full ${
+                    className={`tabular-nums text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                       sourceMode === 'curated' &&
                       filters.listingType === 'ALL' &&
                       !filters.todaysOfferOnly &&
                       !filters.highGradeOnly
-                        ? 'bg-[#c8102e] text-white font-extrabold'
-                        : 'bg-[#eef4fc] text-[#1e3554]'
+                        ? 'bg-[#C8102E] text-white'
+                        : 'bg-[#F7F8FA] text-[#111827]'
                     }`}
                   >
                     {visibleCuratedVehicles.length}
@@ -938,59 +801,51 @@ export function CatalogView({
                     setSourceMode('live_auctions');
                     setLivePage(1);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                     sourceMode === 'live_auctions'
-                      ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white border-[#090b10] shadow-xs'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#c8102e]'
+                      ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
                   }`}
                 >
                   {isAuthenticated ? (
-                    <Radio className="w-3.5 h-3.5 text-red-500" />
+                    <Radio className="w-3.5 h-3.5 text-[#C8102E]" />
                   ) : (
-                    <Lock className="w-3.5 h-3.5 text-red-500" />
+                    <Lock className="w-3.5 h-3.5 text-[#C8102E]" />
                   )}
                   <span>Live Auctions</span>
-                  {isAuthenticated && isLiveAjes && liveMeta?.ok && liveMeta.totalEstimatedLots > 0 && (
+                  {isAuthenticated && liveMeta?.ok && liveMeta.totalEstimatedLots > 0 && (
                     <span
-                      className={`font-mono text-[11px] px-2 py-0.5 rounded-full font-extrabold ${
+                      className={`tabular-nums text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                         sourceMode === 'live_auctions'
-                          ? 'bg-[#c8102e] text-white'
-                          : 'bg-red-50 text-[#c8102e]'
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-red-50 text-[#C8102E]'
                       }`}
                     >
                       {liveMeta.totalEstimatedLots.toLocaleString()}
                     </span>
                   )}
-                  {isAuthenticated &&
-                    !isLiveAjes &&
-                    sourceMode === 'live_auctions' &&
-                    !liveLoading && (
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded-full font-extrabold bg-[#c8102e] text-white">
-                        {filteredVehicles.length.toLocaleString()}
-                      </span>
-                    )}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSourceMode('dealer_stock')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                     sourceMode === 'dealer_stock'
-                      ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white border-[#090b10] shadow-xs'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0] hover:text-[#0c3c78]'
+                      ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
                   }`}
                 >
-                  <Building2 className="w-3.5 h-3.5" />
-                  <span>Dealer Stock</span>
-                  {dealerStockCount > 0 && (
+                  <Building2 className="w-3.5 h-3.5 text-[#C8102E]" />
+                  <span>Goo-net &amp; CarSensor</span>
+                  {carapisAvailableCount > 0 && (
                     <span
-                      className={`font-mono text-[11px] px-2 py-0.5 rounded-full font-extrabold ${
+                      className={`tabular-nums text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                         sourceMode === 'dealer_stock'
-                          ? 'bg-[#c8102e] text-white'
-                          : 'bg-[#eef4fc] text-[#1e3554]'
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-red-50 text-[#C8102E]'
                       }`}
                     >
-                      {dealerStockCount.toLocaleString()}
+                      {carapisAvailableCount.toLocaleString()}
                     </span>
                   )}
                 </button>
@@ -998,26 +853,28 @@ export function CatalogView({
                 <button
                   type="button"
                   onClick={() => setSourceMode('jp_direct_dealers')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                     sourceMode === 'jp_direct_dealers'
-                      ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-white border-[#090b10] shadow-xs'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#c8102e] hover:text-[#0c3c78]'
+                      ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
                   }`}
                 >
-                  <Globe2 className="w-3.5 h-3.5 text-[#c8102e]" />
+                  <Globe2 className="w-3.5 h-3.5 text-[#C8102E]" />
                   <span>JP Direct Dealers</span>
                   {jpDirectAvailableCount > 0 && (
                     <span
-                      className={`font-mono text-[11px] px-2 py-0.5 rounded-full font-extrabold ${
+                      className={`tabular-nums text-[11px] px-2 py-0.5 rounded-full font-semibold ${
                         sourceMode === 'jp_direct_dealers'
-                          ? 'bg-[#c8102e] text-white'
-                          : 'bg-red-50 text-[#c8102e]'
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-red-50 text-[#C8102E]'
                       }`}
                     >
                       {jpDirectAvailableCount.toLocaleString()}
                     </span>
                   )}
                 </button>
+
+                <span className="hidden sm:inline-block h-5 w-px bg-[#E5E7EB] mx-0.5" aria-hidden="true" />
 
                 <button
                   type="button"
@@ -1029,13 +886,19 @@ export function CatalogView({
                       physicalStockOnly: filters.listingType !== 'auzio_stock',
                     });
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     sourceMode === 'curated' && filters.listingType === 'auzio_stock'
-                      ? 'bg-[#0f4c3a] text-white border-[#0f4c3a]'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0]'
+                      ? 'bg-[#16A34A] text-white border-[#16A34A]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <ShieldCheck
+                    className={`w-3.5 h-3.5 ${
+                      sourceMode === 'curated' && filters.listingType === 'auzio_stock'
+                        ? 'text-white'
+                        : 'text-[#16A34A]'
+                    }`}
+                  />
                   <span>Auzio Direct Stock</span>
                 </button>
 
@@ -1049,13 +912,19 @@ export function CatalogView({
                       physicalStockOnly: false,
                     });
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     sourceMode === 'curated' && filters.todaysOfferOnly
-                      ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-red-300 border-[#090b10]'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#c8102e]'
+                      ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
                   }`}
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-red-500" />
+                  <Sparkles
+                    className={`w-3.5 h-3.5 ${
+                      sourceMode === 'curated' && filters.todaysOfferOnly
+                        ? 'text-white'
+                        : 'text-[#C8102E]'
+                    }`}
+                  />
                   <span>Today&apos;s Offers</span>
                 </button>
 
@@ -1066,65 +935,52 @@ export function CatalogView({
                       highGradeOnly: !filters.highGradeOnly,
                     })
                   }
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     filters.highGradeOnly
-                      ? 'bg-gradient-to-r from-[#090b10] to-[#1557c0] text-red-300 border-[#090b10]'
-                      : 'bg-white text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0]'
+                      ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                      : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
                   }`}
                 >
-                  <Award className="w-3.5 h-3.5 text-[#1557c0]" />
+                  <Award
+                    className={`w-3.5 h-3.5 ${
+                      filters.highGradeOnly ? 'text-red-300' : 'text-[#0B1B33]'
+                    }`}
+                  />
                   <span>Grade 4.5+</span>
                 </button>
               </div>
 
-              {/* Compact Tokyo Auction Search Dashboard inside Main Catalog Card */}
-              {sourceMode !== 'jp_direct_dealers' && (
-                <TokyoAuctionSearchPanel
-                  filters={filters}
-                  onChange={updateFilters}
-                  onReset={resetFilters}
-                  onSearch={jumpToResults}
-                  makeCounts={makeCounts}
-                  modelsByMake={searchModelsByMake}
-                  totalCarsInJapan={totalCarsInJapan}
-                  totalCounterLabel={totalCounterLabel}
-                  countsVerified={countsVerified}
-                  matchCount={
-                    sourceMode === 'dealer_stock'
-                      ? dealerFilteredCount ?? dealerStockCount
-                      : sourceMode === 'live_auctions'
-                        ? isAuthenticated && !liveLoading
-                          ? liveSearchMatchCount
-                          : undefined
-                        : filteredVehicles.length
-                  }
-                />
-              )}
-
-              {/* Live Auction Source Banner (shown only to logged-in dealers in Live Auctions mode) */}
+              {/* Live Auction Source Banner & Filter Controls (shown to logged-in dealers in Live Auctions mode) */}
               {sourceMode === 'live_auctions' && isAuthenticated && (
-                <div className="p-4 bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white rounded-xl space-y-3 text-xs border border-[#1d54a0]">
+                <div className="p-4 bg-[#0B1B33] text-white rounded-xl space-y-3 text-xs border border-slate-800">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
-                      <div className="flex items-center gap-2 font-semibold text-red-300">
+                      <div className="flex flex-wrap items-center gap-2 font-semibold text-red-300">
                         <Radio className="w-3.5 h-3.5 shrink-0" />
                         <span>
                           {liveFeedMode === 'ajes_api'
-                            ? 'Official AJES SQL Feed · auziotraders.com'
-                            : 'Live Auction Feed · auc.auziotraders.com'}{' '}
-                          ({filters.make === 'ALL' ? 'Toyota' : filters.make}
+                            ? 'Official AJES Live Feed'
+                            : liveFeedMode === 'auc_vip'
+                              ? 'AUZIO VIP Live Auction Feed'
+                              : 'AUZIO Live Auction Feed'}{' '}
+                          ({filters.make === 'ALL' ? 'All Makes' : filters.make}
                           {filters.model !== 'ALL' ? ` ${filters.model}` : ''})
                         </span>
+                        {isLiveAjes && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold uppercase tracking-wide">
+                            Full VIP Access
+                          </span>
+                        )}
                       </div>
-                      <p className="text-[11px] text-sky-100/85">
+                      <p className="text-xs text-slate-300">
                         {liveTable === 'stats'
-                          ? `Showing actual historical Japanese auction hammer prices converted at ¥${Number(settings.exchangeRates.JPY || 154).toFixed(2)}/USD into ${currency} CIF ${activePort.name} to help calibrate your Maximum Bid Ceiling.`
-                          : `On-demand live auction query converted at ¥${Number(settings.exchangeRates.JPY || 154).toFixed(2)}/USD into ${currency} landed CIF ${activePort.name}. Click any lot to fetch its full sheet & gallery by ID.`}
+                          ? `Historical Japanese auction sold prices converted at ¥${Number(settings.exchangeRates.JPY || 154).toFixed(2)}/USD into ${currency} CIF ${activePort.name}.`
+                          : `Live Japanese auction feed from auc.auziotraders.com converted at ¥${Number(settings.exchangeRates.JPY || 154).toFixed(2)}/USD into ${currency} CIF ${activePort.name}.`}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {liveSyncedAt && (
-                        <span className="text-[10px] font-mono text-sky-200/80">
+                        <span className="text-xs tabular-nums text-slate-300">
                           Synced {new Date(liveSyncedAt).toLocaleTimeString()}
                           {liveCached ? ' (Cached)' : ' (Live)'}
                         </span>
@@ -1132,7 +988,7 @@ export function CatalogView({
                       <button
                         type="button"
                         onClick={() => setLiveRefreshTick((t) => t + 1)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 cursor-pointer"
                       >
                         <RefreshCw className={`w-3 h-3 ${liveLoading ? 'animate-spin' : ''}`} />
                         Refresh
@@ -1140,22 +996,27 @@ export function CatalogView({
                     </div>
                   </div>
 
-                  {/* Table Toggle (Upcoming Live Auctions vs Sold Statistics) + Auction House Filter */}
+                  {/* Table Toggle (Upcoming Live Auctions vs Sold Statistics) with Real Upstream Totals */}
                   <div className="pt-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="inline-flex items-center bg-[#090b10]/70 border border-white/15 rounded-lg p-0.5">
+                    <div className="inline-flex flex-wrap items-center bg-black/30 border border-white/15 rounded-lg p-0.5 gap-1">
                       <button
                         type="button"
                         onClick={() => {
                           setLiveTable('main');
                           setLivePage(1);
                         }}
-                        className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                           liveTable === 'main'
-                            ? 'bg-[#c8102e] text-white font-bold'
-                            : 'text-sky-100 hover:text-white'
+                            ? 'bg-[#C8102E] text-white'
+                            : 'text-slate-300 hover:text-white'
                         }`}
                       >
-                        Upcoming Live Auctions
+                        <span>Upcoming Live Auctions</span>
+                        {liveMeta?.totalEstimatedLots ? (
+                          <span className="tabular-nums px-1.5 py-0.5 rounded bg-black/25 text-[11px] font-bold">
+                            {liveMeta.totalEstimatedLots.toLocaleString()}
+                          </span>
+                        ) : null}
                       </button>
                       <button
                         type="button"
@@ -1163,13 +1024,18 @@ export function CatalogView({
                           setLiveTable('stats');
                           setLivePage(1);
                         }}
-                        className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                           liveTable === 'stats'
-                            ? 'bg-[#c8102e] text-white font-bold'
+                            ? 'bg-[#C8102E] text-white'
                             : 'text-sky-100 hover:text-white'
                         }`}
                       >
-                        Sold Price Statistics
+                        <span>Sold Price Statistics</span>
+                        {liveMeta?.totalSoldStatsLots ? (
+                          <span className="tabular-nums px-1.5 py-0.5 rounded bg-black/25 text-[11px] font-bold">
+                            {liveMeta.totalSoldStatsLots.toLocaleString()}
+                          </span>
+                        ) : null}
                       </button>
                     </div>
 
@@ -1195,25 +1061,105 @@ export function CatalogView({
                       </div>
                     )}
                   </div>
+
+                  {/* Direct Live Make / Model / Year / Lot & Chassis Filter Row */}
+                  <div className="pt-2.5 border-t border-white/15 grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <select
+                      aria-label="Live auction make"
+                      value={filters.make}
+                      onChange={(e) => updateFilters({ make: e.target.value, model: 'ALL' })}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#090b10] text-white border border-white/20 rounded-lg focus:outline-none focus:border-red-400 cursor-pointer"
+                    >
+                      <option value="ALL">
+                        All Makes ({liveMeta?.makes?.length || 70})
+                      </option>
+                      {(liveMeta?.makes || []).map((mk) => (
+                        <option key={mk.id} value={mk.name}>
+                          {mk.name}
+                          {mk.totalLots > 0 ? ` (${mk.totalLots.toLocaleString()})` : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      aria-label="Live auction model"
+                      value={filters.model}
+                      disabled={filters.make === 'ALL'}
+                      onChange={(e) => updateFilters({ model: e.target.value })}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-[#090b10] text-white border border-white/20 rounded-lg focus:outline-none focus:border-red-400 disabled:opacity-50 cursor-pointer"
+                    >
+                      <option value="ALL">
+                        {filters.make === 'ALL' ? 'Select Make First' : 'All Models'}
+                      </option>
+                      {(liveMeta?.modelsByMake?.[filters.make] || []).map((mod) => (
+                        <option key={`${mod.makeId}-${mod.name}`} value={mod.name}>
+                          {mod.name}
+                          {mod.count > 0 ? ` (${mod.count.toLocaleString()})` : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    <input
+                      type="number"
+                      min={1985}
+                      max={2027}
+                      placeholder="Year from (e.g. 2018)"
+                      value={filters.yearMin}
+                      onChange={(e) => updateFilters({ yearMin: e.target.value })}
+                      className="px-2.5 py-1.5 text-xs bg-[#090b10] text-white placeholder:text-slate-400 border border-white/20 rounded-lg focus:outline-none focus:border-red-400"
+                    />
+
+                    <input
+                      type="text"
+                      placeholder="Lot # or Chassis (e.g. AAHH40W)"
+                      value={filters.searchQuery}
+                      onChange={(e) => updateFilters({ searchQuery: e.target.value })}
+                      className="px-2.5 py-1.5 text-xs bg-[#090b10] text-white placeholder:text-slate-400 border border-white/20 rounded-lg focus:outline-none focus:border-red-400"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="px-3 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg cursor-pointer"
+                    >
+                      Reset Filters
+                    </button>
+                  </div>
+
+                  {/* Honest VIP Unlock Notice when auc.auziotraders.com guest mode hides locked rows */}
+                  {!isLiveAjes && liveGuestLockedRows > 0 && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-100 text-[11px] leading-relaxed">
+                      <strong>Guest Preview Mode on auc.auziotraders.com:</strong>{' '}
+                      {liveRawUpstreamMatches.toLocaleString()}{' '}
+                      {liveTable === 'stats' ? 'sold records' : 'live auction vehicles'} match this
+                      search, with {filteredVehicles.length} unlocked on page {livePage} (
+                      {liveGuestLockedRows} VIP-only rows hidden by auc.auziotraders.com). To unlock
+                      100% of every page, add your <code className="px-1 bg-black/30 rounded">AUC_USERNAME</code> &amp;{' '}
+                      <code className="px-1 bg-black/30 rounded">AUC_PASSWORD</code> (your
+                      auc.auziotraders.com VIP login) or valid{' '}
+                      <code className="px-1 bg-black/30 rounded">AJES_API_CODE</code> in Server
+                      Secrets.
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Row 2 & 3: Japan Port Filter + Active Chips (hidden in Dealer Stock & JP Direct Dealers modes) */}
               {sourceMode !== 'dealer_stock' && sourceMode !== 'jp_direct_dealers' && (
                 <>
-                  <div className="pt-3 border-t border-[#ebf1fa] flex flex-wrap items-center justify-between gap-3">
+                    <div className="pt-3 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-[#4a6280] font-semibold inline-flex items-center gap-1 mr-1">
-                        <MapPin className="w-3.5 h-3.5 text-red-500" />
+                      <span className="text-[#6B7280] font-semibold inline-flex items-center gap-1 mr-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#C8102E]" />
                         Shipping from Japan port:
                       </span>
                       <button
                         type="button"
                         onClick={() => updateFilters({ originPort: 'ALL' })}
-                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
                           filters.originPort === 'ALL'
-                            ? 'bg-[#090b10] text-white border-[#090b10]'
-                            : 'bg-[#f6f9fe] text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0]'
+                            ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                            : 'bg-[#F7F8FA] text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
                         }`}
                       >
                         All Ports
@@ -1227,10 +1173,10 @@ export function CatalogView({
                               originPort: filters.originPort === port ? 'ALL' : port,
                             })
                           }
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
                             filters.originPort === port
-                              ? 'bg-[#1557c0] text-white border-[#1557c0]'
-                              : 'bg-[#f6f9fe] text-[#1e3554] border-[#dce6f4] hover:border-[#1557c0]'
+                              ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                              : 'bg-[#F7F8FA] text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
                           }`}
                         >
                           {port}
@@ -1240,12 +1186,12 @@ export function CatalogView({
 
                     {/* Sort Selector */}
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="text-[#4a6280] font-semibold">Sort By:</span>
+                      <span className="text-[#6B7280] font-semibold">Sort By:</span>
                       <select
                         aria-label="Sort vehicles"
                         value={sortBy}
                         onChange={(e) => setSortBy(e.target.value as SortKey)}
-                        className="px-3 py-1.5 text-xs font-semibold bg-[#f8fbff] border border-[#cddcf0] rounded-xl text-[#0c0f16] focus:outline-none focus:border-[#1557c0] cursor-pointer"
+                        className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E5E7EB] rounded-lg text-[#111827] focus:outline-none focus:border-[#0B1B33] cursor-pointer"
                       >
                         <option value="featured">Featured First</option>
                         <option value="fob_asc">Price: Low to High</option>
@@ -1257,36 +1203,49 @@ export function CatalogView({
                   </div>
 
                   {/* Active Filter Chips + Honest Workflow Link */}
-                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="pt-2 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-slate-600">
+                      <span className="tabular-nums text-[#6B7280]">
                         {sourceMode === 'live_auctions' ? (
-                          isLiveAjes &&
-                          filteredVehicles.length === liveItems.length &&
-                          liveTotalMatches > filteredVehicles.length ? (
+                          isLiveAjes && liveTotalMatches > 0 ? (
                             <>
-                              <strong className="text-slate-950">
+                              <strong className="text-[#111827]">
                                 {liveTotalMatches.toLocaleString()}
                               </strong>{' '}
-                              live lots (showing {filteredVehicles.length} on page {livePage}) · CIF
-                              to <strong className="text-slate-950">{activePort.name}</strong> (
+                              {liveTable === 'stats' ? 'sold records' : 'live auction lots'} (showing{' '}
+                              {filteredVehicles.length} on page {livePage.toLocaleString()} of{' '}
+                              {liveTotalPages.toLocaleString()}) · CIF to{' '}
+                              <strong className="text-[#111827]">{activePort.name}</strong> (
                               {currency})
                             </>
                           ) : (
                             <>
-                              <strong className="text-slate-950">
+                              <strong className="text-[#111827]">
                                 {filteredVehicles.length.toLocaleString()}
                               </strong>{' '}
-                              live {filteredVehicles.length === 1 ? 'lot' : 'lots'} shown · CIF to{' '}
-                              <strong className="text-slate-950">{activePort.name}</strong> (
+                              unlocked {liveTable === 'stats' ? 'sold' : 'live'}{' '}
+                              {filteredVehicles.length === 1 ? 'lot' : 'lots'} on page{' '}
+                              {livePage.toLocaleString()} of {liveTotalPages.toLocaleString()}
+                              {liveRawUpstreamMatches > filteredVehicles.length && (
+                                <>
+                                  {' '}
+                                  ·{' '}
+                                  <strong className="text-[#111827]">
+                                    {liveRawUpstreamMatches.toLocaleString()}
+                                  </strong>{' '}
+                                  total on auc.auziotraders.com
+                                </>
+                              )}{' '}
+                              · CIF to{' '}
+                              <strong className="text-[#111827]">{activePort.name}</strong> (
                               {currency})
                             </>
                           )
                         ) : (
                           <>
-                            <strong className="text-slate-950">{filteredVehicles.length}</strong>{' '}
+                            <strong className="text-[#111827]">{filteredVehicles.length}</strong>{' '}
                             matches · CIF to{' '}
-                            <strong className="text-slate-950">{activePort.name}</strong> (
+                            <strong className="text-[#111827]">{activePort.name}</strong> (
                             {currency})
                           </>
                         )}
@@ -1296,7 +1255,7 @@ export function CatalogView({
                           key={chip.label}
                           type="button"
                           onClick={chip.clear}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 text-red-950 border border-red-200 rounded text-[11px] font-semibold hover:bg-red-100 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 text-[#C8102E] border border-red-200 rounded text-xs font-medium hover:bg-red-100 cursor-pointer"
                         >
                           <span>{chip.label}</span>
                           <X className="w-3 h-3" />
@@ -1307,9 +1266,9 @@ export function CatalogView({
                     <button
                       type="button"
                       onClick={onOpenWorkflowStatus}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-[#a30d25] cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#6B7280] hover:text-[#C8102E] cursor-pointer whitespace-nowrap"
                     >
-                      <Info className="w-3.5 h-3.5 text-[#c8102e]" />
+                      <Info className="w-3.5 h-3.5 text-[#C8102E]" />
                       Auction &amp; Payment Disclosure
                     </button>
                   </div>
@@ -1320,24 +1279,8 @@ export function CatalogView({
             {/* Anchor for smooth SEARCH scroll */}
             <div id="catalog-listings-anchor" className="scroll-mt-24" />
 
-            {/* Dedicated JP Direct Dealers Storefront (Apple Auto Network + FLEX Japan) */}
-            {sourceMode === 'jp_direct_dealers' ? (
-              <JpDirectDealersStock
-                currency={currency}
-                settings={settings}
-                liveFxRates={liveFxRates}
-                jpyFxRates={jpyFxRates}
-                selectedPortId={selectedPortId}
-                canViewDealerPrices={isAuthenticated}
-                canManualSync={canImportToFirestore}
-                userProfile={userProfile}
-                externalFilters={filters}
-                resetNonce={resetNonce}
-                onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
-                onInquirySubmitted={onDealerInquirySubmitted}
-                onCountLoaded={(avail) => setJpDirectAvailableCount(avail)}
-              />
-            ) : sourceMode === 'dealer_stock' ? (
+            {/* Dedicated Goo-net & CarSensor (Carapis Multi-Dealer) Storefront */}
+            {sourceMode === 'dealer_stock' ? (
               <CarapisDealerStock
                 settings={settings}
                 liveFxRates={liveFxRates}
@@ -1351,44 +1294,67 @@ export function CatalogView({
                 onResetAllFilters={resetFilters}
                 onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
                 onInquirySubmitted={onDealerInquirySubmitted}
-                onCountLoaded={setDealerStockCount}
-                onFilteredCountChange={setDealerFilteredCount}
-                onCatalogSummary={setDealerSummary}
+                onCountLoaded={setCarapisAvailableCount}
+                onCatalogSummary={setDealerStockSummary}
+              />
+            ) : sourceMode === 'jp_direct_dealers' ? (
+              <JpDirectDealersStock
+                currency={currency}
+                settings={settings}
+                liveFxRates={liveFxRates}
+                jpyFxRates={jpyFxRates}
+                selectedPortId={selectedPortId}
+                canViewDealerPrices={isAuthenticated}
+                canManualSync={canImportToFirestore}
+                userProfile={userProfile}
+                externalFilters={filters}
+                resetNonce={resetNonce}
+                onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
+                onInquirySubmitted={onDealerInquirySubmitted}
+                onCountLoaded={setJpDirectAvailableCount}
               />
             ) : sourceMode === 'live_auctions' && !isAuthenticated ? (
-              <div className="bg-white border border-[#dce6f4] rounded-2xl p-8 sm:p-10 text-center space-y-4 shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)]">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#090b10] to-[#1557c0] text-red-300 flex items-center justify-center mx-auto shadow-sm">
+              <div className="bg-white border border-[#E5E7EB] rounded-xl p-8 sm:p-10 text-center space-y-4 shadow-xs">
+                <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mx-auto">
                   <Lock className="w-6 h-6" />
                 </div>
                 <div className="space-y-1.5 max-w-lg mx-auto">
-                  <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e]">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
                     Registered Dealers Only
                   </div>
-                  <h3 className="text-xl font-extrabold text-[#0c0f16]">
+                  <h3 className="text-lg font-bold text-[#111827]">
                     Log in as a Dealer to Access Live Japanese Auctions
                   </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  <p className="text-sm text-[#6B7280] leading-relaxed">
                     Live auction lanes (USS, TAA, CAA, HAA) and full landed pricing are restricted
-                    to logged-in dealers. Sign in to unlock live auction lots, or browse our
-                    Japanese Dealer Stock preview right now.
+                    to logged-in dealers. Sign in to unlock live auction lots, or browse Goo-net,
+                    CarSensor &amp; JP Direct Dealers right now.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => onOpenLogin?.('login')}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#090b10] to-[#1557c0] hover:opacity-95 text-white text-xs font-bold transition-opacity cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    <LogIn className="w-4 h-4 text-red-300" />
+                    <LogIn className="w-4 h-4" />
                     <span>Log in to View Live Auctions</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setSourceMode('dealer_stock')}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#f1f6fd] border border-[#dce6f4] hover:bg-[#e5effc] text-[#0c3c78] text-xs font-bold transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] hover:border-[#0B1B33] text-[#111827] text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    <Building2 className="w-4 h-4 text-[#c8102e]" />
-                    <span>Browse Dealer Stock</span>
+                    <Building2 className="w-4 h-4 text-[#C8102E]" />
+                    <span>Browse Goo-net &amp; CarSensor</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSourceMode('jp_direct_dealers')}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] hover:border-[#0B1B33] text-[#111827] text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Globe2 className="w-4 h-4 text-[#C8102E]" />
+                    <span>Browse JP Direct Dealers</span>
                   </button>
                 </div>
               </div>
@@ -1487,6 +1453,18 @@ export function CatalogView({
                       includeInsurance: true,
                     });
                     const isCompared = compareIds.includes(vehicle.id);
+                    const isSaved = savedVehicleIds.includes(vehicle.id);
+                    const isUkPort =
+                      activePort.country === 'United Kingdom' ||
+                      selectedPortId === 'southampton-uk' ||
+                      selectedPortId === 'liverpool-uk';
+                    const ukLandedEst =
+                      isUkPort && cif.rateAvailable
+                        ? calculateUkLandedEstimate({
+                            carPriceUsd: vehicle.fobPriceUsd,
+                            shippingUsd: cif.freightUsd + cif.inspectionUsd + cif.insuranceUsd,
+                          })
+                        : null;
                     const listingKey = vehicle.listingType || 'auzio_stock';
                     const listingMeta = EN_COPY.listingTypes[listingKey];
                     const isAuction = listingKey === 'auction_listing';
@@ -1504,10 +1482,10 @@ export function CatalogView({
                     return (
                       <article
                         key={vehicle.id}
-                        className="bg-white border border-[#dce6f4] rounded-2xl overflow-hidden flex flex-col hover:border-[#9dc0ef] hover:shadow-[0_12px_28px_-10px_rgba(12,42,94,0.16)] transition-all"
+                        className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden flex flex-col hover:border-[#0B1B33]/40 hover:shadow-md transition-all"
                       >
                         {/* Photo Header */}
-                        <div className="relative aspect-[4/3] bg-[#e9f1fb] overflow-hidden">
+                        <div className="relative aspect-[4/3] bg-[#F7F8FA] overflow-hidden">
                           <button
                             type="button"
                             onClick={() => onSelectVehicle(vehicle)}
@@ -1520,19 +1498,19 @@ export function CatalogView({
                             />
                           </button>
 
-                          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#0b2347]/92 text-red-300 font-mono text-[11px] font-bold rounded-lg backdrop-blur-xs">
+                          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#0B1B33]/90 text-white tabular-nums text-xs font-semibold rounded-md">
                             {isLiveFeed
                               ? `LOT #${vehicle.auctionSourceMeta?.lotNumber}`
                               : vehicle.stockCode}
                           </div>
 
-                          <div className="absolute top-2.5 right-2.5 px-2.5 py-0.5 bg-white/95 text-[#0c0f16] font-mono text-[11px] font-bold rounded-lg border border-[#dce6f4] shadow-2xs">
+                          <div className="absolute top-2.5 right-2.5 px-2.5 py-0.5 bg-white/95 text-[#111827] tabular-nums text-xs font-semibold rounded-md border border-[#E5E7EB]">
                             Grade {vehicle.auctionReport.exteriorGrade}/
                             {vehicle.auctionReport.interiorGrade}
                           </div>
 
                           {isLiveFeed && vehicle.auctionSourceMeta?.auctionDate && (
-                            <div className="absolute bottom-2.5 left-2.5 px-2 py-0.5 bg-[#0b2347]/85 text-red-300 font-mono text-[10px] font-semibold rounded-md">
+                            <div className="absolute bottom-2.5 left-2.5 px-2 py-0.5 bg-[#0B1B33]/90 text-white tabular-nums text-xs font-medium rounded-md">
                               {vehicle.auctionSourceMeta.auctionHouse} ·{' '}
                               {vehicle.auctionSourceMeta.auctionDate}
                             </div>
@@ -1540,10 +1518,10 @@ export function CatalogView({
 
                           {isLiveFeed && vehicle.auctionSourceMeta?.auctionStatus && (
                             <div
-                              className={`absolute bottom-2.5 right-2.5 px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded-md ${
+                              className={`absolute bottom-2.5 right-2.5 px-2 py-0.5 text-xs font-semibold uppercase rounded-md ${
                                 vehicle.auctionSourceMeta.auctionStatus.toLowerCase() === 'sold'
-                                  ? 'bg-emerald-700 text-white'
-                                  : 'bg-[#0b2347]/90 text-sky-100'
+                                  ? 'bg-[#16A34A] text-white'
+                                  : 'bg-[#0B1B33]/90 text-white'
                               }`}
                             >
                               {vehicle.auctionSourceMeta.auctionStatus}
@@ -1551,7 +1529,7 @@ export function CatalogView({
                           )}
 
                           {!isLiveFeed && vehicle.status !== 'available' && (
-                            <div className="absolute bottom-2.5 left-2.5 px-2 py-0.5 bg-red-700 text-white text-[11px] font-semibold uppercase tracking-wide rounded-md">
+                            <div className="absolute bottom-2.5 left-2.5 px-2 py-0.5 bg-[#C8102E] text-white text-xs font-semibold uppercase tracking-wide rounded-md">
                               {vehicle.status}
                             </div>
                           )}
@@ -1561,14 +1539,14 @@ export function CatalogView({
                         <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
                           <div className="space-y-1.5">
                             <div
-                              className={`text-[11px] font-semibold flex items-center justify-between gap-1.5 ${
+                              className={`text-xs font-semibold flex items-center justify-between gap-1.5 ${
                                 isSoldStat
-                                  ? 'text-slate-600'
+                                  ? 'text-[#6B7280]'
                                   : isAuction
-                                    ? 'text-[#c8102e]'
+                                    ? 'text-[#C8102E]'
                                     : listingKey === 'partner_stock'
-                                      ? 'text-[#164d99]'
-                                      : 'text-emerald-700'
+                                      ? 'text-[#2563EB]'
+                                      : 'text-[#16A34A]'
                               }`}
                             >
                               <span className="flex items-center gap-1.5 min-w-0">
@@ -1591,8 +1569,8 @@ export function CatalogView({
                                     href={vehicle.auctionSourceMeta.sourceUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title="View on auc.auziotraders.com"
-                                    className="text-slate-400 hover:text-[#1557c0] shrink-0"
+                                    title="View auction sheet"
+                                    className="text-[#6B7280] hover:text-[#0B1B33] shrink-0"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </a>
@@ -1603,17 +1581,17 @@ export function CatalogView({
                               <button
                                 type="button"
                                 onClick={() => onSelectVehicle(vehicle)}
-                                className="text-left text-[15px] font-extrabold text-[#0c0f16] hover:text-[#1557c0] leading-snug cursor-pointer"
+                                className="text-left text-base font-bold text-[#111827] hover:text-[#C8102E] leading-snug cursor-pointer"
                               >
                                 {vehicle.year} {vehicle.make} {vehicle.model}
                               </button>
-                              <div className="text-xs text-slate-500 truncate mt-0.5">
+                              <div className="text-xs text-[#6B7280] truncate mt-0.5">
                                 {vehicle.trim}
                                 {vehicle.chassisCode ? ` · ${vehicle.chassisCode}` : ''}
                               </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 text-[11px] text-[#354c6b] font-mono tabular-nums border-t border-[#eef3fa]">
+                            <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 text-xs text-[#6B7280] tabular-nums border-t border-[#E5E7EB]">
                               <span>
                                 {vehicle.mileageKm > 0
                                   ? `${vehicle.mileageKm.toLocaleString()} km`
@@ -1632,18 +1610,18 @@ export function CatalogView({
                           {/* Pricing Block */}
                           <div className="space-y-2">
                             {isLiveFeed && rawJpy > 0 && (
-                              <div className="flex items-baseline justify-between gap-2 text-[11px] px-1">
-                                <span className="text-[#546e91]">
+                              <div className="flex items-baseline justify-between gap-2 text-xs px-1">
+                                <span className="text-[#6B7280]">
                                   {vehicle.auctionSourceMeta?.priceBasis === 'finish'
                                     ? 'Sold Hammer'
                                     : vehicle.auctionSourceMeta?.priceBasis === 'average'
                                       ? 'Auction Avg'
                                       : 'Auction Start'}
                                 </span>
-                                <span className="font-mono font-bold text-[#c8102e] tabular-nums text-right">
+                                <span className="font-semibold text-[#C8102E] tabular-nums text-right">
                                   {formatJpyConverted(rawJpy, currency, settings.exchangeRates)}
                                   {currency !== 'JPY' && (
-                                    <span className="text-[10px] font-normal text-slate-500 ml-1">
+                                    <span className="text-xs font-normal text-[#6B7280] ml-1">
                                       (¥{rawJpy.toLocaleString()})
                                     </span>
                                   )}
@@ -1651,29 +1629,39 @@ export function CatalogView({
                               </div>
                             )}
 
-                            <div className="bg-[#f2f7fe] border border-[#dce8fa] rounded-xl px-3.5 py-2.5 space-y-1">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-bold uppercase tracking-wider text-[#546e91]">
+                            <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg px-3.5 py-2.5 space-y-1">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-semibold text-[#6B7280]">
                                   {cif.rateAvailable ? 'Est. CIF Total' : 'Ocean Shipping'}
                                 </span>
-                                <span className="text-[10px] text-[#546e91] truncate max-w-[50%]">
+                                <span className="text-xs text-[#6B7280] truncate max-w-[50%]">
                                   to {activePort.name}
                                 </span>
                               </div>
                               <div className="flex items-baseline justify-between gap-2">
                                 {cif.rateAvailable ? (
-                                  <div className="text-xl font-extrabold font-mono tabular-nums text-[#0c0f16]">
+                                  <div className="text-lg font-bold tabular-nums text-[#111827]">
                                     {fmt(cif.totalCifUsd)}
                                   </div>
                                 ) : (
-                                  <div className="text-sm font-bold text-[#0c3c78]">
+                                  <div className="text-sm font-semibold text-[#0B1B33]">
                                     Custom Quote
                                   </div>
                                 )}
-                                <span className="text-[11px] font-mono text-[#546e91] tabular-nums">
+                                <span className="text-xs text-[#6B7280] tabular-nums">
                                   {isSoldStat ? 'Ref. FOB' : `FOB ${fmt(vehicle.fobPriceUsd)}`}
                                 </span>
                               </div>
+                              {ukLandedEst && (
+                                <div className="pt-1.5 mt-1 border-t border-[#E5E7EB] flex items-baseline justify-between gap-2 text-xs">
+                                  <span className="text-[#6B7280]">
+                                    UK Landed Est. (10% duty, 20% VAT)
+                                  </span>
+                                  <span className="font-semibold text-[#0B1B33] tabular-nums shrink-0">
+                                    {fmt(ukLandedEst.totalLandedUsd)}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -1683,7 +1671,7 @@ export function CatalogView({
                               <button
                                 type="button"
                                 onClick={() => onSelectVehicle(vehicle)}
-                                className="py-2.5 px-2.5 text-xs font-bold text-[#0c3c78] bg-white border border-[#c7d9f5] hover:bg-[#edf4ff] rounded-xl transition-colors cursor-pointer"
+                                className="py-2 px-2.5 text-xs font-semibold text-[#111827] bg-white border border-[#E5E7EB] hover:border-[#0B1B33] rounded-lg transition-colors cursor-pointer"
                               >
                                 {isLiveFeed ? 'Sheet & CIF' : 'View Details'}
                               </button>
@@ -1695,7 +1683,7 @@ export function CatalogView({
                                       ? onRequestShippingQuote(vehicle)
                                       : onStartBidRequest(vehicle)
                                   }
-                                  className="py-2.5 px-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                                  className="py-2 px-2.5 text-xs font-semibold text-white bg-[#C8102E] hover:bg-[#A30D25] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   Request Quote
                                 </button>
@@ -1703,7 +1691,7 @@ export function CatalogView({
                                 <button
                                   type="button"
                                   onClick={() => onStartBidRequest(vehicle)}
-                                  className="py-2.5 px-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                                  className="py-2 px-2.5 text-xs font-semibold text-white bg-[#C8102E] hover:bg-[#A30D25] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   Bid / Quote
                                 </button>
@@ -1711,7 +1699,7 @@ export function CatalogView({
                                 <button
                                   type="button"
                                   onClick={() => onOpenProforma({ vehicle, cif })}
-                                  className="inline-flex items-center justify-center gap-1 py-2.5 px-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs transition-all cursor-pointer whitespace-nowrap"
+                                  className="inline-flex items-center justify-center gap-1 py-2 px-2.5 text-xs font-semibold text-white bg-[#C8102E] hover:bg-[#A30D25] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   <FileText className="w-3.5 h-3.5" />
                                   Proforma P/I
@@ -1723,20 +1711,35 @@ export function CatalogView({
                               <button
                                 type="button"
                                 onClick={() => onToggleCompare(vehicle.id)}
-                                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold rounded-xl border transition-colors cursor-pointer ${
+                                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                                   isCompared
-                                    ? 'bg-[#e8f1fd] text-[#0c3c78] border-[#b7d1f6]'
-                                    : 'bg-[#f8fbff] text-[#4a6280] border-[#e2ecf8] hover:bg-[#edf4ff] hover:text-[#0c3c78]'
+                                    ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                                    : 'bg-[#F7F8FA] text-[#6B7280] border-[#E5E7EB] hover:border-[#0B1B33] hover:text-[#111827]'
                                 }`}
                               >
                                 <GitCompare className="w-3.5 h-3.5" />
                                 {isCompared ? 'In Compare' : '+ Compare'}
                               </button>
+                              {onToggleSavedVehicle && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleSavedVehicle(vehicle.id)}
+                                  aria-label={isSaved ? 'Remove from saved cars' : 'Save vehicle'}
+                                  className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                                    isSaved
+                                      ? 'bg-red-50 text-[#C8102E] border-red-200'
+                                      : 'bg-[#F7F8FA] text-[#6B7280] border-[#E5E7EB] hover:border-[#C8102E] hover:text-[#C8102E]'
+                                  }`}
+                                >
+                                  <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-[#C8102E]' : ''}`} />
+                                  <span>{isSaved ? 'Saved' : 'Save'}</span>
+                                </button>
+                              )}
                               {canImportToFirestore && isLiveFeed && (
                                 <button
                                   type="button"
                                   onClick={() => onImportLiveLot(vehicle)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-white bg-[#090b10] hover:bg-[#13458c] rounded-xl cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0B1B33] hover:bg-slate-800 rounded-lg cursor-pointer"
                                 >
                                   <Download className="w-3 h-3 text-red-300" />
                                   Import
@@ -1750,15 +1753,32 @@ export function CatalogView({
                   })}
                 </div>
 
-                {/* Live Auctions Pagination Bar */}
+                {/* Live Auctions Full Multi-Page Pagination Bar */}
                 {sourceMode === 'live_auctions' && liveTotalPages > 1 && (
-                  <div className="bg-white border border-[#dce6f4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs shadow-2xs">
-                    <span className="font-mono text-[#4a6280]">
-                      Page <strong className="text-[#0c0f16]">{livePage}</strong> of{' '}
-                      <strong className="text-[#0c0f16]">{liveTotalPages.toLocaleString()}</strong>{' '}
-                      ({liveTotalMatches.toLocaleString()} live lots)
+                  <div className="bg-white border border-[#E5E7EB] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="tabular-nums text-[#6B7280]">
+                      Page <strong className="text-[#111827]">{livePage.toLocaleString()}</strong>{' '}
+                      of{' '}
+                      <strong className="text-[#111827]">{liveTotalPages.toLocaleString()}</strong>{' '}
+                      (
+                      {(isLiveAjes
+                        ? liveTotalMatches
+                        : liveRawUpstreamMatches || liveTotalMatches
+                      ).toLocaleString()}{' '}
+                      {liveTable === 'stats' ? 'sold auction records' : 'live auction lots'})
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={livePage <= 1 || liveLoading}
+                        onClick={() => {
+                          setLivePage(1);
+                          jumpToResults();
+                        }}
+                        className="px-2.5 py-1.5 font-semibold text-[#111827] bg-white border border-[#E5E7EB] hover:border-[#0B1B33] disabled:opacity-40 rounded-lg cursor-pointer"
+                      >
+                        First
+                      </button>
                       <button
                         type="button"
                         disabled={livePage <= 1 || liveLoading}
@@ -1766,11 +1786,41 @@ export function CatalogView({
                           setLivePage((p) => Math.max(1, p - 1));
                           jumpToResults();
                         }}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 font-bold text-[#0c3c78] bg-[#f1f6fd] border border-[#dce6f4] hover:bg-[#e5effc] disabled:opacity-40 rounded-xl cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-[#111827] bg-white border border-[#E5E7EB] hover:border-[#0B1B33] disabled:opacity-40 rounded-lg cursor-pointer"
                       >
                         <ChevronLeft className="w-3.5 h-3.5" />
                         Prev
                       </button>
+                      <form
+                        className="inline-flex items-center gap-1"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const target = Number.parseInt(pageJumpInput, 10);
+                          if (Number.isFinite(target) && target >= 1 && target <= liveTotalPages) {
+                            setLivePage(target);
+                            setPageJumpInput('');
+                            jumpToResults();
+                          }
+                        }}
+                      >
+                        <input
+                          type="number"
+                          min={1}
+                          max={liveTotalPages}
+                          value={pageJumpInput}
+                          onChange={(e) => setPageJumpInput(e.target.value)}
+                          placeholder={`Page 1-${liveTotalPages}`}
+                          aria-label="Jump to auction page"
+                          className="w-24 px-2 py-1.5 text-xs bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg text-[#111827] focus:outline-none focus:border-[#0B1B33]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={liveLoading || !pageJumpInput.trim()}
+                          className="px-2.5 py-1.5 font-semibold text-[#111827] bg-[#F7F8FA] border border-[#E5E7EB] hover:border-[#0B1B33] disabled:opacity-40 rounded-lg cursor-pointer"
+                        >
+                          Go
+                        </button>
+                      </form>
                       <button
                         type="button"
                         disabled={livePage >= liveTotalPages || liveLoading}
@@ -1778,7 +1828,7 @@ export function CatalogView({
                           setLivePage((p) => Math.min(liveTotalPages, p + 1));
                           jumpToResults();
                         }}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 font-bold text-white bg-gradient-to-r from-[#090b10] to-[#1557c0] hover:opacity-95 disabled:opacity-40 rounded-xl cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-white bg-[#0B1B33] hover:bg-slate-800 disabled:opacity-40 rounded-lg cursor-pointer"
                       >
                         Next
                         <ChevronRight className="w-3.5 h-3.5" />

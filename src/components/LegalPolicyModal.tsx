@@ -1,47 +1,54 @@
-import { Shield, Ship, FileText, X } from 'lucide-react';
+import { FileText, Shield, Ship, X } from 'lucide-react';
+import type { CompanySettings } from '../types/portal';
 
 export type LegalPolicyType = 'privacy' | 'terms' | 'shipping';
 
 interface LegalPolicyModalProps {
   policy: LegalPolicyType;
-  contactEmail: string;
-  contactAddress: string;
+  settings: CompanySettings;
+  contactEmail?: string;
+  contactAddress?: string;
   onClose: () => void;
 }
 
 export function LegalPolicyModal({
   policy,
+  settings,
   contactEmail,
   contactAddress,
   onClose,
 }: LegalPolicyModalProps) {
+  const companyName = settings.legalName || settings.companyName || 'Auzio Traders';
+  const email = settings.supportEmail || contactEmail || '';
+  const address = settings.officeAddress || contactAddress || '';
+
   const titles: Record<LegalPolicyType, { title: string; subtitle: string }> = {
     privacy: {
-      title: 'Privacy Policy',
-      subtitle: 'How Auzio Traders handles buyer, dealer, and export documentation data.',
+      title: 'Privacy Policy (UK GDPR)',
+      subtitle: `How ${companyName} collects, stores, and protects customer and export compliance data.`,
     },
     terms: {
-      title: 'Terms and Conditions',
-      subtitle: 'Commercial export terms, auction bidding limits, and bank wire settlement rules.',
+      title: 'Terms & Conditions',
+      subtitle: 'Commercial export terms, auction bid ceiling authorization, and payment settlement.',
     },
     shipping: {
-      title: 'International Shipping Policy',
-      subtitle: 'Ro-Ro & container booking, pre-shipment inspections, and Bill of Lading dispatch.',
+      title: 'Shipping & UK Import Policy',
+      subtitle: 'Ro-Ro & container bookings from Japan to Southampton, Liverpool, and worldwide ports.',
     },
   };
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white rounded-2xl max-w-2xl w-full border border-slate-200 shadow-2xl overflow-hidden my-8">
-        <div className="bg-slate-950 text-white px-6 py-4 flex items-center justify-between gap-4">
+      <div className="bg-white rounded-xl max-w-2xl w-full border border-[#E5E7EB] shadow-2xl overflow-hidden my-8">
+        <div className="bg-[#0B1B33] text-white px-6 py-4 flex items-center justify-between gap-4 border-b-2 border-[#C8102E]">
           <div className="flex items-center gap-3">
-            {policy === 'privacy' && <Shield className="w-5 h-5 text-red-400" />}
-            {policy === 'terms' && <FileText className="w-5 h-5 text-red-400" />}
-            {policy === 'shipping' && <Ship className="w-5 h-5 text-red-400" />}
+            {policy === 'privacy' && <Shield className="w-5 h-5 text-[#C8102E]" />}
+            {policy === 'terms' && <FileText className="w-5 h-5 text-[#C8102E]" />}
+            {policy === 'shipping' && <Ship className="w-5 h-5 text-[#C8102E]" />}
             <div>
               <h2 className="text-base font-bold">{titles[policy].title}</h2>
               <p className="text-xs text-slate-300">{titles[policy].subtitle}</p>
@@ -51,38 +58,45 @@ export function LegalPolicyModal({
             type="button"
             onClick={onClose}
             aria-label="Close policy dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 max-h-[70vh] overflow-y-auto space-y-4 text-sm text-slate-600 leading-relaxed">
+        <div className="p-6 max-h-[70vh] overflow-y-auto space-y-4 text-sm text-[#6B7280] leading-relaxed">
           {policy === 'privacy' && (
             <>
               <p>
-                Auzio Traders collects only the information necessary to source vehicles, issue
-                Proforma Invoices, execute customs export filings in Japan, arrange pre-shipment
-                inspections, and dispatch original shipping documents (including Bills of Lading) to
-                your designated consignee address.
+                {companyName} processes personal and corporate data in compliance with UK GDPR and
+                applicable data protection laws strictly for sourcing vehicles, issuing quotations
+                and invoices, completing Japanese export customs declarations, and dispatching
+                original shipping documents.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">1. Data We Collect</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">1. Data We Collect</h3>
               <p>
-                Contact details (name, email, phone/WhatsApp), company/consignee details, preferred
-                destination country and port, vehicle sourcing specifications, and order history.
+                Name, business name, email address, telephone/WhatsApp number, consignee and notify
+                party details, DHL courier address, UK VAT/Company Registration numbers, KYC
+                verification documents, and transaction records.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">2. How Data Is Protected</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">2. Lawful Basis &amp; Retention</h3>
               <p>
-                Customer quotations, order messages, and export documents are stored with strict
-                role-based access controls so private trade records are visible only to the account
-                owner and authorized Auzio Traders staff. We never sell buyer records to third
-                parties.
+                We process your data to perform export contracts, satisfy anti-money-laundering /
+                KYC and customs legal obligations, and maintain statutory accounting records. Access
+                is strictly limited by role-based security rules; we never sell customer data.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">3. Privacy Inquiries</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">3. Your UK GDPR Rights</h3>
               <p>
-                For data access or deletion requests, contact our export compliance desk at{' '}
-                <strong className="text-slate-900">{contactEmail}</strong> or write to{' '}
-                {contactAddress}.
+                You may request access to, correction of, or restriction of your personal data
+                subject to statutory export/tax record retention rules.
+                {email && (
+                  <>
+                    {' '}
+                    Contact our compliance desk at{' '}
+                    <strong className="text-[#111827]">{email}</strong>
+                    {address ? ` or write to ${address}` : ''}.
+                  </>
+                )}
               </p>
             </>
           )}
@@ -90,28 +104,26 @@ export function LegalPolicyModal({
           {policy === 'terms' && (
             <>
               <p>
-                All vehicle exports arranged by Auzio Traders are governed by the written commercial
-                terms stated on your issued Proforma Invoice and approved Quotation.
+                All vehicle purchases and exports arranged by {companyName} are governed by the
+                written terms on your issued Proforma Invoice and approved Quotation.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">1. Live Auction Max Bid Ceiling</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">1. Written Max Bid Ceiling</h3>
               <p>
-                When participating in Japanese auto auctions through Auzio Traders, you authorize an
-                explicit written Max Bid Ceiling. Our Yokohama buyers will never place a bid above
-                your approved ceiling.
+                For Japanese auto auction purchases, buyers authorize a written Maximum Bid Ceiling
+                in advance. Bids are never placed above the customer&apos;s authorized ceiling.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">2. Currency &amp; Bank Wire Settlement</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">2. Exchange Rates &amp; Settlement</h3>
               <p>
-                Currency conversions displayed on the website use live market exchange rates for
-                buyer convenience. Official invoices and Bank Telegraphic Transfers (TT) are settled
-                in the invoice currency (USD) to our verified Sumitomo Mitsui Banking Corporation
-                (SMBC) corporate bank account in Japan.
+                Website currency conversions are provided as estimates using daily market rates.
+                When an official quotation or invoice is issued, the applied exchange rate is locked
+                on that document. Payments are settled exclusively to the verified corporate bank
+                account published on your official Proforma Invoice.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">3. Destination Import Compliance</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">3. UK &amp; Destination Compliance</h3>
               <p>
-                Buyers are responsible for confirming age limits, steering regulations (RHD/LHD),
-                and local customs duties in their destination country prior to purchasing. Our team
-                assists with mandatory pre-export inspections such as QISJ, JEVIC, EAA, MPI, and
-                DAFF.
+                Estimated UK landed calculations include 10% UK import duty and 20% UK VAT for
+                guidance only. Final customs duty, VAT, NOVA/IVA registration, and local port
+                clearance charges are determined by HMRC and destination port authorities.
               </p>
             </>
           )}
@@ -119,38 +131,32 @@ export function LegalPolicyModal({
           {policy === 'shipping' && (
             <>
               <p>
-                Auzio Traders exports vehicles via Roll-on/Roll-off (Ro-Ro) car carriers and
-                dedicated 20ft or 40ft containers departing from Yokohama, Nagoya, Kobe, Osaka, and
-                Hakata ports in Japan.
+                {companyName} coordinates Roll-on/Roll-off (Ro-Ro) and container shipments from
+                major Japanese export ports (Yokohama, Nagoya, Kobe, Osaka, and Hakata) to UK ports
+                including Southampton and Liverpool, as well as worldwide destinations.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">1. Published vs. Custom Shipping Quotes</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">1. Schedules &amp; Transit Times</h3>
               <p>
-                Verified destination corridors display real-time FOB-to-CIF estimates including
-                published freight and mandatory inspection fees. For global ports outside our
-                standard tariff sheet, our logistics desk provides an exact written shipping quote
-                within one business day.
+                Vessel ETD and ETA dates are carrier estimates and may change due to maritime
+                conditions, port congestion, or customs inspections.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">2. Vessel Schedules &amp; Transit Times</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">2. Document Release Policy</h3>
               <p>
-                Estimated Time of Departure (ETD) and Estimated Time of Arrival (ETA) are provided
-                by ocean carriers and remain subject to maritime weather and port congestion.
+                Original Bills of Lading and Export Certificates are released to your Customer
+                Portal and dispatched via tracked courier once full invoice balance has been
+                verified and cleared in our corporate account.
               </p>
-              <h3 className="text-slate-950 font-bold text-sm">3. Export Documentation Dispatch</h3>
+              <h3 className="text-[#111827] font-semibold text-sm">3. Marine Transit Insurance</h3>
               <p>
-                Upon vessel departure and full invoice settlement, original Bills of Lading, Export
-                Certificates, English Translations, and Inspection Certificates are dispatched via
-                tracked international courier (DHL Express) and uploaded to your buyer portal.
+                Optional marine transit coverage can be included on your Proforma Invoice prior to
+                vessel departure.
               </p>
             </>
           )}
         </div>
 
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 rounded-lg cursor-pointer"
-          >
+        <div className="px-6 py-3.5 bg-[#F7F8FA] border-t border-[#E5E7EB] flex justify-end">
+          <button type="button" onClick={onClose} className="auzio-btn-secondary">
             Close
           </button>
         </div>

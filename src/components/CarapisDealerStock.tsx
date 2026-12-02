@@ -24,7 +24,7 @@ import {
   TrendingDown,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   calculateDealerGbpPrice,
   formatGbpAmount,
@@ -201,6 +201,13 @@ export function CarapisDealerStock({
     }
   }, [userProfile]);
 
+  const onCountLoadedRef = useRef(onCountLoaded);
+  const onFilteredCountChangeRef = useRef(onFilteredCountChange);
+  const onCatalogSummaryRef = useRef(onCatalogSummary);
+  onCountLoadedRef.current = onCountLoaded;
+  onFilteredCountChangeRef.current = onFilteredCountChange;
+  onCatalogSummaryRef.current = onCatalogSummary;
+
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -209,7 +216,7 @@ export function CarapisDealerStock({
       .then((res) => {
         if (controller.signal.aborted) return;
         setData(res);
-        onCountLoaded?.(res.totalCached);
+        onCountLoadedRef.current?.(res.totalCached);
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -220,7 +227,7 @@ export function CarapisDealerStock({
       });
 
     return () => controller.abort();
-  }, [onCountLoaded]);
+  }, []);
 
   const listings = useMemo(() => data?.listings || [], [data]);
   const availableSources = useMemo<CarapisSourceMeta[]>(
@@ -279,7 +286,7 @@ export function CarapisDealerStock({
   }, [listings, localFilters.regionTab, localFilters.source]);
 
   useEffect(() => {
-    if (!data || !onCatalogSummary) return;
+    if (!data || !onCatalogSummaryRef.current) return;
     const makeCounts: Record<string, number> = {};
     const bodyCounts: Record<string, number> = {};
     const modelMap = new Map<string, Map<string, number>>();
@@ -300,13 +307,13 @@ export function CarapisDealerStock({
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([name, count]) => ({ name, count }));
     }
-    onCatalogSummary({
+    onCatalogSummaryRef.current({
       total: sourceScopedListings.length,
       makeCounts,
       bodyCounts,
       modelsByMake,
     });
-  }, [data, sourceScopedListings, onCatalogSummary]);
+  }, [data, sourceScopedListings]);
 
   // Filter strictly in-memory against cached listings (zero API requests) using unified filter state
   const filteredListings = useMemo(() => {
@@ -382,8 +389,8 @@ export function CarapisDealerStock({
   }, [pricedListings, localFilters, externalFilters, effectiveUsdRates.JPY]);
 
   useEffect(() => {
-    onFilteredCountChange?.(filteredListings.length);
-  }, [filteredListings.length, onFilteredCountChange]);
+    onFilteredCountChangeRef.current?.(filteredListings.length);
+  }, [filteredListings.length]);
 
   const sortedListings = useMemo(() => {
     if (sortBy === 'newest') return filteredListings;
@@ -752,7 +759,7 @@ export function CarapisDealerStock({
             }`}
           >
             All Sources{' '}
-            <span className={`font-mono text-[11px] ${localFilters.source === 'ALL' ? 'text-red-300' : 'text-slate-500'}`}>
+            <span className={`tabular-nums text-[11px] ${localFilters.source === 'ALL' ? 'text-red-300' : 'text-slate-500'}`}>
               (
               {(localFilters.regionTab === 'JAPAN'
                 ? japanCachedTotal
@@ -781,7 +788,7 @@ export function CarapisDealerStock({
               {!src.isJapan && (
                 <span className="text-[10px] font-normal opacity-75 ml-1">· {src.country}</span>
               )}{' '}
-              <span className={`font-mono text-[11px] ${localFilters.source === src.slug ? 'text-red-300' : 'opacity-75'}`}>
+              <span className={`tabular-nums text-[11px] ${localFilters.source === src.slug ? 'text-red-300' : 'opacity-75'}`}>
                 ({src.cachedCount.toLocaleString()})
               </span>
             </button>
@@ -1013,7 +1020,7 @@ export function CarapisDealerStock({
                     </button>
 
                     {car.photos.length > 1 && (
-                      <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 bg-[#0b2347]/80 text-white font-mono text-[10px] font-semibold rounded-md">
+                      <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 bg-[#0b2347]/80 text-white tabular-nums text-[10px] font-semibold rounded-md">
                         {car.photos.length} photos
                       </div>
                     )}
@@ -1040,11 +1047,11 @@ export function CarapisDealerStock({
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-2 text-[11px] text-[#354c6b] font-medium border-t border-[#eef3fa]">
                         <span className="inline-flex items-center gap-1">
                           <Calendar className="w-3.5 h-3.5 text-[#5b7db1]" />
-                          <span className="font-mono tabular-nums">{car.year}</span>
+                          <span className="tabular-nums">{car.year}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <Gauge className="w-3.5 h-3.5 text-[#5b7db1]" />
-                          <span className="font-mono tabular-nums">
+                          <span className="tabular-nums">
                             {car.mileageKm !== null
                               ? `${car.mileageKm.toLocaleString()} km`
                               : 'TBC'}
@@ -1078,12 +1085,12 @@ export function CarapisDealerStock({
                               <Info className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <div className="text-[22px] leading-tight font-extrabold font-mono tabular-nums text-[#0c0f16] mt-0.5">
+                          <div className="text-[22px] leading-tight font-extrabold tabular-nums text-[#0c0f16] mt-0.5">
                             {pricing.rateAvailable
                               ? formatGbpAmount(pricing.finalGbp)
                               : 'FX Loading...'}
                           </div>
-                          <div className="text-[11px] font-mono text-[#546e91] tabular-nums mt-0.5">
+                          <div className="text-[11px] tabular-nums text-[#546e91] tabular-nums mt-0.5">
                             Original dealer price: {formatOriginalVehiclePrice(car)}
                           </div>
                           <div className="text-[10px] text-slate-500 mt-1">
@@ -1137,7 +1144,7 @@ export function CarapisDealerStock({
           {/* Pagination */}
           {totalPages > 1 && (
             <div className="bg-white border border-[#dce6f4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs shadow-2xs">
-              <span className="font-mono text-[#4a6280]">
+              <span className="tabular-nums text-[#4a6280]">
                 Page <strong className="text-[#0c0f16]">{safePage}</strong> of{' '}
                 <strong className="text-[#0c0f16]">{totalPages}</strong> (
                 {sortedListings.length.toLocaleString()} vehicles)
@@ -1237,7 +1244,7 @@ export function CarapisDealerStock({
                           >
                             <ChevronRight className="w-5 h-5" />
                           </button>
-                          <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded bg-slate-950/80 text-white font-mono text-xs">
+                          <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded bg-slate-950/80 text-white tabular-nums text-xs">
                             {activePhotoIdx + 1} / {detailCar.photos.length}
                           </div>
                         </>
@@ -1285,12 +1292,12 @@ export function CarapisDealerStock({
                       <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         Estimated All-In UK Landed Price
                       </div>
-                      <div className="text-3xl font-extrabold font-mono tabular-nums text-slate-950 mt-0.5">
+                      <div className="text-3xl font-extrabold tabular-nums text-slate-950 mt-0.5">
                         {detailPricing.rateAvailable
                           ? formatGbpAmount(detailPricing.finalGbp)
                           : 'FX Loading...'}
                       </div>
-                      <div className="text-xs font-mono text-slate-600 mt-0.5">
+                      <div className="text-xs tabular-nums text-slate-600 mt-0.5">
                         Original dealer vehicle price: {formatOriginalVehiclePrice(detailCar)}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-1">
@@ -1452,7 +1459,7 @@ export function CarapisDealerStock({
                             className="bg-white border border-slate-200 rounded-lg px-2.5 py-2"
                           >
                             <div className="text-[10px] text-slate-500">{entry.date}</div>
-                            <div className="font-mono font-bold text-slate-950">
+                            <div className="tabular-nums font-bold text-slate-950">
                               {formatJpyAmount(entry.priceJpy)}
                             </div>
                           </div>
@@ -1511,7 +1518,7 @@ export function CarapisDealerStock({
                     Yokohama sourcing desk.
                   </p>
                 </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 font-mono text-xs">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 tabular-nums text-xs">
                   Tracking Reference:{' '}
                   <strong className="text-slate-950">{inqSuccess.trackingCode}</strong>
                 </div>
@@ -1537,13 +1544,13 @@ export function CarapisDealerStock({
                   </div>
                   {canViewDealerPrices && (
                     <div className="text-right shrink-0">
-                      <div className="font-mono font-extrabold text-slate-950">
+                      <div className="tabular-nums font-extrabold text-slate-950">
                         {formatGbpAmount(
                           calculateDealerGbpPrice(inquiryCar.priceJpy, effectiveUsdRates, jpyFxRates)
                             .finalGbp
                         )}
                       </div>
-                      <div className="font-mono text-[10px] text-slate-500">
+                      <div className="tabular-nums text-[10px] text-slate-500">
                         {formatOriginalVehiclePrice(inquiryCar)}
                       </div>
                     </div>

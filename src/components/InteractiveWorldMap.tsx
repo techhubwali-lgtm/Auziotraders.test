@@ -334,7 +334,7 @@ function PortMarker({
             }}
           />
           <span
-            className={`mt-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold whitespace-nowrap shadow-md border ${
+            className={`mt-1 px-1.5 py-0.5 rounded text-[10px] tabular-nums font-bold whitespace-nowrap shadow-md border ${
               isSelected
                 ? 'bg-[#c8102e] text-white border-red-200'
                 : 'bg-slate-950/85 text-slate-100 border-white/20'
@@ -349,7 +349,7 @@ function PortMarker({
         <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onCloseInfo}>
           <div className="text-xs text-slate-900 space-y-1.5 p-0.5 min-w-[200px]">
             <div className="font-bold text-sm text-slate-950">{node.label}</div>
-            <div className="font-mono text-[11px] text-red-800 font-semibold">
+            <div className="tabular-nums text-[11px] text-red-800 font-semibold">
               UN/LOCODE: {node.unLocode}
             </div>
             <div className="text-[11px] text-slate-700">
@@ -407,7 +407,7 @@ export function InteractiveWorldMap({
           <span className="text-slate-600" aria-hidden="true">
             ·
           </span>
-          <span className="font-mono">{activeNode.unLocode}</span>
+          <span className="tabular-nums">{activeNode.unLocode}</span>
           <span className="text-slate-600" aria-hidden="true">
             ·
           </span>
@@ -423,7 +423,7 @@ export function InteractiveWorldMap({
               <Layers className="w-8 h-8 text-red-400 mx-auto" />
               <div className="text-sm font-bold">Google Maps API Key Required</div>
               <p className="text-xs text-slate-300">
-                Configure <span className="font-mono text-red-300">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
+                Configure <span className="tabular-nums text-red-300">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
                 to display the live Google Satellite shipping network map.
               </p>
             </div>
@@ -468,7 +468,7 @@ export function InteractiveWorldMap({
                         '0 0 0 6px rgba(245,158,11,0.4), 0 2px 10px rgba(0,0,0,0.65)',
                     }}
                   />
-                  <span className="mt-1 px-2 py-0.5 rounded bg-[#c8102e] text-white text-[10px] font-mono font-extrabold whitespace-nowrap shadow-md">
+                  <span className="mt-1 px-2 py-0.5 rounded bg-[#c8102e] text-white text-[10px] tabular-nums font-extrabold whitespace-nowrap shadow-md">
                     JAPAN (JPYOK)
                   </span>
                 </div>
@@ -542,7 +542,7 @@ export function InteractiveWorldMap({
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 onClick={() => handleSelectPortNode(node)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-md text-[11px] tabular-nums font-semibold border transition-colors cursor-pointer ${
                   isSelected
                     ? 'bg-[#c8102e] text-white border-red-300'
                     : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-[#c8102e]/60 hover:text-white'

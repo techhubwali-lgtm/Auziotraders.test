@@ -93,7 +93,7 @@ export function ComparisonModal({
                     </div>
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-mono text-[11px] text-slate-500">
+                        <div className="tabular-nums text-[11px] text-slate-500">
                           {vehicle.stockCode}
                         </div>
                         <div className="text-sm font-bold text-slate-950">
@@ -128,7 +128,7 @@ export function ComparisonModal({
                 {items.map(({ vehicle }) => (
                   <td
                     key={vehicle.id}
-                    className="px-3 py-2.5 font-mono font-semibold text-slate-950 tabular-nums"
+                    className="px-3 py-2.5 tabular-nums font-semibold text-slate-950 tabular-nums"
                   >
                     {fmt(vehicle.fobPriceUsd)}
                   </td>
@@ -139,7 +139,7 @@ export function ComparisonModal({
                 {items.map(({ vehicle, cif }) => (
                   <td
                     key={vehicle.id}
-                    className="px-3 py-2.5 font-mono text-sm font-bold text-red-900 tabular-nums"
+                    className="px-3 py-2.5 tabular-nums text-sm font-bold text-red-900 tabular-nums"
                   >
                     {fmt(cif.totalCifUsd)}
                   </td>
@@ -148,7 +148,7 @@ export function ComparisonModal({
               <tr>
                 <td className="py-2.5 pr-4 font-medium text-slate-500">Auction Grade</td>
                 {items.map(({ vehicle }) => (
-                  <td key={vehicle.id} className="px-3 py-2.5 font-mono text-slate-900">
+                  <td key={vehicle.id} className="px-3 py-2.5 tabular-nums text-slate-900">
                     Ext {vehicle.auctionReport.exteriorGrade} / Int {vehicle.auctionReport.interiorGrade}
                   </td>
                 ))}
@@ -156,7 +156,7 @@ export function ComparisonModal({
               <tr>
                 <td className="py-2.5 pr-4 font-medium text-slate-500">Mileage</td>
                 {items.map(({ vehicle }) => (
-                  <td key={vehicle.id} className="px-3 py-2.5 font-mono tabular-nums text-slate-900">
+                  <td key={vehicle.id} className="px-3 py-2.5 tabular-nums text-slate-900">
                     {vehicle.mileageKm.toLocaleString()} km
                   </td>
                 ))}
@@ -164,7 +164,7 @@ export function ComparisonModal({
               <tr>
                 <td className="py-2.5 pr-4 font-medium text-slate-500">Engine / Fuel</td>
                 {items.map(({ vehicle }) => (
-                  <td key={vehicle.id} className="px-3 py-2.5 font-mono tabular-nums text-slate-900">
+                  <td key={vehicle.id} className="px-3 py-2.5 tabular-nums text-slate-900">
                     {vehicle.engineCc.toLocaleString()} cc · {vehicle.fuelType}
                   </td>
                 ))}
@@ -180,7 +180,7 @@ export function ComparisonModal({
               <tr>
                 <td className="py-2.5 pr-4 font-medium text-slate-500">Origin / Volume</td>
                 {items.map(({ vehicle }) => (
-                  <td key={vehicle.id} className="px-3 py-2.5 font-mono tabular-nums text-slate-900">
+                  <td key={vehicle.id} className="px-3 py-2.5 tabular-nums text-slate-900">
                     {vehicle.originPort} · {vehicle.volumeM3} m³
                   </td>
                 ))}

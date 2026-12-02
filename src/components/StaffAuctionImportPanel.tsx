@@ -36,9 +36,9 @@ export function StaffAuctionImportPanel({
 }: StaffAuctionImportPanelProps) {
   const [meta, setMeta] = useState<LiveAuctionMetaResponse | null>(null);
   const [table, setTable] = useState<AuctionFeedTable>('main');
-  const [make, setMake] = useState('Toyota');
+  const [make, setMake] = useState('ALL');
   const [model, setModel] = useState('ALL');
-  const [yearMin, setYearMin] = useState('2018');
+  const [yearMin, setYearMin] = useState('');
   const [lotQuery, setLotQuery] = useState('');
   const [chassisQuery, setChassisQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -68,7 +68,7 @@ export function StaffAuctionImportPanel({
     try {
       const res = await searchLiveAuctions({
         table: activeTable,
-        make,
+        make: make === 'ALL' ? undefined : make,
         model: model === 'ALL' ? undefined : model,
         yearMin: yearMin || undefined,
         lot: lotQuery.trim() || undefined,
@@ -137,11 +137,13 @@ export function StaffAuctionImportPanel({
     <div className="bg-white border border-red-300 rounded-xl overflow-hidden shadow-xs">
       <div className="px-5 py-4 bg-slate-950 text-white flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="text-[11px] font-mono text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+          <div className="text-[11px] tabular-nums text-red-400 uppercase tracking-wider flex items-center gap-1.5">
             <Gavel className="w-3.5 h-3.5" />
             {meta?.mode === 'ajes_api'
               ? 'Official AJES SQL Feed · Live Import Bridge'
-              : 'Live Auction Import Bridge · auc.auziotraders.com'}
+              : meta?.mode === 'auc_vip'
+                ? 'VIP Auction Feed · auc.auziotraders.com'
+                : 'Live Auction Import Bridge · auc.auziotraders.com'}
           </div>
           <h3 className="text-sm font-bold mt-0.5">
             Search On-Demand &amp; Import Selected Auction Lots into Firestore Inventory
@@ -174,12 +176,15 @@ export function StaffAuctionImportPanel({
               Sold Stats
             </button>
           </div>
-          <div className="text-right text-[11px] font-mono text-slate-300">
+          <div className="text-right text-[11px] tabular-nums text-slate-300">
             {meta?.ok ? (
               <span>
                 {meta.totalEstimatedLots > 0
-                  ? `${meta.totalEstimatedLots.toLocaleString()} active lots · ${meta.makes.length} makes`
+                  ? `${meta.totalEstimatedLots.toLocaleString()} live lots`
                   : `${meta.makes.length} makes indexed`}
+                {meta.totalSoldStatsLots && meta.totalSoldStatsLots > 0
+                  ? ` · ${meta.totalSoldStatsLots.toLocaleString()} sold stats`
+                  : ''}
               </span>
             ) : (
               <span>Connecting to auction feed...</span>
@@ -237,7 +242,7 @@ export function StaffAuctionImportPanel({
             value={yearMin}
             onChange={(e) => setYearMin(e.target.value)}
             placeholder="2018"
-            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+            className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-white border border-slate-300 rounded-lg"
           />
         </div>
 
@@ -248,7 +253,7 @@ export function StaffAuctionImportPanel({
             value={lotQuery}
             onChange={(e) => setLotQuery(e.target.value)}
             placeholder="e.g. 2095"
-            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+            className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-white border border-slate-300 rounded-lg"
           />
         </div>
 
@@ -259,7 +264,7 @@ export function StaffAuctionImportPanel({
             value={chassisQuery}
             onChange={(e) => setChassisQuery(e.target.value)}
             placeholder="e.g. GDJ150W"
-            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+            className="w-full px-2.5 py-1.5 text-xs tabular-nums bg-white border border-slate-300 rounded-lg"
           />
         </div>
 
@@ -280,7 +285,7 @@ export function StaffAuctionImportPanel({
       {/* Results Area */}
       <div className="p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-          <span className="font-mono">
+          <span className="tabular-nums">
             Showing <strong className="text-slate-950">{results.length}</strong>
             {totalMatches > results.length ? (
               <>
@@ -319,7 +324,7 @@ export function StaffAuctionImportPanel({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[420px] overflow-y-auto pr-1">
-            {results.slice(0, 12).map((lot) => {
+            {results.map((lot) => {
               const rawJpy =
                 lot.auctionSourceMeta?.table === 'stats'
                   ? lot.auctionSourceMeta.rawFinishPriceJpy || lot.auctionSourceMeta.rawAvgPriceJpy
@@ -339,7 +344,7 @@ export function StaffAuctionImportPanel({
                   </div>
                   <div className="min-w-0 flex-1 flex flex-col justify-between space-y-1.5">
                     <div>
-                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-red-800">
+                      <div className="flex items-center justify-between gap-1 text-[10px] tabular-nums text-red-800">
                         <span className="truncate font-semibold">
                           Lot #{lot.auctionReport.lotNumber} · {lot.auctionReport.auctionHouse}
                         </span>
@@ -350,7 +355,7 @@ export function StaffAuctionImportPanel({
                       <div className="text-xs font-bold text-slate-950 truncate mt-0.5">
                         {lot.year} {lot.make} {lot.model}
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500 truncate">
+                      <div className="text-[11px] tabular-nums text-slate-500 truncate">
                         {lot.chassisCode} ·{' '}
                         {lot.mileageKm > 0 ? `${lot.mileageKm.toLocaleString()}km · ` : ''}
                         {lot.engineCc}cc · {lot.steering}
@@ -358,7 +363,7 @@ export function StaffAuctionImportPanel({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                      <div className="text-[11px] font-mono">
+                      <div className="text-[11px] tabular-nums">
                         <div className="font-bold text-slate-950">{fmt(lot.fobPriceUsd)} FOB</div>
                         {rawJpy > 0 && (
                           <div className="text-[10px] text-slate-500">

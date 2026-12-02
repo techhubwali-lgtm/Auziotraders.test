@@ -201,7 +201,7 @@ export function ReportsTasksHubPanel({
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Export Orders Report
                 </div>
-                <div className="text-2xl font-extrabold font-mono text-slate-950 dark:text-white mt-1">
+                <div className="text-2xl font-extrabold tabular-nums text-slate-950 dark:text-white mt-1">
                   {orders.length} Orders
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -251,7 +251,7 @@ export function ReportsTasksHubPanel({
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Inventory Valuation
                 </div>
-                <div className="text-2xl font-extrabold font-mono text-slate-950 dark:text-white mt-1">
+                <div className="text-2xl font-extrabold tabular-nums text-slate-950 dark:text-white mt-1">
                   {fmt(inventoryValueUsd)}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -291,7 +291,7 @@ export function ReportsTasksHubPanel({
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Finance &amp; Ledger
                 </div>
-                <div className="text-2xl font-extrabold font-mono text-slate-950 dark:text-white mt-1">
+                <div className="text-2xl font-extrabold tabular-nums text-slate-950 dark:text-white mt-1">
                   {financeRecords.length} Entries
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
@@ -330,7 +330,7 @@ export function ReportsTasksHubPanel({
                 <div className="text-xs font-semibold uppercase tracking-wide text-red-400">
                   Full Database Backup
                 </div>
-                <div className="text-2xl font-extrabold font-mono mt-1">JSON Snapshot</div>
+                <div className="text-2xl font-extrabold tabular-nums mt-1">JSON Snapshot</div>
                 <p className="text-xs text-slate-400 mt-1">
                   Archive all active orders, stock, customers, finance records, HR, and settings.
                 </p>
@@ -374,7 +374,7 @@ export function ReportsTasksHubPanel({
                         <span className="font-semibold text-slate-800 dark:text-slate-200">
                           {row.market}
                         </span>
-                        <span className="font-mono text-slate-700 dark:text-slate-300">
+                        <span className="tabular-nums text-slate-700 dark:text-slate-300">
                           {row.count} unit{row.count === 1 ? '' : 's'} · {fmt(row.totalCifUsd)}
                         </span>
                       </div>
@@ -538,7 +538,7 @@ export function ReportsTasksHubPanel({
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                       {col.label}
                     </span>
-                    <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
+                    <span className="text-xs tabular-nums font-bold text-slate-500 dark:text-slate-400">
                       {colTasks.length}
                     </span>
                   </div>
@@ -583,7 +583,7 @@ export function ReportsTasksHubPanel({
                         )}
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 flex justify-between pt-1">
                           <span>{task.assignedToName}</span>
-                          <span className="font-mono">{task.dueDate}</span>
+                          <span className="tabular-nums">{task.dueDate}</span>
                         </div>
                         {canEdit && (
                           <select
@@ -635,7 +635,7 @@ export function ReportsTasksHubPanel({
                     <Hash className="w-3.5 h-3.5" />
                     {ch.label}
                   </span>
-                  <span className="text-xs font-mono opacity-75">{count}</span>
+                  <span className="text-xs tabular-nums opacity-75">{count}</span>
                 </button>
               );
             })}
