@@ -217,6 +217,12 @@ export function UniversalLoginModal({
         consigneeAddress: consigneeAddress.trim(),
       });
       onClose();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save your buyer profile right now. Please sign in and try again.'
+      );
     } finally {
       setSavingProfile(false);
     }

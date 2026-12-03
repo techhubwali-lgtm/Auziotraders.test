@@ -202,15 +202,6 @@ export function Footer({
               <li>
                 <button
                   type="button"
-                  onClick={() => onNavigateView('shipping')}
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
-                >
-                  Shipping &amp; Ports
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
                   onClick={() => onNavigateView('track')}
                   className="text-slate-300 hover:text-white transition-colors cursor-pointer"
                 >

@@ -447,11 +447,29 @@ export async function recordAuditLog(params: {
 // ---------------------------------------------------------------------------
 
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
+  if (!auth.currentUser) return null;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
     return snap.exists() ? (snap.data() as UserProfile) : null;
   } catch {
     return null;
+  }
+}
+
+export async function getUserProfileStrict(
+  uid: string
+): Promise<{ exists: boolean; profile: UserProfile | null; error?: unknown }> {
+  if (!auth.currentUser) {
+    return { exists: false, profile: null, error: new Error('No active sign-in session.') };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) {
+      return { exists: false, profile: null };
+    }
+    return { exists: true, profile: snap.data() as UserProfile };
+  } catch (error) {
+    return { exists: false, profile: null, error };
   }
 }
 
@@ -482,6 +500,30 @@ export async function registerCustomerProfile(input: {
   consigneeAddress: string;
 }): Promise<UserProfile> {
   const path = `users/${input.uid}`;
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== input.uid) {
+    throw new Error('Your sign-in session is no longer active. Please sign in again.');
+  }
+
+  // Ensure the Firebase Auth ID token is minted and attached before writing to Firestore
+  await currentUser.getIdToken().catch(() => undefined);
+  if (!auth.currentUser || auth.currentUser.uid !== input.uid) {
+    throw new Error('Your sign-in session ended before your profile could be saved.');
+  }
+
+  // Never overwrite an already-existing user document (preserves staff roles & suspension status)
+  try {
+    const existingSnap = await getDoc(doc(db, 'users', input.uid));
+    if (existingSnap.exists()) {
+      return existingSnap.data() as UserProfile;
+    }
+  } catch {
+    // If read failed because session signed out mid-flight, abort cleanly before setDoc
+    if (!auth.currentUser || auth.currentUser.uid !== input.uid) {
+      throw new Error('Your sign-in session ended. Please sign in again.');
+    }
+  }
+
   const chosenRole: PersistedUserRole = input.accountType === 'dealer' ? 'dealer' : 'customer';
   const payload: UserProfile = {
     uid: input.uid,

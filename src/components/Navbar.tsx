@@ -142,29 +142,10 @@ export function Navbar({
       onClick: () => onNavigateView('home'),
     },
     {
-      id: 'stock',
-      label: 'Stock',
-      active: activeView === 'catalog',
-      onClick: () => onNavigateView('home', { sourceMode: 'curated', anchor: 'vehicle-catalog' }),
-    },
-    {
-      id: 'auctions',
-      label: 'Auctions',
-      active: false,
-      onClick: () =>
-        onNavigateView('home', { sourceMode: 'live_auctions', anchor: 'vehicle-catalog' }),
-    },
-    {
-      id: 'how-it-works',
-      label: 'How It Works',
+      id: 'services',
+      label: 'Services',
       active: activeView === 'how_to_buy',
       onClick: () => onNavigateView('how_to_buy'),
-    },
-    {
-      id: 'shipping',
-      label: 'Shipping',
-      active: activeView === 'shipping',
-      onClick: () => onNavigateView('shipping'),
     },
     {
       id: 'track',

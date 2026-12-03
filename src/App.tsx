@@ -10,7 +10,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { CheckCircle2, GitCompare, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminVehicleModal } from './components/AdminVehicleModal';
 import { ComparisonModal } from './components/ComparisonModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -63,6 +63,7 @@ import {
   deleteVehicle,
   deleteVessel,
   getUserProfile,
+  getUserProfileStrict,
   placeAuctionBidWithGuard,
   postOrderMessage,
   postTeamChannelMessage,
@@ -162,7 +163,6 @@ import { CustomerPortalView, type CustomerPortalTab } from './views/CustomerPort
 import { HowToBuyView } from './views/HowToBuyView';
 import { LandingView } from './views/LandingView';
 import { OrderTrackerView } from './views/OrderTrackerView';
-import { ShippingRatesView } from './views/ShippingRatesView';
 import { StaffConsoleView } from './views/StaffConsoleView';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'techhub.wali@gmail.com';
@@ -470,6 +470,8 @@ export default function App() {
     };
   }, [settings, effectiveLiveFx]);
 
+  const authActionInFlightRef = useRef(false);
+
   // Resolve real Firebase Auth session, enforce immediate suspension & claim pending staff invitations
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -477,6 +479,10 @@ export default function App() {
       if (!user) {
         setCloudProfile(null);
         setNeedsProfileCompletion(false);
+        return;
+      }
+      // Avoid racing with an active handleEmailSignIn / handleEmailSignUp / handleUniversalGoogleSignIn call
+      if (authActionInFlightRef.current) {
         return;
       }
       const existing = await getUserProfile(user.uid);
@@ -540,7 +546,7 @@ export default function App() {
     const isBootstrapAdmin =
       firebaseUser.email === BOOTSTRAP_ADMIN_EMAIL && firebaseUser.emailVerified;
     const unsub = subscribeOwnUserProfile(firebaseUser.uid, (liveProfile) => {
-      if (!liveProfile) return;
+      if (!liveProfile || authActionInFlightRef.current) return;
       if (liveProfile.accountStatus === 'suspended' && !isBootstrapAdmin) {
         void signOut(auth);
         setCloudProfile(null);
@@ -911,10 +917,17 @@ export default function App() {
   const handleUniversalGoogleSignIn = async () => {
     setAuthError('');
     setIsSigningIn(true);
+    authActionInFlightRef.current = true;
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       const user = cred.user;
-      const profile = await getUserProfile(user.uid);
+      await user.getIdToken().catch(() => undefined);
+      const lookup = await getUserProfileStrict(user.uid);
+      if (lookup.error) {
+        setAuthError('Unable to verify your account right now. Please try signing in again.');
+        return;
+      }
+      const profile = lookup.profile;
       const isBootstrapAdmin = user.email === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified;
 
       if (profile) {
@@ -1007,6 +1020,7 @@ export default function App() {
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
     } finally {
+      authActionInFlightRef.current = false;
       setIsSigningIn(false);
     }
   };
@@ -1019,10 +1033,17 @@ export default function App() {
   }) => {
     setAuthError('');
     setIsSigningIn(true);
+    authActionInFlightRef.current = true;
     try {
       const cred = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
       await updateProfile(cred.user, { displayName: input.fullName.trim() });
+      await cred.user.getIdToken(true).catch(() => undefined);
       await sendEmailVerification(cred.user).catch(() => {});
+
+      if (!auth.currentUser || auth.currentUser.uid !== cred.user.uid) {
+        setAuthError('Your sign-in session ended during registration. Please sign in again.');
+        return;
+      }
 
       const country = getWorldCountryByCode(selectedCountryCode);
       const created = await registerCustomerProfile({
@@ -1047,6 +1068,7 @@ export default function App() {
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
     } finally {
+      authActionInFlightRef.current = false;
       setIsSigningIn(false);
     }
   };
@@ -1055,12 +1077,28 @@ export default function App() {
   const handleEmailSignIn = async (input: { email: string; password: string }) => {
     setAuthError('');
     setIsSigningIn(true);
+    authActionInFlightRef.current = true;
     try {
       const cred = await signInWithEmailAndPassword(auth, input.email.trim(), input.password);
       const user = cred.user;
-      let profile = await getUserProfile(user.uid);
+      await user.getIdToken().catch(() => undefined);
+
+      if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+        setAuthError('Your sign-in session ended unexpectedly. Please try signing in again.');
+        return;
+      }
+
+      const lookup = await getUserProfileStrict(user.uid);
+      if (lookup.error) {
+        setAuthError('Unable to load your account profile right now. Please try signing in again.');
+        return;
+      }
+      let profile = lookup.profile;
 
       if (!profile) {
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+          return;
+        }
         const country = getWorldCountryByCode(selectedCountryCode);
         profile = await registerCustomerProfile({
           uid: user.uid,
@@ -1114,6 +1152,7 @@ export default function App() {
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
     } finally {
+      authActionInFlightRef.current = false;
       setIsSigningIn(false);
     }
   };
@@ -1141,10 +1180,14 @@ export default function App() {
     phone: string;
     consigneeAddress: string;
   }) => {
-    if (!firebaseUser) return;
+    const activeAuthUser = auth.currentUser;
+    if (!firebaseUser || !activeAuthUser || activeAuthUser.uid !== firebaseUser.uid) {
+      setNeedsProfileCompletion(false);
+      throw new Error('Your sign-in session is no longer active. Please sign in again.');
+    }
     const created = await registerCustomerProfile({
-      uid: firebaseUser.uid,
-      email: firebaseUser.email || '',
+      uid: activeAuthUser.uid,
+      email: activeAuthUser.email || firebaseUser.email || '',
       ...input,
     });
     setCloudProfile(created);
@@ -1447,16 +1490,6 @@ export default function App() {
                 notify(`Inquiry logged — Reference ${res.trackingCode}`);
                 return res.trackingCode;
               }}
-            />
-          )}
-
-          {activeView === 'shipping' && (
-            <ShippingRatesView
-              currency={currency}
-              selectedPortId={selectedPortId}
-              settings={effectiveSettings}
-              onSelectPort={(pid) => handlePortChange(pid)}
-              onOpenWorkflowStatus={() => setWorkflowModalOpen(true)}
             />
           )}
 

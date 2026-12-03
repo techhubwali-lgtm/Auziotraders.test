@@ -822,7 +822,6 @@ export interface QuickSearchCriteria {
 export type AppView =
   | 'home'
   | 'catalog'
-  | 'shipping'
   | 'how_to_buy'
   | 'track'
   | 'vessel_tracking'

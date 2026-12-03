@@ -110,10 +110,10 @@ export function HowToBuyView({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-6">
           <div className="max-w-3xl space-y-3">
             <div className="text-xs font-bold uppercase tracking-[0.18em] text-red-300">
-              Our Services · How to Buy · About Auzio Traders
+              Services · How to Buy · About Auzio Traders
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-              Everything You Need to Source, Inspect &amp; Import Vehicles from Japan
+              Services
             </h1>
             <p className="text-sm sm:text-base text-sky-100/90 leading-relaxed">
               Explore our end-to-end Japanese vehicle export services, step-by-step international

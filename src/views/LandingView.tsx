@@ -729,14 +729,6 @@ export function LandingView({
                 container rates from Japan or request a custom freight quote.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateView('shipping')}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0c3c78] hover:text-[#1557c0] cursor-pointer self-start lg:self-end"
-            >
-              <span>Open Full Port &amp; CIF Calculator</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
           </div>
 
           <InteractiveWorldMap
