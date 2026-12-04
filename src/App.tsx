@@ -1544,11 +1544,14 @@ export default function App() {
           {(activeView === 'track' || activeView === 'vessel_tracking') && (
             <OrderTrackerView
               initialCode={trackerInitialCode}
+              defaultTab={activeView === 'vessel_tracking' ? 'vessel' : 'order'}
+              isAuthenticated={isAuthenticated}
               settings={effectiveSettings}
               vessels={mergedVessels}
               liveAisPositions={sanitizedLiveAisPositions}
               aisStatus={aisStatus}
               orders={orders}
+              documents={documents}
               canRegisterVessels={canPersistVessels}
               onQuickRegisterVessel={async (v) => {
                 const { id: _ignore, createdAt: _c, updatedAt: _u, ...payload } = v;

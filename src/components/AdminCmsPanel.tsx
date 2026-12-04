@@ -2,6 +2,7 @@ import {
   CheckCircle2,
   Eye,
   History,
+  Landmark,
   Pencil,
   Plus,
   RotateCcw,
@@ -36,6 +37,7 @@ interface AdminCmsPanelProps {
   currentUser?: UserProfile | null;
   currentRole?: UserRole;
   onSaveLandingContent: (next: LandingPageContent) => Promise<void>;
+  onSaveCompanySettings?: (next: CompanySettings) => Promise<void>;
   onSaveTestimonial: (
     input: Omit<CustomerTestimonial, 'id' | 'createdAt' | 'updatedAt'>,
     existingId?: string
@@ -43,6 +45,51 @@ interface AdminCmsPanelProps {
   onDeleteTestimonial: (id: string) => Promise<void>;
   onOpenSettings?: () => void;
   onToast?: (msg: string) => void;
+}
+
+const DEFAULT_CMS_REMITTANCE_BANK = {
+  bankName: 'Sumitomo Mitsui Banking Corporation (SMBC)',
+  bankBranch: 'Yokohama Corporate Branch',
+  accountName: 'AUZIO TRADERS CO., LTD.',
+  accountNumber: '742-0918452',
+  swiftCode: 'SMBCJPJT',
+  bankAddress: '1-1-2 Marunouchi, Chiyoda-ku, Tokyo 100-0005, Japan',
+};
+
+function resolveInitialRemittanceBank(
+  landingContent: LandingPageContent,
+  companySettings?: CompanySettings
+) {
+  const cms = landingContent.remittanceBank;
+  return {
+    bankName:
+      companySettings?.bankName?.trim() ||
+      cms?.bankName?.trim() ||
+      DEFAULT_CMS_REMITTANCE_BANK.bankName,
+    bankBranch:
+      companySettings?.bankBranch?.trim() ||
+      cms?.bankBranch?.trim() ||
+      DEFAULT_CMS_REMITTANCE_BANK.bankBranch,
+    accountName:
+      companySettings?.accountName?.trim() ||
+      cms?.accountName?.trim() ||
+      DEFAULT_CMS_REMITTANCE_BANK.accountName,
+    accountNumber:
+      (companySettings?.accountNumber?.trim() &&
+      companySettings.accountNumber.trim() !== '0000-0000000'
+        ? companySettings.accountNumber.trim()
+        : '') ||
+      cms?.accountNumber?.trim() ||
+      DEFAULT_CMS_REMITTANCE_BANK.accountNumber,
+    swiftCode:
+      companySettings?.swiftCode?.trim() ||
+      cms?.swiftCode?.trim() ||
+      DEFAULT_CMS_REMITTANCE_BANK.swiftCode,
+    bankAddress:
+      companySettings?.bankAddress?.trim() ||
+      cms?.bankAddress?.trim() ||
+      DEFAULT_CMS_REMITTANCE_BANK.bankAddress,
+  };
 }
 
 export function AdminCmsPanel({
@@ -53,12 +100,16 @@ export function AdminCmsPanel({
   currentUser = null,
   currentRole = 'marketing',
   onSaveLandingContent,
+  onSaveCompanySettings,
   onSaveTestimonial,
   onDeleteTestimonial,
   onOpenSettings,
   onToast,
 }: AdminCmsPanelProps) {
-  const [draft, setDraft] = useState<LandingPageContent>(landingContent);
+  const [draft, setDraft] = useState<LandingPageContent>(() => ({
+    ...landingContent,
+    remittanceBank: resolveInitialRemittanceBank(landingContent, companySettings),
+  }));
   const [savingCms, setSavingCms] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -84,23 +135,49 @@ export function AdminCmsPanel({
   const [newFaqA, setNewFaqA] = useState('');
 
   useEffect(() => {
-    setDraft(landingContent);
-  }, [landingContent]);
+    setDraft({
+      ...landingContent,
+      remittanceBank: resolveInitialRemittanceBank(landingContent, companySettings),
+    });
+  }, [landingContent, companySettings]);
 
   const handlePublishCms = async (e: React.FormEvent) => {
     e.preventDefault();
     setCmsError('');
     setSavingCms(true);
     try {
+      const bankPayload = draft.remittanceBank || resolveInitialRemittanceBank(draft, companySettings);
+      const nextContent: LandingPageContent = {
+        ...draft,
+        remittanceBank: {
+          bankName: bankPayload.bankName.trim(),
+          bankBranch: bankPayload.bankBranch.trim(),
+          accountName: bankPayload.accountName.trim(),
+          accountNumber: bankPayload.accountNumber.trim(),
+          swiftCode: bankPayload.swiftCode.trim().toUpperCase(),
+          bankAddress: bankPayload.bankAddress.trim(),
+        },
+      };
       await saveCmsVersionAndOptionalPublish({
-        content: draft,
+        content: nextContent,
         publish: true,
         summary: 'Published live website content',
         existingVersions: cmsVersions,
         actorName: currentUser?.displayName || 'Marketing',
         actorRole: currentRole,
       });
-      onToast?.('Website changes published live and saved to version history.');
+      if (isSuperAdmin && companySettings && onSaveCompanySettings && nextContent.remittanceBank) {
+        await onSaveCompanySettings({
+          ...companySettings,
+          bankName: nextContent.remittanceBank.bankName,
+          bankBranch: nextContent.remittanceBank.bankBranch,
+          accountName: nextContent.remittanceBank.accountName,
+          accountNumber: nextContent.remittanceBank.accountNumber,
+          swiftCode: nextContent.remittanceBank.swiftCode,
+          bankAddress: nextContent.remittanceBank.bankAddress,
+        });
+      }
+      onToast?.('Website changes & remittance bank details published live.');
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Failed to publish website content. Please try again.';
@@ -448,6 +525,74 @@ export function AdminCmsPanel({
               ))}
             </div>
           </div>
+        </div>
+
+        {/* Official Remittance Bank (Synced with Services Page & Company Settings) */}
+        <div className="space-y-3 border-t border-[#E5E7EB] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-[#C8102E]" />
+              <h3 className="text-[16px] font-semibold text-[#111827]">
+                Official Remittance Bank (Services Page &amp; Proforma Invoices)
+              </h3>
+            </div>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-[12px] font-semibold text-[#C8102E] hover:underline cursor-pointer"
+              >
+                Open Full Banking Settings →
+              </button>
+            )}
+          </div>
+          <p className="text-[12px] text-[#6B7280]">
+            Displayed on the Services page Official Remittance Bank (Bank TT Only) card and synced
+            with Company Settings when published by the Super Admin.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {(
+              [
+                ['bankName', 'Bank Name', 'Sumitomo Mitsui Banking Corporation (SMBC)'],
+                ['bankBranch', 'Branch', 'Yokohama Corporate Branch'],
+                ['accountName', 'Beneficiary', 'AUZIO TRADERS CO., LTD.'],
+                ['accountNumber', 'Account No.', '742-0918452'],
+                ['swiftCode', 'SWIFT / BIC', 'SMBCJPJT'],
+                ['bankAddress', 'Bank Address', '1-1-2 Marunouchi, Chiyoda-ku, Tokyo 100-0005, Japan'],
+              ] as const
+            ).map(([field, label, placeholder]) => (
+              <div key={field}>
+                <label className="block text-[12px] font-semibold text-[#6B7280] mb-1">
+                  {label}
+                </label>
+                <input
+                  type="text"
+                  disabled={!isSuperAdmin}
+                  value={draft.remittanceBank?.[field] ?? ''}
+                  onChange={(e) => {
+                    const current =
+                      draft.remittanceBank ||
+                      resolveInitialRemittanceBank(draft, companySettings);
+                    setDraft({
+                      ...draft,
+                      remittanceBank: {
+                        ...current,
+                        [field]:
+                          field === 'swiftCode' ? e.target.value.toUpperCase() : e.target.value,
+                      },
+                    });
+                  }}
+                  placeholder={placeholder}
+                  className="auzio-input w-full disabled:bg-[#F3F4F6] disabled:text-[#6B7280]"
+                />
+              </div>
+            ))}
+          </div>
+          {!isSuperAdmin && (
+            <p className="text-[12px] text-[#6B7280]">
+              Only the Super Admin can modify corporate Bank TT wire details.
+            </p>
+          )}
         </div>
 
         {/* FAQ Manager */}

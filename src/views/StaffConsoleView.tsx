@@ -2872,6 +2872,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               currentUser={staffProfile}
               currentRole={role}
               onSaveLandingContent={onSaveLandingContent}
+              onSaveCompanySettings={onSaveSettings}
               onSaveTestimonial={onSaveTestimonial}
               onDeleteTestimonial={onDeleteTestimonial}
               onOpenSettings={can('settings', 'view') ? () => setActiveSection('settings') : undefined}

@@ -774,7 +774,25 @@ export interface LandingServiceItem {
   description: string;
   ctaLabel: string;
   ctaTarget: 'catalog' | 'live_auctions' | 'sourcing' | 'shipping' | 'contact' | 'how_to_buy';
-  imageKey: 'auction' | 'inspection' | 'shipping' | 'yard';
+  imageKey:
+    | 'export'
+    | 'auction'
+    | 'sourcing'
+    | 'purchasing'
+    | 'inspection'
+    | 'shipping'
+    | 'documentation'
+    | 'wholesale'
+    | 'yard';
+}
+
+export interface RemittanceBankInfo {
+  bankName: string;
+  bankBranch: string;
+  accountName: string;
+  accountNumber: string;
+  swiftCode: string;
+  bankAddress: string;
 }
 
 export interface FaqItem {
@@ -813,6 +831,7 @@ export interface LandingPageContent {
   aboutMission: string;
   aboutTransparency: string;
   aboutImageUrl: string;
+  remittanceBank?: RemittanceBankInfo;
   faqs: FaqItem[];
   contactPhone: string;
   contactWhatsapp: string;
