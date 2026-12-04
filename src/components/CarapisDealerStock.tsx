@@ -48,8 +48,10 @@ import type {
 import {
   PRICE_TIERS,
   type CatalogFilterState,
+  type CatalogSortKey,
   extractEngineCcFromText,
   matchesAuctionDay,
+  matchesAuctionGrade,
   matchesBodyType,
   matchesCustomPriceRange,
   matchesDrivetrain,
@@ -79,12 +81,14 @@ interface CarapisDealerStockProps {
   canViewDealerPrices: boolean;
   userProfile?: UserProfile | null;
   externalFilters?: CatalogFilterState;
+  externalSortBy?: CatalogSortKey;
   resetNonce?: number;
   onExternalFilterChange?: (patch: Partial<CatalogFilterState>) => void;
   onResetAllFilters?: () => void;
   onOpenLogin: (mode?: 'login' | 'signup') => void;
   onInquirySubmitted?: (trackingCode: string) => void;
   onCountLoaded?: (count: number) => void;
+  onMetaLoaded?: (meta: { totalCached: number; lastSyncedAt: string | null }) => void;
   onFilteredCountChange?: (count: number) => void;
   onCatalogSummary?: (summary: DealerStockCatalogSummary) => void;
 }
@@ -126,12 +130,14 @@ export function CarapisDealerStock({
   canViewDealerPrices,
   userProfile,
   externalFilters,
+  externalSortBy,
   resetNonce = 0,
   onExternalFilterChange,
   onResetAllFilters,
   onOpenLogin,
   onInquirySubmitted,
   onCountLoaded,
+  onMetaLoaded,
   onFilteredCountChange,
   onCatalogSummary,
 }: CarapisDealerStockProps) {
@@ -204,10 +210,21 @@ export function CarapisDealerStock({
     }
   }, [userProfile]);
 
+  useEffect(() => {
+    if (!externalSortBy) return;
+    if (externalSortBy === 'fob_asc') setSortBy('price_asc');
+    else if (externalSortBy === 'fob_desc') setSortBy('price_desc');
+    else if (externalSortBy === 'year_desc') setSortBy('year_desc');
+    else if (externalSortBy === 'mileage_asc') setSortBy('mileage_asc');
+    else setSortBy('newest');
+  }, [externalSortBy]);
+
   const onCountLoadedRef = useRef(onCountLoaded);
+  const onMetaLoadedRef = useRef(onMetaLoaded);
   const onFilteredCountChangeRef = useRef(onFilteredCountChange);
   const onCatalogSummaryRef = useRef(onCatalogSummary);
   onCountLoadedRef.current = onCountLoaded;
+  onMetaLoadedRef.current = onMetaLoaded;
   onFilteredCountChangeRef.current = onFilteredCountChange;
   onCatalogSummaryRef.current = onCatalogSummary;
 
@@ -220,6 +237,10 @@ export function CarapisDealerStock({
         if (controller.signal.aborted) return;
         setData(res);
         onCountLoadedRef.current?.(res.totalCached);
+        onMetaLoadedRef.current?.({
+          totalCached: res.totalCached,
+          lastSyncedAt: res.lastSyncedAt || null,
+        });
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -386,10 +407,22 @@ export function CarapisDealerStock({
         if (ext.steering === 'RHD' && !isRhd) return false;
         if (ext.steering === 'LHD' && isRhd) return false;
       }
-      if (ext?.highGradeOnly) {
-        const hasAccident = car.accidentHistory?.hasAccident === true;
-        const lowKm = car.mileageKm === null || car.mileageKm <= 60000;
-        if (hasAccident || (!car.isNewVehicle && !lowKm)) return false;
+      const effectiveGrade =
+        ext?.minGrade && ext.minGrade !== 'ALL'
+          ? ext.minGrade
+          : ext?.highGradeOnly
+            ? '4.5'
+            : 'ALL';
+      if (effectiveGrade !== 'ALL') {
+        if (
+          !matchesAuctionGrade(undefined, effectiveGrade, {
+            mileageKm: car.mileageKm,
+            isNewVehicle: car.isNewVehicle,
+            hasAccident: car.accidentHistory?.hasAccident === true,
+          })
+        ) {
+          return false;
+        }
       }
       if (ext?.uhdPhotosOnly && car.photos.length < 2) return false;
       if (ext?.auctionDay && ext.auctionDay !== 'ALL') {
@@ -548,10 +581,16 @@ export function CarapisDealerStock({
           clear: () => onExternalFilterChange({ engineCcRange: 'ALL' }),
         });
       }
-      if (ext.highGradeOnly) {
+      const activeGradeChip =
+        ext.minGrade && ext.minGrade !== 'ALL'
+          ? ext.minGrade
+          : ext.highGradeOnly
+            ? '4.5'
+            : 'ALL';
+      if (activeGradeChip !== 'ALL') {
         chips.push({
-          label: 'Grade 4.5+ Clean',
-          clear: () => onExternalFilterChange({ highGradeOnly: false }),
+          label: activeGradeChip === '5' ? 'Grade 5 / S Clean' : `Grade ${activeGradeChip}+ Clean`,
+          clear: () => onExternalFilterChange({ highGradeOnly: false, minGrade: 'ALL' }),
         });
       }
       if (ext.uhdPhotosOnly) {

@@ -58,7 +58,9 @@ import type {
 import type { DealerStockCatalogSummary } from './CarapisDealerStock';
 import {
   type CatalogFilterState,
+  type CatalogSortKey,
   extractEngineCcFromText,
+  matchesAuctionGrade,
   matchesBodyType,
   matchesCustomPriceRange,
   matchesDrivetrain,
@@ -71,6 +73,16 @@ import {
   normalizeBodyTypeLabel,
 } from '../utils/catalogFilterUtils';
 
+export interface JpDirectMetaInfo {
+  totalAvailableCount: number;
+  totalCached: number;
+  lastSyncedAt: string | null;
+  sourceAvailableCounts?: {
+    apple_auto?: number;
+    flex_japan?: number;
+  };
+}
+
 interface JpDirectDealersStockProps {
   currency: CurrencyCode;
   settings: CompanySettings;
@@ -81,11 +93,16 @@ interface JpDirectDealersStockProps {
   canManualSync?: boolean;
   userProfile?: UserProfile | null;
   externalFilters?: CatalogFilterState;
+  externalSortBy?: CatalogSortKey;
+  fullSearchNonce?: number;
+  hideExternalChrome?: boolean;
   resetNonce?: number;
   onResetAllFilters?: () => void;
   onOpenLogin: (mode?: 'login' | 'signup') => void;
   onInquirySubmitted?: (trackingCode: string) => void;
   onCountLoaded?: (totalAvailable: number, totalCached: number) => void;
+  onMetaLoaded?: (meta: JpDirectMetaInfo) => void;
+  onLiveSearchingChange?: (searching: boolean) => void;
   onCatalogSummary?: (summary: DealerStockCatalogSummary) => void;
 }
 
@@ -136,11 +153,16 @@ export function JpDirectDealersStock({
   canManualSync = false,
   userProfile,
   externalFilters,
+  externalSortBy,
+  fullSearchNonce = 0,
+  hideExternalChrome = false,
   resetNonce = 0,
   onResetAllFilters,
   onOpenLogin,
   onInquirySubmitted,
   onCountLoaded,
+  onMetaLoaded,
+  onLiveSearchingChange,
   onCatalogSummary,
 }: JpDirectDealersStockProps) {
   const [cachedData, setCachedData] = useState<JpDirectListingsResponse | null>(null);
@@ -202,8 +224,12 @@ export function JpDirectDealersStock({
     selectedPortId === 'liverpool-uk';
 
   const onCountLoadedRef = useRef(onCountLoaded);
+  const onMetaLoadedRef = useRef(onMetaLoaded);
+  const onLiveSearchingChangeRef = useRef(onLiveSearchingChange);
   const onCatalogSummaryRef = useRef(onCatalogSummary);
   onCountLoadedRef.current = onCountLoaded;
+  onMetaLoadedRef.current = onMetaLoaded;
+  onLiveSearchingChangeRef.current = onLiveSearchingChange;
   onCatalogSummaryRef.current = onCatalogSummary;
 
   const loadCached = useCallback(async (signal?: AbortSignal) => {
@@ -214,6 +240,12 @@ export function JpDirectDealersStock({
       if (signal?.aborted) return;
       setCachedData(res);
       onCountLoadedRef.current?.(res.totalAvailableCount, res.totalCached);
+      onMetaLoadedRef.current?.({
+        totalAvailableCount: res.totalAvailableCount,
+        totalCached: res.totalCached,
+        lastSyncedAt: res.lastSyncedAt || null,
+        sourceAvailableCounts: res.sourceAvailableCounts,
+      });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setError('Unable to load JP Direct Dealers stock right now. Please try again.');
@@ -254,6 +286,16 @@ export function JpDirectDealersStock({
     setMaxPriceLocal(externalFilters.priceMax || '');
     setCachePage(1);
   }, [externalFilters]);
+
+  // Sync top-level Sort selector
+  useEffect(() => {
+    if (!externalSortBy) return;
+    if (externalSortBy === 'fob_asc') setSortBy('price_asc');
+    else if (externalSortBy === 'fob_desc') setSortBy('price_desc');
+    else if (externalSortBy === 'year_desc') setSortBy('year_desc');
+    else if (externalSortBy === 'mileage_asc') setSortBy('mileage_asc');
+    else setSortBy('default');
+  }, [externalSortBy]);
 
   // Emit real Make, Body Type & Model counts up to CatalogView for the right sidebar & model dropdown
   useEffect(() => {
@@ -328,34 +370,55 @@ export function JpDirectDealersStock({
   );
 
   // Convert maxPriceLocal (in user's displayCurrency) back to approximate base JPY for live backend search
-  const computeMaxBaseJpy = useCallback((): number | undefined => {
-    const val = Number(maxPriceLocal);
-    if (!Number.isFinite(val) || val <= 0) return undefined;
-    const sample = computePrice(1000000);
-    if (!sample.rateAvailable || sample.jpyToTargetRate <= 0) return undefined;
-    const maxFinalJpy = val / sample.jpyToTargetRate;
-    const baseJpy = maxFinalJpy / (1 + sample.marginPercent / 100) - sample.exportFeeJpy - sample.shippingJpy;
-    return baseJpy > 0 ? Math.round(baseJpy) : undefined;
-  }, [maxPriceLocal, computePrice]);
+  const computeMaxBaseJpy = useCallback(
+    (priceStr?: string): number | undefined => {
+      const val = Number(priceStr !== undefined ? priceStr : maxPriceLocal);
+      if (!Number.isFinite(val) || val <= 0) return undefined;
+      const sample = computePrice(1000000);
+      if (!sample.rateAvailable || sample.jpyToTargetRate <= 0) return undefined;
+      const maxFinalJpy = val / sample.jpyToTargetRate;
+      const baseJpy =
+        maxFinalJpy / (1 + sample.marginPercent / 100) - sample.exportFeeJpy - sample.shippingJpy;
+      return baseJpy > 0 ? Math.round(baseJpy) : undefined;
+    },
+    [maxPriceLocal, computePrice]
+  );
 
   const runLiveJapanSearch = useCallback(
-    async (targetPage = 1) => {
+    async (targetPage = 1, overrideFilters?: CatalogFilterState) => {
+      const activeExt = overrideFilters || externalFilters;
+      const q = activeExt ? activeExt.searchQuery || '' : queryText;
+      const mk = activeExt ? activeExt.make || 'ALL' : makeFilter;
+      const md = activeExt
+        ? activeExt.model && activeExt.model !== 'ALL'
+          ? activeExt.model
+          : ''
+        : modelFilter;
+      const bd = activeExt ? activeExt.bodyType || 'ALL' : bodyFilter;
+      const fl = activeExt ? activeExt.fuel || 'ALL' : fuelFilter;
+      const tr = activeExt ? activeExt.transmission || 'ALL' : transFilter;
+      const yMin = activeExt ? activeExt.yearMin || '' : yearMin;
+      const yMax = activeExt ? activeExt.yearMax || '' : yearMax;
+      const maxKm = activeExt ? activeExt.maxMileageKm || '' : maxMileage;
+      const maxPriceStr = activeExt ? activeExt.priceMax || '' : maxPriceLocal;
+
       setLiveMode(true);
       setLiveSearching(true);
+      onLiveSearchingChangeRef.current?.(true);
       setLiveError('');
       setLivePage(targetPage);
       try {
         const res = await searchJpDirectFullStock({
-          query: queryText,
-          make: makeFilter,
-          model: modelFilter,
-          bodyType: bodyFilter,
-          fuel: fuelFilter,
-          transmission: transFilter,
-          yearMin,
-          yearMax,
-          maxMileage,
-          maxPriceJpy: computeMaxBaseJpy(),
+          query: q,
+          make: mk,
+          model: md,
+          bodyType: bd,
+          fuel: fl,
+          transmission: tr,
+          yearMin: yMin,
+          yearMax: yMax,
+          maxMileage: maxKm,
+          maxPriceJpy: computeMaxBaseJpy(maxPriceStr),
           source: sourceFilter,
           page: targetPage,
         });
@@ -364,9 +427,11 @@ export function JpDirectDealersStock({
         setLiveError((err as Error).message || 'Live Japan search failed.');
       } finally {
         setLiveSearching(false);
+        onLiveSearchingChangeRef.current?.(false);
       }
     },
     [
+      externalFilters,
       queryText,
       makeFilter,
       modelFilter,
@@ -376,10 +441,20 @@ export function JpDirectDealersStock({
       yearMin,
       yearMax,
       maxMileage,
+      maxPriceLocal,
       computeMaxBaseJpy,
       sourceFilter,
     ]
   );
+
+  // Trigger full live Japan stock search whenever CatalogView increments fullSearchNonce
+  const lastHandledSearchNonceRef = useRef(0);
+  useEffect(() => {
+    if (fullSearchNonce > 0 && fullSearchNonce !== lastHandledSearchNonceRef.current) {
+      lastHandledSearchNonceRef.current = fullSearchNonce;
+      void runLiveJapanSearch(1, externalFilters);
+    }
+  }, [fullSearchNonce, externalFilters, runLiveJapanSearch]);
 
   const handleManualAdminSync = async () => {
     if (!canManualSync || syncingNow) return;
@@ -464,8 +539,16 @@ export function JpDirectDealersStock({
       if (externalFilters?.color && externalFilters.color !== 'ALL') {
         if (!matchesExteriorColor(car.color, externalFilters.color)) return false;
       }
-      if (externalFilters?.highGradeOnly) {
-        if (car.mileageKm !== null && car.mileageKm > 60000) return false;
+      const effectiveGrade =
+        externalFilters?.minGrade && externalFilters.minGrade !== 'ALL'
+          ? externalFilters.minGrade
+          : externalFilters?.highGradeOnly
+            ? '4.5'
+            : 'ALL';
+      if (effectiveGrade !== 'ALL') {
+        if (!matchesAuctionGrade(undefined, effectiveGrade, { mileageKm: car.mileageKm })) {
+          return false;
+        }
       }
       if (externalFilters?.uhdPhotosOnly && car.photos.length < 2) return false;
 
@@ -648,66 +731,171 @@ export function JpDirectDealersStock({
 
   return (
     <div className="space-y-4">
-      {/* Header Banner: Cars We Can Source From Japan */}
-      <div className="bg-[#0B1B33] text-white rounded-xl p-5 border border-[#0B1B33] space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-red-300">
-              <Globe2 className="w-3.5 h-3.5" />
-              <span>Japan Direct Stock Network</span>
+      {/* Header Banner: Cars We Can Source From Japan (hidden when CatalogView renders the unified network banner) */}
+      {!hideExternalChrome && (
+        <div className="bg-[#0B1B33] text-white rounded-xl p-5 border border-[#0B1B33] space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-red-300">
+                <Globe2 className="w-3.5 h-3.5" />
+                <span>Japan Direct Stock Network</span>
+              </div>
+              <h2 className="text-[18px] font-bold tracking-tight text-white">
+                Cars We Can Source From Japan
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Browse cached vehicles or search{' '}
+                <strong className="text-white tabular-nums">
+                  {(cachedData?.totalAvailableCount || 0).toLocaleString()}
+                </strong>{' '}
+                live Japanese dealer listings
+                {showThirdPartyBadges ? ' from Apple Auto Network & FLEX Japan' : ''}. Every listing
+                is normalized in English with estimated landed pricing in{' '}
+                <strong className="text-white">{displayCurrency}</strong>.
+              </p>
             </div>
-            <h2 className="text-[18px] font-bold tracking-tight text-white">
-              Cars We Can Source From Japan
-            </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Browse cached vehicles or search{' '}
-              <strong className="text-white tabular-nums">
-                {(cachedData?.totalAvailableCount || 0).toLocaleString()}
-              </strong>{' '}
-              live Japanese dealer listings
-              {showThirdPartyBadges ? ' from Apple Auto Network & FLEX Japan' : ''}. Every listing
-              is normalized in English with estimated landed pricing in{' '}
-              <strong className="text-white">{displayCurrency}</strong>.
-            </p>
+
+            <div className="flex flex-col items-start sm:items-end gap-2">
+              {showThirdPartyBadges && (
+                <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                  <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
+                    Apple Auto: {(cachedData?.sourceAvailableCounts?.apple_auto || 0).toLocaleString()}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
+                    FLEX Japan: {(cachedData?.sourceAvailableCounts?.flex_japan || 0).toLocaleString()}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center gap-2 text-xs text-slate-300 tabular-nums">
+                <span>Updated: {formatSyncTimestamp(cachedData?.lastSyncedAt || null)}</span>
+                {canManualSync && (
+                  <button
+                    type="button"
+                    onClick={handleManualAdminSync}
+                    disabled={syncingNow}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C8102E] hover:bg-[#a60d25] text-white font-semibold text-xs cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncingNow ? 'animate-spin' : ''}`} />
+                    {syncingNow ? 'Syncing...' : 'Refresh Cache'}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-col items-start sm:items-end gap-2">
+          {syncNotice && (
+            <div className="text-xs bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-amber-200">
+              {syncNotice}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Filter Bar + "Search Full Japan Stock" Live Search Trigger */}
+      {hideExternalChrome ? (
+        <div className="bg-white border border-[#E5E7EB] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {showThirdPartyBadges && (
-              <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
-                  Apple Auto: {(cachedData?.sourceAvailableCounts?.apple_auto || 0).toLocaleString()}
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white">
-                  FLEX Japan: {(cachedData?.sourceAvailableCounts?.flex_japan || 0).toLocaleString()}
-                </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    {
+                      id: 'all',
+                      label: 'All JP Direct Dealers',
+                      count: cachedData?.totalCached || 0,
+                    },
+                    {
+                      id: 'apple_auto',
+                      label: 'Apple Auto Network',
+                      count: cachedData?.sourceCachedCounts?.apple_auto || 0,
+                    },
+                    {
+                      id: 'flex_japan',
+                      label: 'FLEX Japan',
+                      count: cachedData?.sourceCachedCounts?.flex_japan || 0,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setSourceFilter(tab.id);
+                      setCachePage(1);
+                      if (liveMode) setLiveMode(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                      sourceFilter === tab.id
+                        ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                        : 'bg-[#F8FAFC] text-[#0F172A] border-[#E2E8F0] hover:border-[#0B1B33]'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span className="tabular-nums opacity-80">({tab.count})</span>
+                    )}
+                  </button>
+                ))}
               </div>
             )}
-            <div className="flex items-center gap-2 text-xs text-slate-300 tabular-nums">
-              <span>Updated: {formatSyncTimestamp(cachedData?.lastSyncedAt || null)}</span>
-              {canManualSync && (
-                <button
-                  type="button"
-                  onClick={handleManualAdminSync}
-                  disabled={syncingNow}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C8102E] hover:bg-[#a60d25] text-white font-semibold text-xs cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3 h-3 ${syncingNow ? 'animate-spin' : ''}`} />
-                  {syncingNow ? 'Syncing...' : 'Refresh Cache'}
-                </button>
+
+            <div className="text-xs text-[#475569] tabular-nums">
+              {liveMode ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#C8102E]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#C8102E]" />
+                  Live Japan Search Mode ·{' '}
+                  {liveSearching
+                    ? 'Querying Japan dealer inventory...'
+                    : `${(liveResult?.totalMatches || 0).toLocaleString()} live matches (Page ${livePage}${liveResult?.cached ? ' · 10m cache' : ''})`}
+                </span>
+              ) : (
+                <span>
+                  Showing <strong className="text-[#0F172A]">{filteredCached.length.toLocaleString()}</strong>{' '}
+                  instant cached vehicles (out of{' '}
+                  <strong className="text-[#0F172A]">
+                    {(cachedData?.totalAvailableCount || 0).toLocaleString()}
+                  </strong>{' '}
+                  live Japan listings)
+                </span>
               )}
             </div>
           </div>
-        </div>
 
-        {syncNotice && (
-          <div className="text-xs bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-amber-200">
-            {syncNotice}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {liveMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveMode(false);
+                  setLiveError('');
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-[#334155] bg-[#F1F5F9] hover:bg-[#E2E8F0] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                Back to Instant Cache
+              </button>
+            )}
+            {canManualSync && (
+              <button
+                type="button"
+                onClick={handleManualAdminSync}
+                disabled={syncingNow}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1B33] hover:bg-[#13284A] text-white font-semibold text-xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`} />
+                <span>{syncingNow ? 'Syncing...' : 'Refresh Cache'}</span>
+              </button>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Filter Bar + "Search Full Japan Stock" Live Search Trigger */}
-      <div className="bg-white border border-[#E5E7EB] rounded-xl p-4 space-y-3">
+          {syncNotice && (
+            <div className="w-full text-xs bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-amber-800">
+              {syncNotice}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="bg-white border border-[#E5E7EB] rounded-xl p-4 space-y-3">
         {/* Source Filter Tabs (third-party source names hidden unless enabled in Settings) */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E7EB]">
           {showThirdPartyBadges ? (
@@ -993,6 +1181,7 @@ export function JpDirectDealersStock({
           </div>
         </form>
       </div>
+      )}
 
       {/* Error Banner */}
       {(error || liveError) && (

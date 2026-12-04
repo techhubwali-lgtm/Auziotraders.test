@@ -15,15 +15,16 @@ import {
   Globe2,
   Heart,
   Info,
+  Loader2,
   Lock,
   LogIn,
   MapPin,
   Radio,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Ship,
-  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -45,7 +46,9 @@ import { fetchJpDirectCachedListings } from '../services/jpDirectDealersClient';
 import {
   PRICE_TIERS,
   type CatalogFilterState,
+  type CatalogSortKey,
   matchesAuctionDay,
+  matchesAuctionGrade,
   matchesBodyType,
   matchesCustomPriceRange,
   matchesDrivetrain,
@@ -57,7 +60,7 @@ import {
   matchesTransmission,
   normalizeBodyTypeLabel,
 } from '../utils/catalogFilterUtils';
-import { calculateUkLandedEstimate } from '../utils/formatters';
+import { calculateUkLandedEstimate, formatDateTime } from '../utils/formatters';
 import type {
   AuctionFeedTable,
   CatalogSourceMode,
@@ -102,7 +105,7 @@ interface CatalogViewProps {
   onNavigateShipping: () => void;
 }
 
-type SortKey = 'featured' | 'fob_asc' | 'fob_desc' | 'year_desc' | 'mileage_asc';
+type SortKey = CatalogSortKey;
 
 const INITIAL_FILTERS: CatalogFilterState = {
   searchQuery: '',
@@ -123,6 +126,7 @@ const INITIAL_FILTERS: CatalogFilterState = {
   todaysOfferOnly: false,
   physicalStockOnly: false,
   highGradeOnly: false,
+  minGrade: 'ALL',
   maxMileageKm: '',
   drivetrain: 'ALL',
   engineCcRange: 'ALL',
@@ -168,7 +172,12 @@ export function CatalogView({
     externalSourceMode || 'curated'
   );
   const [jpDirectAvailableCount, setJpDirectAvailableCount] = useState<number>(0);
+  const [jpDirectCachedCount, setJpDirectCachedCount] = useState<number>(0);
+  const [jpDirectLastSyncedAt, setJpDirectLastSyncedAt] = useState<string | null>(null);
   const [carapisAvailableCount, setCarapisAvailableCount] = useState<number>(0);
+  const [carapisLastSyncedAt, setCarapisLastSyncedAt] = useState<string | null>(null);
+  const [jpDirectFullSearchNonce, setJpDirectFullSearchNonce] = useState<number>(0);
+  const [jpDirectLiveSearching, setJpDirectLiveSearching] = useState<boolean>(false);
   const [dealerStockSummary, setDealerStockSummary] = useState<DealerStockCatalogSummary | null>(
     null
   );
@@ -219,7 +228,6 @@ export function CatalogView({
   const [liveCached, setLiveCached] = useState(false);
   const [liveFeedMode, setLiveFeedMode] = useState<LiveAuctionFeedMode>('live_proxy');
   const [liveRefreshTick, setLiveRefreshTick] = useState(0);
-  const [filtersPanelOpen, setFiltersPanelOpen] = useState(false);
 
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
   const fmt = (usd: number) => formatMoney(usd, currency, liveFxRates || settings.exchangeRates);
@@ -234,7 +242,8 @@ export function CatalogView({
     void fetchCachedDealerStock(controller.signal)
       .then((res) => {
         if (!active || controller.signal.aborted) return;
-        setCarapisAvailableCount(res.listings?.length || 0);
+        setCarapisAvailableCount(res.listings?.length || res.totalCached || 0);
+        setCarapisLastSyncedAt(res.lastSyncedAt || null);
       })
       .catch(() => {
         // Non-blocking: Goo-net & CarSensor tab handles its own retry/error display
@@ -243,6 +252,8 @@ export function CatalogView({
       .then((res) => {
         if (!active || controller.signal.aborted) return;
         setJpDirectAvailableCount(res.totalAvailableCount || res.totalCached);
+        setJpDirectCachedCount(res.totalCached || 0);
+        setJpDirectLastSyncedAt(res.lastSyncedAt || null);
       })
       .catch(() => {
         // Non-blocking: JP Direct Dealers tab handles its own retry/error display
@@ -276,7 +287,12 @@ export function CatalogView({
           auction: liveAuctionHouse !== 'ALL' ? liveAuctionHouse : undefined,
           yearMin: filters.yearMin || undefined,
           yearMax: filters.yearMax || undefined,
-          grade: filters.highGradeOnly ? '4.5' : undefined,
+          grade:
+            filters.minGrade && filters.minGrade !== 'ALL'
+              ? filters.minGrade
+              : filters.highGradeOnly
+                ? '4.5'
+                : undefined,
           steering: filters.steering !== 'ALL' ? filters.steering : undefined,
           lot: lotParam,
           chassis: chassisParam,
@@ -332,6 +348,7 @@ export function CatalogView({
     filters.yearMin,
     filters.yearMax,
     filters.highGradeOnly,
+    filters.minGrade,
     filters.steering,
     filters.searchQuery,
     livePage,
@@ -548,9 +565,14 @@ export function CatalogView({
         }
         if (filters.bodyType !== 'ALL' && !matchesBodyType(v.bodyType, filters.bodyType))
           return false;
-        if (filters.highGradeOnly) {
-          const g = v.auctionReport.exteriorGrade;
-          if (g !== '4.5' && g !== '5' && g !== '6' && g !== 'S') return false;
+        const effectiveGrade =
+          filters.minGrade && filters.minGrade !== 'ALL'
+            ? filters.minGrade
+            : filters.highGradeOnly
+              ? '4.5'
+              : 'ALL';
+        if (effectiveGrade !== 'ALL') {
+          if (!matchesAuctionGrade(v.auctionReport.exteriorGrade, effectiveGrade)) return false;
         }
         if (filters.uhdPhotosOnly && v.images.length < 2) return false;
         if (filters.originPort !== 'ALL' && v.originPort !== filters.originPort) return false;
@@ -704,10 +726,16 @@ export function CatalogView({
         clear: () => updateFilters({ todaysOfferOnly: false }),
       });
     }
-    if (filters.highGradeOnly) {
+    const activeGradeChip =
+      filters.minGrade && filters.minGrade !== 'ALL'
+        ? filters.minGrade
+        : filters.highGradeOnly
+          ? '4.5'
+          : 'ALL';
+    if (activeGradeChip !== 'ALL') {
       chips.push({
-        label: 'Grade 4.5+',
-        clear: () => updateFilters({ highGradeOnly: false }),
+        label: activeGradeChip === '5' ? 'Grade 5 / S' : `Grade ${activeGradeChip}+`,
+        clear: () => updateFilters({ highGradeOnly: false, minGrade: 'ALL' }),
       });
     }
     if (filters.fuel !== 'ALL') {
@@ -786,6 +814,39 @@ export function CatalogView({
       document.getElementById('stock-results');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const handleTriggerFullJapanSearch = () => {
+    if (sourceMode !== 'jp_direct_dealers') {
+      setSourceMode('jp_direct_dealers');
+    }
+    setJpDirectFullSearchNonce((n) => n + 1);
+    setTimeout(() => {
+      jumpToResults();
+    }, 60);
+  };
+
+  const handleAdvancedSearchSubmit = () => {
+    if (sourceMode === 'jp_direct_dealers' || sourceMode === 'dealer_stock') {
+      handleTriggerFullJapanSearch();
+      return;
+    }
+    if (sourceMode === 'curated' && filteredVehicles.length === 0) {
+      handleTriggerFullJapanSearch();
+      return;
+    }
+    if (sourceMode === 'live_auctions') {
+      setLiveRefreshTick((t) => t + 1);
+    }
+    jumpToResults();
+  };
+
+  const isGrade45Active =
+    filters.highGradeOnly || filters.minGrade === '4.5' || filters.minGrade === '5';
+
+  const activeNetworkLastSynced =
+    sourceMode === 'dealer_stock'
+      ? carapisLastSyncedAt || jpDirectLastSyncedAt
+      : jpDirectLastSyncedAt || carapisLastSyncedAt;
 
   return (
     <div className={embedded ? 'space-y-6' : 'space-y-6 pb-16'}>
@@ -909,321 +970,341 @@ export function CatalogView({
 
           {/* Left Main Directory Column */}
           <div className="lg:col-span-9 xl:col-span-9 space-y-4 lg:order-1">
-            {/* 3-Tab Segmented Control + Regrouped Filters Toggle Button */}
+            {/* 4-Tab Inventory Source Switcher + Always-Visible Quick-Filter Pills + Network Banner */}
             <div className="auzio-card-web p-4 sm:p-5 space-y-4">
-              {/* Row 1: 3-Tab Segmented Control + Filters Button + Sort */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Segmented Control: Available Stock | Live Auctions | Dealer Stock */}
-                <div
-                  role="tablist"
-                  aria-label="Vehicle inventory sources"
-                  className="inline-flex flex-wrap items-center p-1 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] gap-1"
+              {/* Row 1: 4 Distinct Source Tabs */}
+              <div
+                role="tablist"
+                aria-label="Vehicle inventory sources"
+                className="flex flex-wrap items-center p-1.5 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] gap-1.5"
+              >
+                {/* Tab 1: Available Stock */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === 'curated'}
+                  onClick={() => {
+                    setSourceMode('curated');
+                    updateFilters({
+                      listingType: 'ALL',
+                      todaysOfferOnly: false,
+                      physicalStockOnly: false,
+                    });
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    sourceMode === 'curated'
+                      ? 'bg-[#0B1B33] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/80'
+                  }`}
                 >
+                  <span>Available Stock</span>
+                  <span
+                    className={`tabular-nums text-[11.5px] px-2 py-0.5 rounded-full font-bold ${
+                      sourceMode === 'curated'
+                        ? 'bg-[#C8102E] text-white'
+                        : 'bg-white text-[#0F172A] border border-[#E2E8F0]'
+                    }`}
+                  >
+                    <SmoothCountUp value={visibleCuratedVehicles.length} durationMs={750} />
+                  </span>
+                </button>
+
+                {/* Tab 2: Live Auctions */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === 'live_auctions'}
+                  onClick={() => {
+                    setSourceMode('live_auctions');
+                    setLivePage(1);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    sourceMode === 'live_auctions'
+                      ? 'bg-[#0B1B33] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/80'
+                  }`}
+                >
+                  {isAuthenticated ? (
+                    <Radio className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <Lock className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span>Live Auctions</span>
+                  {liveMeta?.totalEstimatedLots && liveMeta.totalEstimatedLots > 0 ? (
+                    <span
+                      className={`tabular-nums text-[11.5px] px-2 py-0.5 rounded-full font-bold ${
+                        sourceMode === 'live_auctions'
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-[#FEF2F2] text-[#C8102E] border border-[#FECACA]'
+                      }`}
+                    >
+                      <SmoothCountUp value={liveMeta.totalEstimatedLots} durationMs={1150} />
+                    </span>
+                  ) : null}
+                </button>
+
+                {/* Tab 3: Goo-net & CarSensor */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === 'dealer_stock'}
+                  onClick={() => setSourceMode('dealer_stock')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    sourceMode === 'dealer_stock'
+                      ? 'bg-[#0B1B33] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/80'
+                  }`}
+                >
+                  <Building2 className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                  <span>Goo-net &amp; CarSensor</span>
+                  {carapisAvailableCount > 0 && (
+                    <span
+                      className={`tabular-nums text-[11.5px] px-2 py-0.5 rounded-full font-bold ${
+                        sourceMode === 'dealer_stock'
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-[#FEF2F2] text-[#C8102E] border border-[#FECACA]'
+                      }`}
+                    >
+                      <SmoothCountUp value={carapisAvailableCount} durationMs={950} />
+                    </span>
+                  )}
+                </button>
+
+                {/* Tab 4: JP Direct Dealers */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === 'jp_direct_dealers'}
+                  onClick={() => setSourceMode('jp_direct_dealers')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    sourceMode === 'jp_direct_dealers'
+                      ? 'bg-[#0B1B33] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/80'
+                  }`}
+                >
+                  <Globe2 className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                  <span>JP Direct Dealers</span>
+                  {jpDirectAvailableCount > 0 && (
+                    <span
+                      className={`tabular-nums text-[11.5px] px-2 py-0.5 rounded-full font-bold ${
+                        sourceMode === 'jp_direct_dealers'
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-[#FEF2F2] text-[#C8102E] border border-[#FECACA]'
+                      }`}
+                    >
+                      <SmoothCountUp value={jpDirectAvailableCount} durationMs={1050} />
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* Row 2: Always-Visible Quick-Filter Pills + Optional Japan Departure Ports */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={sourceMode === 'curated'}
                     onClick={() => {
                       setSourceMode('curated');
                       updateFilters({
-                        listingType: 'ALL',
-                        todaysOfferOnly: false,
-                        physicalStockOnly: false,
-                        highGradeOnly: false,
+                        listingType:
+                          filters.listingType === 'auzio_stock' ? 'ALL' : 'auzio_stock',
+                        physicalStockOnly: filters.listingType !== 'auzio_stock',
                       });
                     }}
-                    className={`inline-flex items-center gap-2 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer ${
-                      sourceMode === 'curated'
-                        ? 'bg-[#0B1B33] text-white shadow-xs'
-                        : 'text-[#6B7280] hover:text-[#111827]'
+                    className={`inline-flex items-center gap-1.5 px-3.5 h-9 text-[12.5px] font-semibold rounded-full border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      sourceMode === 'curated' && filters.listingType === 'auzio_stock'
+                        ? 'bg-[#15803D] text-white border-[#15803D] shadow-xs'
+                        : 'bg-white text-[#0F172A] border-[#CBD5E1] hover:border-[#0B1B33]'
                     }`}
                   >
-                    <span>Available Stock</span>
-                    <span
-                      className={`tabular-nums text-[12px] px-2 py-0.5 rounded-full font-semibold ${
-                        sourceMode === 'curated'
-                          ? 'bg-[#C8102E] text-white'
-                          : 'bg-white text-[#111827] border border-[#E5E7EB]'
+                    <ShieldCheck
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        sourceMode === 'curated' && filters.listingType === 'auzio_stock'
+                          ? 'text-white'
+                          : 'text-[#15803D]'
+                      }`}
+                      strokeWidth={2}
+                    />
+                    <span>Auzio Direct Stock</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSourceMode('curated');
+                      updateFilters({
+                        todaysOfferOnly: !filters.todaysOfferOnly,
+                        listingType: 'ALL',
+                        physicalStockOnly: false,
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3.5 h-9 text-[12.5px] font-semibold rounded-full border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      sourceMode === 'curated' && filters.todaysOfferOnly
+                        ? 'bg-[#C8102E] text-white border-[#C8102E] shadow-xs'
+                        : 'bg-white text-[#0F172A] border-[#CBD5E1] hover:border-[#C8102E]'
+                    }`}
+                  >
+                    <Sparkles
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        sourceMode === 'curated' && filters.todaysOfferOnly
+                          ? 'text-white'
+                          : 'text-[#C8102E]'
+                      }`}
+                      strokeWidth={2}
+                    />
+                    <span>Today&apos;s Offers</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFilters({
+                        highGradeOnly: !isGrade45Active,
+                        minGrade: isGrade45Active ? 'ALL' : '4.5',
+                      })
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3.5 h-9 text-[12.5px] font-semibold rounded-full border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      isGrade45Active
+                        ? 'bg-[#0B1B33] text-white border-[#0B1B33] shadow-xs'
+                        : 'bg-white text-[#0F172A] border-[#CBD5E1] hover:border-[#0B1B33]'
+                    }`}
+                  >
+                    <Award
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isGrade45Active ? 'text-[#F87171]' : 'text-[#0B1B33]'
+                      }`}
+                      strokeWidth={2}
+                    />
+                    <span>Grade 4.5+</span>
+                  </button>
+                </div>
+
+                {/* Compact Japan Departure Port Selector (when browsing Available Stock or Live Auctions) */}
+                {sourceMode !== 'dealer_stock' && sourceMode !== 'jp_direct_dealers' && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#64748B] mr-0.5">
+                      <MapPin className="w-3.5 h-3.5 text-[#C8102E]" strokeWidth={1.75} />
+                      <span>Port:</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ originPort: 'ALL' })}
+                      className={`px-2.5 h-7 rounded-full border text-[11.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                        filters.originPort === 'ALL'
+                          ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
+                          : 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0] hover:border-[#0B1B33]'
                       }`}
                     >
-                      <SmoothCountUp value={visibleCuratedVehicles.length} durationMs={750} />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sourceMode === 'live_auctions'}
-                    onClick={() => {
-                      setSourceMode('live_auctions');
-                      setLivePage(1);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer ${
-                      sourceMode === 'live_auctions'
-                        ? 'bg-[#0B1B33] text-white shadow-xs'
-                        : 'text-[#6B7280] hover:text-[#111827]'
-                    }`}
-                  >
-                    {isAuthenticated ? (
-                      <Radio className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-                    ) : (
-                      <Lock className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-                    )}
-                    <span>Live Auctions</span>
-                    {isAuthenticated && liveMeta?.ok && liveMeta.totalEstimatedLots > 0 && (
-                      <span
-                        className={`tabular-nums text-[12px] px-2 py-0.5 rounded-full font-semibold ${
-                          sourceMode === 'live_auctions'
-                            ? 'bg-[#C8102E] text-white'
-                            : 'bg-[#FEF2F2] text-[#C8102E]'
-                        }`}
-                      >
-                        <SmoothCountUp value={liveMeta.totalEstimatedLots} durationMs={1150} />
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sourceMode === 'dealer_stock' || sourceMode === 'jp_direct_dealers'}
-                    onClick={() => setSourceMode('dealer_stock')}
-                    className={`inline-flex items-center gap-1.5 px-3.5 h-10 text-[13px] font-semibold rounded-lg transition-all cursor-pointer ${
-                      sourceMode === 'dealer_stock' || sourceMode === 'jp_direct_dealers'
-                        ? 'bg-[#0B1B33] text-white shadow-xs'
-                        : 'text-[#6B7280] hover:text-[#111827]'
-                    }`}
-                  >
-                    <Building2 className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-                    <span>Dealer Stock</span>
-                    {carapisAvailableCount + jpDirectAvailableCount > 0 && (
-                      <span
-                        className={`tabular-nums text-[12px] px-2 py-0.5 rounded-full font-semibold ${
-                          sourceMode === 'dealer_stock' || sourceMode === 'jp_direct_dealers'
-                            ? 'bg-[#C8102E] text-white'
-                            : 'bg-[#FEF2F2] text-[#C8102E]'
-                        }`}
-                      >
-                        <SmoothCountUp
-                          value={carapisAvailableCount + jpDirectAvailableCount}
-                          durationMs={1050}
-                        />
-                      </span>
-                    )}
-                  </button>
-                </div>
-
-                {/* Right Controls: Regrouped Filters Toggle + Sort */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {(() => {
-                    const secondaryCount =
-                      (filters.listingType === 'auzio_stock' ? 1 : 0) +
-                      (filters.todaysOfferOnly ? 1 : 0) +
-                      (filters.highGradeOnly ? 1 : 0) +
-                      (sourceMode === 'jp_direct_dealers' ? 1 : 0) +
-                      (filters.originPort !== 'ALL' ? 1 : 0);
-                    return (
+                      All
+                    </button>
+                    {JAPAN_ORIGIN_PORTS.map((port) => (
                       <button
-                        type="button"
-                        onClick={() => setFiltersPanelOpen((prev) => !prev)}
-                        aria-expanded={filtersPanelOpen}
-                        className={`inline-flex items-center gap-2 h-10 px-4 rounded-[10px] border text-[13px] font-semibold transition-colors cursor-pointer ${
-                          filtersPanelOpen || secondaryCount > 0
-                            ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
-                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
-                        }`}
-                      >
-                        <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
-                        <span>Filters</span>
-                        {secondaryCount > 0 && (
-                          <span className="tabular-nums text-[12px] px-2 py-0.5 rounded-full bg-[#C8102E] text-white">
-                            {secondaryCount}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })()}
-
-                  {sourceMode !== 'dealer_stock' && sourceMode !== 'jp_direct_dealers' && (
-                    <select
-                      aria-label="Sort vehicles"
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as SortKey)}
-                      className="h-10 px-3 text-[13px] font-medium bg-white border border-[#E5E7EB] rounded-[10px] text-[#111827] focus:outline-none focus:border-[#C8102E] cursor-pointer"
-                    >
-                      <option value="featured">Sort: Featured</option>
-                      <option value="fob_asc">Price: Low to High</option>
-                      <option value="fob_desc">Price: High to Low</option>
-                      <option value="year_desc">Year: Newest First</option>
-                      <option value="mileage_asc">Mileage: Lowest First</option>
-                    </select>
-                  )}
-                </div>
-              </div>
-
-              {/* Regrouped Collapsible Filters Panel (All existing chips preserved) */}
-              {filtersPanelOpen && (
-                <div className="pt-4 border-t border-[#E5E7EB] space-y-4">
-                  {/* Stock & Dealer Collection Filters */}
-                  <div className="space-y-2">
-                    <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#6B7280]">
-                      Collections &amp; Sources
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSourceMode('curated');
-                          updateFilters({
-                            listingType:
-                              filters.listingType === 'auzio_stock' ? 'ALL' : 'auzio_stock',
-                            physicalStockOnly: filters.listingType !== 'auzio_stock',
-                          });
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-3 h-9 text-[13px] font-medium rounded-full border transition-colors cursor-pointer ${
-                          sourceMode === 'curated' && filters.listingType === 'auzio_stock'
-                            ? 'bg-[#16A34A] text-white border-[#16A34A]'
-                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
-                        }`}
-                      >
-                        <ShieldCheck
-                          className={`w-4 h-4 ${
-                            sourceMode === 'curated' && filters.listingType === 'auzio_stock'
-                              ? 'text-white'
-                              : 'text-[#16A34A]'
-                          }`}
-                          strokeWidth={1.75}
-                        />
-                        <span>Auzio Direct Stock</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSourceMode('curated');
-                          updateFilters({
-                            todaysOfferOnly: !filters.todaysOfferOnly,
-                            listingType: 'ALL',
-                            physicalStockOnly: false,
-                          });
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-3 h-9 text-[13px] font-medium rounded-full border transition-colors cursor-pointer ${
-                          sourceMode === 'curated' && filters.todaysOfferOnly
-                            ? 'bg-[#C8102E] text-white border-[#C8102E]'
-                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
-                        }`}
-                      >
-                        <Sparkles
-                          className={`w-4 h-4 ${
-                            sourceMode === 'curated' && filters.todaysOfferOnly
-                              ? 'text-white'
-                              : 'text-[#C8102E]'
-                          }`}
-                          strokeWidth={1.75}
-                        />
-                        <span>Today&apos;s Offers</span>
-                      </button>
-
-                      <button
+                        key={port}
                         type="button"
                         onClick={() =>
                           updateFilters({
-                            highGradeOnly: !filters.highGradeOnly,
+                            originPort: filters.originPort === port ? 'ALL' : port,
                           })
                         }
-                        className={`inline-flex items-center gap-1.5 px-3 h-9 text-[13px] font-medium rounded-full border transition-colors cursor-pointer ${
-                          filters.highGradeOnly
-                            ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
-                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
+                        className={`px-2.5 h-7 rounded-full border text-[11.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                          filters.originPort === port
+                            ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                            : 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0] hover:border-[#0B1B33]'
                         }`}
                       >
-                        <Award
-                          className={`w-4 h-4 ${
-                            filters.highGradeOnly ? 'text-[#F87171]' : 'text-[#0B1B33]'
-                          }`}
-                          strokeWidth={1.75}
-                        />
-                        <span>Grade 4.5+</span>
+                        {port}
                       </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Sleek Navy JAPAN DIRECT STOCK NETWORK Banner (when JP Direct Dealers or Goo-net & CarSensor is active) */}
+              {(sourceMode === 'jp_direct_dealers' || sourceMode === 'dealer_stock') && (
+                <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-[#0B1B33] via-[#0F2547] to-[#132E57] text-white p-5 border border-[#1E3A5F] shadow-sm">
+                  <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-1.5 max-w-2xl">
+                      <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#FCA5A5]">
+                        <span className="relative flex h-2 w-2">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                        </span>
+                        <Globe2 className="w-3.5 h-3.5" strokeWidth={2} />
+                        <span>JAPAN DIRECT STOCK NETWORK</span>
+                      </div>
+
+                      <h2 className="text-[19px] sm:text-[21px] font-bold tracking-tight text-white">
+                        Cars We Can Source From Japan
+                      </h2>
+
+                      <p className="text-[13px] text-[#CBD5E1] leading-relaxed">
+                        {sourceMode === 'jp_direct_dealers' ? (
+                          <>
+                            Browse instant cached inventory or query{' '}
+                            <strong className="text-white tabular-nums">
+                              {(jpDirectAvailableCount || jpDirectCachedCount).toLocaleString()}
+                            </strong>{' '}
+                            live Japanese dealer vehicles nationwide.
+                          </>
+                        ) : (
+                          <>
+                            Browsing{' '}
+                            <strong className="text-white tabular-nums">
+                              {carapisAvailableCount.toLocaleString()}
+                            </strong>{' '}
+                            live Goo-net &amp; CarSensor portal vehicles, backed by{' '}
+                            <strong className="text-white tabular-nums">
+                              {(jpDirectAvailableCount || carapisAvailableCount).toLocaleString()}
+                            </strong>{' '}
+                            total Japan Direct Network listings.
+                          </>
+                        )}{' '}
+                        Estimated landed pricing in{' '}
+                        <strong className="text-white">
+                          {currency} / JPY
+                        </strong>{' '}
+                        to{' '}
+                        <strong className="text-white">
+                          {activePort.name}, {activePort.country}
+                        </strong>
+                        .
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[#CBD5E1] tabular-nums">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-white font-semibold">
+                          <span>
+                            {sourceMode === 'jp_direct_dealers'
+                              ? `${(jpDirectAvailableCount || jpDirectCachedCount).toLocaleString()} Live JP Vehicles`
+                              : `${carapisAvailableCount.toLocaleString()} Portal Listings`}
+                          </span>
+                        </span>
+                        <span className="text-[#CBD5E1]">
+                          Synced:{' '}
+                          <strong className="text-white font-medium">
+                            {activeNetworkLastSynced
+                              ? formatDateTime(activeNetworkLastSynced)
+                              : 'Live Feed Ready'}
+                          </strong>
+                        </span>
+                      </div>
 
                       <button
                         type="button"
-                        onClick={() => setSourceMode('dealer_stock')}
-                        className={`inline-flex items-center gap-1.5 px-3 h-9 text-[13px] font-medium rounded-full border transition-colors cursor-pointer ${
-                          sourceMode === 'dealer_stock'
-                            ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
-                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
-                        }`}
+                        onClick={handleTriggerFullJapanSearch}
+                        disabled={jpDirectLiveSearching}
+                        className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-[13px] font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-65"
                       >
-                        <Building2 className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-                        <span>Goo-net &amp; CarSensor</span>
-                        {carapisAvailableCount > 0 && (
-                          <span className="tabular-nums text-[12px] opacity-80">
-                            ({carapisAvailableCount.toLocaleString()})
-                          </span>
+                        {jpDirectLiveSearching ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={2} />
+                        ) : (
+                          <Search className="w-4 h-4 shrink-0" strokeWidth={2} />
                         )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setSourceMode('jp_direct_dealers')}
-                        className={`inline-flex items-center gap-1.5 px-3 h-9 text-[13px] font-medium rounded-full border transition-colors cursor-pointer ${
-                          sourceMode === 'jp_direct_dealers'
-                            ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
-                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#C8102E]'
-                        }`}
-                      >
-                        <Globe2 className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-                        <span>JP Direct Dealers</span>
-                        {jpDirectAvailableCount > 0 && (
-                          <span className="tabular-nums text-[12px] opacity-80">
-                            ({jpDirectAvailableCount.toLocaleString()})
-                          </span>
-                        )}
+                        <span>Search Full Japan Stock</span>
                       </button>
                     </div>
                   </div>
-
-                  {/* Japan Departure Port Chips */}
-                  {sourceMode !== 'dealer_stock' && sourceMode !== 'jp_direct_dealers' && (
-                    <div className="space-y-2 pt-3 border-t border-[#E5E7EB]">
-                      <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#C8102E]" strokeWidth={1.75} />
-                        <span>Shipping from Japan Port</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateFilters({ originPort: 'ALL' })}
-                          className={`px-3 h-8 rounded-full border text-[12px] font-semibold cursor-pointer ${
-                            filters.originPort === 'ALL'
-                              ? 'bg-[#C8102E] text-white border-[#C8102E]'
-                              : 'bg-[#F7F8FA] text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
-                          }`}
-                        >
-                          All Ports
-                        </button>
-                        {JAPAN_ORIGIN_PORTS.map((port) => (
-                          <button
-                            key={port}
-                            type="button"
-                            onClick={() =>
-                              updateFilters({
-                                originPort: filters.originPort === port ? 'ALL' : port,
-                              })
-                            }
-                            className={`px-3 h-8 rounded-full border text-[12px] font-semibold cursor-pointer ${
-                              filters.originPort === port
-                                ? 'bg-[#C8102E] text-white border-[#C8102E]'
-                                : 'bg-[#F7F8FA] text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
-                            }`}
-                          >
-                            {port}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -1499,17 +1580,20 @@ export function CatalogView({
               )}
             </div>
 
-            {/* Advanced Car Search Filter (controls all 4 inventory tabs) */}
+            {/* Advanced Car Search Filter (controls all 4 inventory tabs — always-open 2-row grid) */}
             <AdvancedCarSearchFilter
               filters={filters}
               sourceMode={sourceMode}
               currency={currency}
+              sortBy={sortBy}
               makeCounts={makeCounts}
               availableModels={availableModels}
               countsVerified={countsVerified}
+              isSearchingLive={jpDirectLiveSearching}
               onChange={updateFilters}
+              onSortChange={setSortBy}
               onReset={resetFilters}
-              onSearchSubmit={jumpToResults}
+              onSearchSubmit={handleAdvancedSearchSubmit}
             />
 
             {/* Anchor for smooth SEARCH scroll */}
@@ -1526,12 +1610,17 @@ export function CatalogView({
                 canViewDealerPrices={isAuthenticated}
                 userProfile={userProfile}
                 externalFilters={filters}
+                externalSortBy={sortBy}
                 resetNonce={resetNonce}
                 onExternalFilterChange={updateFilters}
                 onResetAllFilters={resetFilters}
                 onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
                 onInquirySubmitted={onDealerInquirySubmitted}
                 onCountLoaded={setCarapisAvailableCount}
+                onMetaLoaded={(meta) => {
+                  setCarapisAvailableCount(meta.totalCached);
+                  setCarapisLastSyncedAt(meta.lastSyncedAt);
+                }}
                 onCatalogSummary={setDealerStockSummary}
               />
             ) : sourceMode === 'jp_direct_dealers' ? (
@@ -1545,11 +1634,23 @@ export function CatalogView({
                 canManualSync={canImportToFirestore}
                 userProfile={userProfile}
                 externalFilters={filters}
+                externalSortBy={sortBy}
+                fullSearchNonce={jpDirectFullSearchNonce}
+                hideExternalChrome={true}
                 resetNonce={resetNonce}
                 onResetAllFilters={resetFilters}
                 onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
                 onInquirySubmitted={onDealerInquirySubmitted}
-                onCountLoaded={setJpDirectAvailableCount}
+                onCountLoaded={(totalAvailable, totalCached) => {
+                  setJpDirectAvailableCount(totalAvailable || totalCached);
+                  setJpDirectCachedCount(totalCached);
+                }}
+                onMetaLoaded={(meta) => {
+                  setJpDirectAvailableCount(meta.totalAvailableCount || meta.totalCached);
+                  setJpDirectCachedCount(meta.totalCached);
+                  setJpDirectLastSyncedAt(meta.lastSyncedAt);
+                }}
+                onLiveSearchingChange={setJpDirectLiveSearching}
                 onCatalogSummary={setJpDirectSummary}
               />
             ) : sourceMode === 'live_auctions' && !isAuthenticated ? (

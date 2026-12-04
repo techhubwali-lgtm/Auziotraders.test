@@ -1,5 +1,9 @@
 import type { ListingType } from '../types/portal';
 
+export type CatalogSortKey = 'featured' | 'fob_asc' | 'fob_desc' | 'year_desc' | 'mileage_asc';
+
+export type AuctionMinGradeFilter = 'ALL' | '5' | '4.5' | '4' | '3.5';
+
 export interface CatalogFilterState {
   searchQuery: string;
   make: string;
@@ -16,6 +20,7 @@ export interface CatalogFilterState {
   todaysOfferOnly: boolean;
   physicalStockOnly: boolean;
   highGradeOnly: boolean;
+  minGrade?: AuctionMinGradeFilter;
   maxMileageKm?: string;
   drivetrain?: string;
   engineCcRange?: string;
@@ -265,5 +270,53 @@ export function matchesExteriorColor(vehicleColor?: string | null, filterColor?:
   if (f === 'brown') return v.includes('brown') || v.includes('bronze') || v.includes('beige') || v.includes('gold');
   return v.includes(f);
 }
+
+export function parseAuctionGradeScore(rawGrade?: string | null): number | null {
+  const g = (rawGrade || '').trim().toUpperCase();
+  if (!g) return null;
+  if (g === 'S' || g === '6' || g === 'NEW') return 6;
+  if (g.startsWith('5')) return 5;
+  if (g.startsWith('4.5')) return 4.5;
+  if (g.startsWith('4')) return 4;
+  if (g.startsWith('3.5')) return 3.5;
+  if (g.startsWith('3')) return 3;
+  if (g.startsWith('2')) return 2;
+  if (g === 'R' || g === 'RA' || g === 'A') return 2.5;
+  const num = Number(g);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function matchesAuctionGrade(
+  rawGrade: string | null | undefined,
+  minGrade?: AuctionMinGradeFilter | string,
+  fallbackCondition?: {
+    mileageKm?: number | null;
+    isNewVehicle?: boolean;
+    hasAccident?: boolean;
+  }
+): boolean {
+  if (!minGrade || minGrade === 'ALL') return true;
+  const threshold = Number(minGrade);
+  if (!Number.isFinite(threshold) || threshold <= 0) return true;
+
+  const parsed = parseAuctionGradeScore(rawGrade);
+  if (parsed !== null) {
+    return parsed >= threshold;
+  }
+
+  // Graceful dealer-listing condition matching when an auction sheet score isn't present
+  if (fallbackCondition) {
+    if (fallbackCondition.hasAccident) return false;
+    if (fallbackCondition.isNewVehicle) return true;
+    const km = fallbackCondition.mileageKm;
+    if (threshold >= 5) return km !== null && km !== undefined && km <= 25000;
+    if (threshold >= 4.5) return km === null || km === undefined || km <= 60000;
+    if (threshold >= 4) return km === null || km === undefined || km <= 100000;
+    if (threshold >= 3.5) return km === null || km === undefined || km <= 150000;
+  }
+
+  return false;
+}
+
 
 
