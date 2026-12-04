@@ -1,5 +1,5 @@
 import { Car } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface VehicleImageProps {
   src?: string;
@@ -12,17 +12,18 @@ export function VehicleImage({
   src,
   alt,
   className = 'w-full h-full object-cover',
-  fallbackTitle,
 }: VehicleImageProps) {
   const [failed, setFailed] = useState(false);
 
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   if (!src || failed) {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-slate-100 via-slate-200/70 to-slate-100 flex flex-col items-center justify-center p-6 text-center text-slate-500">
-        <Car className="w-10 h-10 text-slate-400 mb-2" strokeWidth={1.5} />
-        <span className="text-xs font-medium text-slate-600 max-w-[200px] truncate">
-          {fallbackTitle || alt}
-        </span>
+      <div className="w-full h-full bg-[#F3F4F6] flex flex-col items-center justify-center p-6 text-center text-[#6B7280]">
+        <Car className="w-9 h-9 text-[#9CA3AF] mb-2" strokeWidth={1.75} />
+        <span className="text-[13px] font-medium text-[#6B7280]">Photo coming soon</span>
       </div>
     );
   }

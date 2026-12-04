@@ -97,6 +97,7 @@ export type TradeOrderMilestone =
 
 export type OrderMilestone =
   | 'received'
+  | 'contacted'
   | 'proforma_issued'
   | 'deposit_confirmed'
   | 'inspection_passed'
@@ -316,6 +317,8 @@ export interface UserProfile {
   assignedRepUid?: string;
   assignedRepName: string;
   assignedRepEmail: string;
+  openingBalanceJpy?: number;
+  advanceCreditUsd?: number;
   verified: boolean;
   archived?: boolean;
   createdAt?: unknown;
@@ -432,6 +435,7 @@ export interface ExportOrder {
   customerCompany: string;
   vehicleId: string;
   vehicleStockCode: string;
+  chassisCode?: string;
   vehicleTitle: string;
   listingType: ListingType;
   destinationCountry: string;
@@ -473,6 +477,7 @@ export interface ExportOrder {
   courierName?: string;
   courierTrackingNumber?: string;
   archived?: boolean;
+  dealDate?: string;
   lockedExchangeRate?: number;
   lockedCurrency?: CurrencyCode;
   lockedRateDate?: string;
@@ -498,24 +503,34 @@ export type ExportDocType =
   | 'export_certificate'
   | 'english_translation'
   | 'bill_of_lading'
+  | 'shipping_manifest'
   | 'auction_sheet'
   | 'inspection_report'
   | 'shipping_instruction'
   | 'payment_receipt'
+  | 'kyc_document'
+  | 'company_document'
   | 'auction_purchase_invoice'
   | 'internal_cost_sheet';
 
+export type DocumentLinkType = 'order' | 'container' | 'client' | 'company';
+
 export interface ExportDocument {
   id: string;
+  linkType?: DocumentLinkType;
   orderId: string;
   orderNumber: string;
   customerId: string;
+  clientName?: string;
   chassisCode?: string;
   containerId?: string;
+  containerNumber?: string;
   title: string;
   docType: ExportDocType;
   fileName: string;
   fileUrl: string;
+  fileSizeBytes?: number;
+  mimeType?: string;
   isCustomerVisible: boolean;
   uploadedByName: string;
   notes: string;
@@ -655,6 +670,15 @@ export interface Inquiry {
   vesselName: string;
   etaDate: string;
   adminNotes: string;
+  nextFollowUpDate?: string;
+  followUpHistory?: Array<{
+    note: string;
+    stage: OrderMilestone;
+    nextFollowUpDate?: string;
+    actorName: string;
+    actorUid: string;
+    timestamp: string;
+  }>;
   assignedRepUid?: string;
   assignedRepName?: string;
   assignedRepEmail?: string;
@@ -884,6 +908,8 @@ export interface FinanceRecord {
   updatedAt?: unknown;
 }
 
+export type HrDocStatus = 'verified' | 'uploaded' | 'pending' | 'missing';
+
 export interface HrEmployee {
   id: string;
   authUid?: string;
@@ -900,6 +926,13 @@ export interface HrEmployee {
   baseSalaryUsd: number;
   baseSalaryPkr?: number;
   commissionRatePct: number;
+  perVehicleCommissionPkr?: number;
+  cnicDocStatus?: HrDocStatus;
+  cnicDocUrl?: string;
+  offerLetterStatus?: HrDocStatus;
+  offerLetterUrl?: string;
+  contractStatus?: HrDocStatus;
+  contractUrl?: string;
   attendanceDaysThisMonth: number;
   leaveDaysRemaining: number;
   annualLeaveBalance?: number;
@@ -1020,6 +1053,7 @@ export type ContainerStage =
 export interface ContainerShipment {
   id: string;
   containerNumber: string;
+  shipmentType?: ShippingMethod;
   sealNumber: string;
   shippingLine: string;
   vesselName: string;

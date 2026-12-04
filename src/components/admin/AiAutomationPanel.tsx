@@ -310,12 +310,12 @@ export function AiAutomationPanel({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-[24px] font-bold text-[#111827] tracking-tight">AI Assistant</h2>
+          <h2 className="auzio-h2 text-[#111827]">AI Assistant</h2>
           <p className="text-[14px] text-[#6B7280] mt-0.5">
             Role-scoped business reports, sales follow-ups, and auction sheet / B/L extraction grounded strictly in live data.
           </p>
         </div>
-        <div className="auzio-card px-4 py-2.5 flex items-center gap-3 text-[12px]">
+        <div className="auzio-card px-4 py-2.5 flex items-center gap-3 text-[13px]">
           <span className="text-[#6B7280] font-medium">Daily Usage</span>
           <span className="font-bold text-[#111827] tabular-nums">
             {usageToday} / {dailyLimit}
@@ -323,34 +323,28 @@ export function AiAutomationPanel({
         </div>
       </div>
 
-      {/* Mode Selector */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Preset Prompt Chips */}
+      <div className="flex flex-wrap items-center gap-2">
         {(
           [
             {
               id: 'daily_report',
               title: 'Daily Business Report',
-              desc: isSalesRep
-                ? 'Summary of your leads, quotes & orders'
-                : 'Summary of live sales, orders & shipments',
               icon: Sparkles,
             },
             {
               id: 'sales_followup',
               title: 'Sales Follow-Up Writer',
-              desc: 'Email & WhatsApp follow-up drafts for active leads',
               icon: Mail,
             },
             {
               id: 'document_extract',
               title: 'Document Extractor',
-              desc: 'Upload PDF/image or paste auction sheet & B/L text',
               icon: FileSearch,
             },
             {
               id: 'business_chat',
               title: 'Business Assistant',
-              desc: 'Ask questions within your role’s live scope',
               icon: Bot,
             },
           ] as const
@@ -362,29 +356,123 @@ export function AiAutomationPanel({
               key={item.id}
               type="button"
               onClick={() => handleSelectTool(item.id)}
-              className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 h-10 px-4 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer ${
                 active
                   ? 'bg-[#0B1B33] text-white border-[#0B1B33]'
-                  : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]/40'
+                  : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#0B1B33]'
               }`}
             >
-              <Icon className={`w-5 h-5 mb-2 ${active ? 'text-[#C8102E]' : 'text-[#0B1B33]'}`} />
-              <div className="text-[14px] font-semibold">{item.title}</div>
-              <div className={`text-[12px] mt-1 ${active ? 'text-slate-300' : 'text-[#6B7280]'}`}>
-                {item.desc}
-              </div>
+              <Icon
+                className={`w-4 h-4 ${active ? 'text-[#F87171]' : 'text-[#C8102E]'}`}
+                strokeWidth={1.75}
+              />
+              <span>{item.title}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Prompt Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <form onSubmit={handleRunAi} className="lg:col-span-5 auzio-card p-5 space-y-4">
-          {tool === 'sales_followup' && scopedInquiries.length > 0 && (
+      {/* Clean Chat Workspace */}
+      <div className="auzio-card overflow-hidden flex flex-col min-h-[520px]">
+        {/* Chat Thread Header */}
+        <div className="px-6 py-4 bg-[#F9FAFB] border-b border-[#E5E7EB] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#0B1B33] text-white flex items-center justify-center">
+              <Bot className="w-4 h-4 text-[#F87171]" strokeWidth={1.75} />
+            </div>
             <div>
-              <label className="block text-[12px] font-semibold text-[#111827] mb-1">
-                Pre-fill From Active Lead
+              <div className="text-[14px] font-semibold text-[#111827]">
+                Auzio Operations Assistant
+              </div>
+              <div className="text-[12px] text-[#6B7280]">
+                Grounded strictly in your role-authorized live records
+              </div>
+            </div>
+          </div>
+          {output && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                className="auzio-btn-admin auzio-btn-secondary h-9 px-3 text-[12px]"
+              >
+                {copied ? (
+                  <Check className="w-4 h-4 text-[#16A34A]" strokeWidth={1.75} />
+                ) : (
+                  <Copy className="w-4 h-4" strokeWidth={1.75} />
+                )}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadMarkdown}
+                className="auzio-btn-admin auzio-btn-secondary h-9 px-3 text-[12px]"
+              >
+                <Download className="w-4 h-4" strokeWidth={1.75} />
+                <span>Download</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Conversation Area */}
+        <div className="flex-1 p-6 space-y-5 overflow-y-auto max-h-[440px] bg-[#F7F8FA]/50">
+          {error && (
+            <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[13px] text-[#DC2626]">
+              {error}
+            </div>
+          )}
+
+          {!error && !output && !loading && (
+            <div className="h-56 flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2">
+              <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mb-1">
+                <Bot className="w-5 h-5 text-[#F87171]" strokeWidth={1.75} />
+              </div>
+              <div className="auzio-h3 text-[#111827]">Ready to assist your workflow</div>
+              <p className="text-[13px] text-[#6B7280]">
+                Pick a preset chip above or type a question below. All answers are grounded in
+                live Firestore data for your role.
+              </p>
+            </div>
+          )}
+
+          {(loading || output) && prompt.trim() && (
+            <div className="flex justify-end">
+              <div className="max-w-2xl rounded-2xl rounded-tr-sm bg-[#0B1B33] text-white px-4 py-3 text-[14px] leading-relaxed">
+                {attachmentFile && (
+                  <div className="text-[12px] text-[#CBD5E1] mb-1.5 font-medium">
+                    Attachment: {attachmentFile.name}
+                  </div>
+                )}
+                <div className="whitespace-pre-wrap">{prompt}</div>
+              </div>
+            </div>
+          )}
+
+          {loading && (
+            <div className="max-w-2xl rounded-2xl rounded-tl-sm bg-white border border-[#E5E7EB] p-5 space-y-3">
+              <div className="h-4 w-1/3 rounded auzio-shimmer" />
+              <div className="h-3 w-full rounded auzio-shimmer" />
+              <div className="h-3 w-5/6 rounded auzio-shimmer" />
+              <div className="h-3 w-4/6 rounded auzio-shimmer" />
+            </div>
+          )}
+
+          {output && (
+            <div className="flex justify-start">
+              <div className="max-w-3xl rounded-2xl rounded-tl-sm bg-white border border-[#E5E7EB] px-5 py-4 text-[14px] text-[#111827] leading-relaxed whitespace-pre-wrap shadow-xs">
+                {output}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Prompt Composer */}
+        <form onSubmit={handleRunAi} className="p-4 sm:p-5 bg-white border-t border-[#E5E7EB] space-y-3">
+          {tool === 'sales_followup' && scopedInquiries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-[12px] font-semibold text-[#6B7280] shrink-0">
+                Pre-fill lead:
               </label>
               <select
                 value={selectedInquiryId}
@@ -397,7 +485,7 @@ export function AiAutomationPanel({
                     );
                   }
                 }}
-                className="auzio-input w-full"
+                className="auzio-input h-9 flex-1 max-w-md text-[13px]"
               >
                 {scopedInquiries.map((i) => (
                   <option key={i.id} value={i.id}>
@@ -409,13 +497,10 @@ export function AiAutomationPanel({
           )}
 
           {tool === 'document_extract' && (
-            <div className="space-y-2">
-              <label className="block text-[12px] font-semibold text-[#111827]">
-                Upload Auction Sheet, B/L, or Invoice (PDF / Image, max 5 MB)
-              </label>
-              <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg border border-dashed border-[#D1D5DB] bg-[#F7F8FA] hover:bg-slate-100 text-[13px] font-medium text-[#111827] cursor-pointer">
-                <Upload className="w-4 h-4 text-[#C8102E]" />
-                <span>{attachmentFile ? attachmentFile.name : 'Choose PDF or Image file...'}</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 px-3.5 h-9 rounded-lg border border-dashed border-[#D1D5DB] bg-[#F7F8FA] hover:bg-[#F3F4F6] text-[13px] font-medium text-[#111827] cursor-pointer">
+                <Upload className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                <span>{attachmentFile ? attachmentFile.name : 'Attach Auction Sheet / B/L (PDF or Image, max 5 MB)'}</span>
                 <input
                   type="file"
                   accept="application/pdf,image/*"
@@ -424,119 +509,54 @@ export function AiAutomationPanel({
                 />
               </label>
               {attachmentFile && (
-                <div className="flex items-center justify-between text-[12px] px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#16A34A]">
-                  <span className="truncate font-medium">Attached: {attachmentFile.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachmentFile(null)}
-                    className="p-0.5 hover:text-[#DC2626] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachmentFile(null)}
+                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#DC2626] hover:underline cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  Remove
+                </button>
               )}
             </div>
           )}
 
-          <div>
-            <label className="block text-[12px] font-semibold text-[#111827] mb-1.5">
-              {tool === 'document_extract'
-                ? 'Extraction Instructions or Pasted Document Text'
-                : 'Instruction / Business Question'}
-            </label>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
             <textarea
-              rows={7}
+              rows={2}
               required={!attachmentFile}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder={
                 tool === 'document_extract'
                   ? 'Upload a PDF/image above or paste Japanese auction sheet / B/L / invoice text here...'
-                  : 'Ask the AI assistant...'
+                  : 'Ask the AI assistant about live orders, leads, inventory, or shipments...'
               }
-              className="auzio-input w-full min-h-[140px]"
+              className="auzio-input h-auto py-2.5 flex-1 min-h-[56px]"
             />
+            <button
+              type="submit"
+              disabled={loading || usageToday >= dailyLimit}
+              className="auzio-btn-admin auzio-btn-primary shrink-0 h-11"
+            >
+              <Send className="w-4 h-4" strokeWidth={1.75} />
+              <span>
+                {usageToday >= dailyLimit
+                  ? 'Daily Limit Reached'
+                  : loading
+                    ? 'Analyzing...'
+                    : 'Send'}
+              </span>
+            </button>
           </div>
-
-          <button
-            type="submit"
-            disabled={loading || usageToday >= dailyLimit}
-            className="auzio-btn-primary w-full"
-          >
-            <Send className="w-4 h-4" />
-            <span>
-              {usageToday >= dailyLimit
-                ? 'Daily Limit Reached'
-                : loading
-                  ? 'Analyzing Live Data...'
-                  : 'Run AI Assistant'}
-            </span>
-          </button>
         </form>
-
-        {/* AI Output Panel */}
-        <div className="lg:col-span-7 auzio-card p-5 flex flex-col">
-          <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
-            <div className="text-[16px] font-semibold text-[#111827]">Generated Output</div>
-            {output && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopy()}
-                  className="auzio-btn-secondary !h-8 !px-3 !text-[12px]"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadMarkdown}
-                  className="auzio-btn-secondary !h-8 !px-3 !text-[12px]"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 pt-4">
-            {error && (
-              <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-[13px] text-[#DC2626]">
-                {error}
-              </div>
-            )}
-            {!error && !output && !loading && (
-              <div className="h-56 flex flex-col items-center justify-center text-center text-[13px] text-[#6B7280]">
-                <Bot className="w-8 h-8 text-[#D1D5DB] mb-2" />
-                <p>Select a workflow on the left and click &ldquo;Run AI Assistant&rdquo;.</p>
-                <p className="text-[12px] mt-1">
-                  Grounded strictly in your role-authorized live records — never invents numbers.
-                </p>
-              </div>
-            )}
-            {loading && (
-              <div className="space-y-3 animate-pulse">
-                <div className="h-4 bg-slate-200 rounded w-1/3" />
-                <div className="h-3 bg-slate-200 rounded w-full" />
-                <div className="h-3 bg-slate-200 rounded w-5/6" />
-                <div className="h-3 bg-slate-200 rounded w-4/6" />
-              </div>
-            )}
-            {output && (
-              <div className="whitespace-pre-wrap text-[14px] text-[#111827] leading-relaxed max-h-[440px] overflow-y-auto pr-1">
-                {output}
-              </div>
-            )}
-          </div>
-        </div>
       </div>
 
       {/* Session History */}
       {history.length > 0 && (
         <div className="auzio-card p-5 space-y-3">
-          <div className="flex items-center gap-2 text-[16px] font-semibold text-[#111827]">
-            <History className="w-4 h-4 text-[#0B1B33]" />
+          <div className="flex items-center gap-2 auzio-h3 text-[#111827]">
+            <History className="w-4 h-4 text-[#0B1B33]" strokeWidth={1.75} />
             <span>Recent AI Session History ({history.length})</span>
           </div>
           <div className="divide-y divide-[#E5E7EB]">

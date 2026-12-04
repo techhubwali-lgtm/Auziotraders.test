@@ -242,6 +242,16 @@ export function AdminVehicleModal({
     setError('');
     if (!validate()) return;
 
+    const inlineBytes =
+      images.reduce((sum, img) => sum + (img.startsWith('data:') ? img.length : 0), 0) +
+      (auctionSheetUrl.startsWith('data:') ? auctionSheetUrl.length : 0);
+    if (inlineBytes > 820_000) {
+      setError(
+        'Combined uploaded photos exceed database document size limit. Please remove a few photos or use external image URLs.'
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       const safeStockCode = stockCode
@@ -715,7 +725,12 @@ export function AdminVehicleModal({
                 accept="image/*"
                 multiple
                 disabled={uploading || images.length >= 10}
-                onChange={(e) => void handleFileUpload(e.target.files)}
+                onChange={(e) => {
+                  const files = e.target.files;
+                  void handleFileUpload(files).finally(() => {
+                    e.target.value = '';
+                  });
+                }}
                 className="hidden"
               />
             </label>
@@ -746,7 +761,13 @@ export function AdminVehicleModal({
                   type="file"
                   accept="image/*"
                   multiple
-                  onChange={(e) => void handleFileUpload(e.target.files)}
+                  disabled={uploading || images.length >= 10}
+                  onChange={(e) => {
+                    const files = e.target.files;
+                    void handleFileUpload(files).finally(() => {
+                      e.target.value = '';
+                    });
+                  }}
                   className="hidden"
                 />
               </label>
@@ -784,7 +805,12 @@ export function AdminVehicleModal({
               <input
                 type="file"
                 accept="image/*,application/pdf"
-                onChange={(e) => void handleAuctionSheetUpload(e.target.files?.[0] || null)}
+                disabled={uploadingSheet}
+                onChange={(e) => {
+                  const selected = e.target.files?.[0] || null;
+                  e.target.value = '';
+                  void handleAuctionSheetUpload(selected);
+                }}
                 className="hidden"
               />
             </label>

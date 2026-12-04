@@ -24,9 +24,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import heroYokohamaTwilightImg from '../assets/images/hero_yokohama_twilight_1796381433807.jpg';
+import contactYokohamaOfficeImg from '../assets/images/contact_yokohama_office_1796381433401.jpg';
 import { InteractiveWorldMap } from '../components/InteractiveWorldMap';
 import { SearchableSelect, type SearchableOption } from '../components/SearchableSelect';
-import { LANDING_MEDIA, WHY_CHOOSE_ITEMS } from '../data/landingDefaults';
+import { RevealOnScroll, SectionHeader, StatusBadge } from '../components/ui/DesignSystem';
+import { WHY_CHOOSE_ITEMS } from '../data/landingDefaults';
 import { formatMoney, getPortById } from '../data/ports';
 import { WORLD_COUNTRIES, getWorldCountryByCode } from '../data/worldCountriesPorts';
 import { isValidEmail, isValidIntlPhone } from '../utils/formatters';
@@ -259,6 +262,15 @@ export function LandingView({
   ).trim();
   const resolvedEmail = (settings.supportEmail || landingContent.contactEmail || '').trim();
 
+  // Prefer the high-resolution Yokohama twilight Ro-Ro port photo unless an admin uploaded a custom remote/data CMS image
+  const heroBackdropUrl =
+    landingContent.heroImageUrl &&
+    (landingContent.heroImageUrl.startsWith('http://') ||
+      landingContent.heroImageUrl.startsWith('https://') ||
+      landingContent.heroImageUrl.startsWith('data:'))
+      ? landingContent.heroImageUrl
+      : heroYokohamaTwilightImg;
+
   const fmt = (usd: number) => formatMoney(usd, currency, liveFx.rates);
 
   const countryOptions = useMemo<SearchableOption[]>(
@@ -366,74 +378,88 @@ export function LandingView({
       )}
 
       {/* =====================================================================
-          SECTION 1: HERO SECTION
+          SECTION 1: HERO SECTION (Yokohama Twilight Ro-Ro Port + Glass Corridor)
       ====================================================================== */}
-      <section className="relative bg-[#0B1B33] text-white overflow-hidden">
-        {/* Full-Bleed Automotive & Yokohama Port Backdrop */}
-        <div className="absolute inset-0">
-          <img
-            src={landingContent.heroImageUrl || LANDING_MEDIA.yard}
-            alt="Japanese used vehicles staged at Yokohama export port beside international Ro-Ro car carrier ship"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center opacity-35"
-          />
-          <div className="absolute inset-0 bg-[#0B1B33]/75" />
-        </div>
+      <section className="relative bg-[#0B1426] text-white overflow-hidden">
+        <img
+          src={heroBackdropUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(to right, rgba(11, 20, 38, 0.92), rgba(11, 20, 38, 0.72))',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1426]/75 via-transparent to-[#0B1426]/25"
+        />
 
         {/* Main Hero Content */}
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-12 sm:pt-18 sm:pb-16 lg:pt-20 lg:pb-18">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
-            {/* Left Column: Commanding Editorial Copy & Focused Actions */}
+        <div className="relative auzio-container pt-8 pb-8 sm:pt-12 sm:pb-12">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            {/* Left Column: Display Copy & Equal-Height CTA Row */}
             <div className="lg:col-span-7 space-y-5">
-              <div className="inline-flex items-center gap-3 text-xs font-semibold tracking-wide text-red-400">
+              <div className="inline-flex items-center gap-3 auzio-eyebrow text-[#F87171]">
                 <span className="w-8 h-px bg-[#C8102E] shrink-0" aria-hidden="true" />
                 <span>{landingContent.heroSecondaryHeadline}</span>
               </div>
 
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-[1.1] text-white [text-wrap:balance] max-w-2xl">
+              <h1 className="auzio-display text-white [text-wrap:balance] max-w-2xl">
                 {landingContent.heroHeadline}
               </h1>
 
-              <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
+              <p className="text-[16px] text-[#E2E8F0] leading-relaxed max-w-xl">
                 {landingContent.heroDescription}
               </p>
 
-              {/* Focused CTA Hierarchy */}
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              {/* Three Equal-Height 44px CTA Buttons */}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => jumpToCatalog('curated')}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="auzio-btn auzio-btn-primary whitespace-nowrap shrink-0"
                 >
                   <span>Browse Stock</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-5 h-5" strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
                   onClick={() => jumpToCatalog('live_auctions')}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="auzio-btn auzio-btn-ghost whitespace-nowrap shrink-0"
                 >
-                  <Gavel className="w-4 h-4 text-red-300" />
+                  <Gavel className="w-5 h-5 text-[#F87171]" strokeWidth={1.75} />
                   <span>Live Auctions</span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenSourcingWizard}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="auzio-btn auzio-btn-ghost whitespace-nowrap shrink-0"
                 >
                   <span>Request a Vehicle</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-5 h-5" strokeWidth={1.75} />
                 </button>
               </div>
             </div>
 
-            {/* Right Column: Export Corridor & Account Access Card */}
+            {/* Right Column: Active Export Corridor Glassmorphism Card */}
             <div className="lg:col-span-5">
-              <div className="rounded-xl bg-[#0B1B33]/90 backdrop-blur-sm border border-white/15 p-6 shadow-xl space-y-5">
+              <div className="rounded-2xl bg-[#0B1426]/68 backdrop-blur-md border border-white/15 p-6 shadow-[0_18px_44px_rgba(0,0,0,0.42)] space-y-5">
                 <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
                   <div>
-                    <div className="text-xs font-medium text-slate-400">Active Export Corridor</div>
-                    <div className="text-base font-bold text-white mt-0.5">
+                    <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#CBD5E1]">
+                      Active Export Corridor
+                    </div>
+                    <div className="auzio-h3 text-white mt-0.5">
                       Japan &rarr; {activePort.name}
                     </div>
                   </div>
@@ -444,29 +470,108 @@ export function LandingView({
                         .getElementById('shipping-network')
                         ?.scrollIntoView({ behavior: 'smooth' })
                     }
-                    className="text-xs font-semibold text-red-400 hover:text-red-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="text-[13px] font-semibold text-[#F87171] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Change Port
                   </button>
                 </div>
 
-                <dl className="grid grid-cols-2 gap-x-5 gap-y-4 text-xs">
+                {/* Animated Maritime Route-Line Visualizer */}
+                <div className="rounded-xl bg-[#0B1B33]/75 border border-white/10 px-3.5 py-3">
+                  <div className="flex items-center justify-between text-[11px] font-semibold tracking-wide text-[#CBD5E1] mb-1">
+                    <span className="inline-flex items-center gap-1.5 text-white">
+                      <Anchor className="w-3.5 h-3.5 text-[#F87171]" strokeWidth={1.75} />
+                      <span>Yokohama (JPYOK)</span>
+                    </span>
+                    <span className="tabular-nums text-[#CBD5E1]">
+                      {activePort.transitDaysMin > 0 && activePort.transitDaysMax > 0
+                        ? `${activePort.transitDaysMin}–${activePort.transitDaysMax}d sea`
+                        : 'Ro-Ro / Container'}
+                    </span>
+                    <span className="text-white truncate max-w-[42%] text-right">
+                      {activePort.name}
+                      {activePort.unLocode ? ` (${activePort.unLocode})` : ''}
+                    </span>
+                  </div>
+                  <svg
+                    viewBox="0 0 320 34"
+                    className="w-full h-8 overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id="auzioCorridorStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#C8102E" />
+                        <stop offset="55%" stopColor="#F87171" />
+                        <stop offset="100%" stopColor="#FFFFFF" />
+                      </linearGradient>
+                    </defs>
+                    {/* Subtle base shipping lane arc */}
+                    <path
+                      id="auzioHeroCorridorPath"
+                      d="M 16 24 Q 160 2 304 24"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.16)"
+                      strokeWidth="1.5"
+                    />
+                    {/* Animated flowing dashed maritime lane */}
+                    <path
+                      d="M 16 24 Q 160 2 304 24"
+                      fill="none"
+                      stroke="url(#auzioCorridorStroke)"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      className="auzio-route-flow"
+                    />
+                    {/* Moving vessel transit marker */}
+                    <circle r="3" fill="#FFFFFF">
+                      <animateMotion
+                        dur="4.2s"
+                        repeatCount="indefinite"
+                        path="M 16 24 Q 160 2 304 24"
+                      />
+                    </circle>
+                    {/* Departure Hub Pulse (Yokohama) */}
+                    <circle
+                      cx="16"
+                      cy="24"
+                      r="5"
+                      fill="none"
+                      stroke="#C8102E"
+                      strokeWidth="1.5"
+                      className="auzio-corridor-pulse"
+                    />
+                    <circle cx="16" cy="24" r="3.5" fill="#C8102E" />
+                    {/* Arrival Port Pulse */}
+                    <circle
+                      cx="304"
+                      cy="24"
+                      r="5"
+                      fill="none"
+                      stroke="#F87171"
+                      strokeWidth="1.5"
+                      className="auzio-corridor-pulse"
+                    />
+                    <circle cx="304" cy="24" r="3.5" fill="#FFFFFF" stroke="#C8102E" strokeWidth="1.5" />
+                  </svg>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-x-5 gap-y-4 text-[13px]">
                   <div>
-                    <dt className="text-slate-400">Departure Hubs</dt>
+                    <dt className="text-[#CBD5E1]">Departure Hubs</dt>
                     <dd className="font-semibold text-white mt-1">Yokohama · Nagoya · Kobe</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-400">Destination Country</dt>
+                    <dt className="text-[#CBD5E1]">Destination Country</dt>
                     <dd className="font-semibold text-white mt-1 truncate">{activeCountry.name}</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-400">Pricing Basis</dt>
-                    <dd className="font-semibold text-red-400 mt-1 tabular-nums">
+                    <dt className="text-[#CBD5E1]">Pricing Basis</dt>
+                    <dd className="font-semibold text-[#F87171] mt-1 tabular-nums">
                       FOB &amp; Live CIF ({currency})
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-slate-400">Pre-Export Checks</dt>
+                    <dt className="text-[#CBD5E1]">Pre-Export Checks</dt>
                     <dd className="font-semibold text-white mt-1">JEVIC · QISJ · Auction Sheet</dd>
                   </div>
                 </dl>
@@ -475,8 +580,8 @@ export function LandingView({
                 <div className="pt-4 border-t border-white/10">
                   {isAuthenticated ? (
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-400">Signed in as</span>
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="text-[#CBD5E1]">Signed in as</span>
                         <span className="font-semibold text-white truncate max-w-[60%]">
                           {userProfile?.displayName || 'Member'}
                         </span>
@@ -484,33 +589,33 @@ export function LandingView({
                       <button
                         type="button"
                         onClick={onOpenDashboard}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                        className="w-full auzio-btn auzio-btn-secondary h-10 text-[14px]"
                       >
-                        <LayoutDashboard className="w-4 h-4" />
+                        <LayoutDashboard className="w-5 h-5" strokeWidth={1.75} />
                         <span>Open My Dashboard</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                       </button>
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      <div className="text-xs text-slate-300">
+                      <div className="text-[13px] text-[#CBD5E1]">
                         Buyer, Dealer, or Team Portal Access
                       </div>
                       <div className="grid grid-cols-2 gap-2.5">
                         <button
                           type="button"
                           onClick={() => onOpenLogin('login')}
-                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/18 border border-white/15 text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                          className="auzio-btn auzio-btn-ghost h-10 text-[13px]"
                         >
-                          <LogIn className="w-3.5 h-3.5 text-red-400" />
+                          <LogIn className="w-4 h-4 text-[#F87171]" strokeWidth={1.75} />
                           <span>Login</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenLogin('signup')}
-                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-950 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                          className="auzio-btn auzio-btn-secondary h-10 text-[13px]"
                         >
-                          <UserPlus className="w-3.5 h-3.5" />
+                          <UserPlus className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
                           <span>Sign Up</span>
                         </button>
                       </div>
@@ -522,23 +627,26 @@ export function LandingView({
           </div>
         </div>
 
-        {/* Clean Factual Bottom Trust Bar */}
-        <div className="relative border-t border-white/10 bg-[#0B1B33]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-slate-300">
-              <span>Yokohama Export Coordination</span>
-              <span className="hidden sm:inline text-white/30" aria-hidden="true">
-                ·
-              </span>
-              <span>Itemized FOB &amp; CIF Proforma Invoices</span>
-              <span className="hidden sm:inline text-white/30" aria-hidden="true">
-                ·
-              </span>
-              <span>UK &amp; Worldwide Ro-Ro / Container Shipping</span>
-              <span className="hidden sm:inline text-white/30" aria-hidden="true">
-                ·
-              </span>
-              <span>Verified Pre-Export Documentation</span>
+        {/* 4-Item Claims Strip with Icons & Thin Dividers */}
+        <div className="relative border-t border-white/10 bg-[#0B1426]/85 backdrop-blur-sm">
+          <div className="auzio-container py-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-0 sm:divide-x sm:divide-white/15 text-[13px] text-[#CBD5E1]">
+              <div className="flex items-center gap-2 sm:px-4 first:sm:pl-0">
+                <Anchor className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <span>Yokohama Export Coordination</span>
+              </div>
+              <div className="flex items-center gap-2 sm:px-4">
+                <FileCheck2 className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <span>Itemized FOB &amp; CIF Proforma Invoices</span>
+              </div>
+              <div className="flex items-center gap-2 sm:px-4">
+                <Ship className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <span>UK &amp; Worldwide Ro-Ro / Container Shipping</span>
+              </div>
+              <div className="flex items-center gap-2 sm:px-4">
+                <ShieldCheck className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <span>Verified Pre-Export Documentation</span>
+              </div>
             </div>
           </div>
         </div>
@@ -549,45 +657,45 @@ export function LandingView({
       ====================================================================== */}
       {realStats.exportedCount > 0 && (
         <section ref={statsRef} className="bg-white border-b border-[#E5E7EB]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 lg:gap-6">
-              <div className="flex flex-col justify-between p-5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
-                <div className="text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+          <div className="auzio-container py-8">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+              <div className="auzio-card-web p-6">
+                <div className="auzio-h1 text-[#111827] tabular-nums">
                   <AnimatedCounter
                     target={realStats.exportedCount}
                     suffix=""
                     active={statsVisible}
                   />
                 </div>
-                <div className="mt-1.5">
-                  <div className="text-sm font-semibold text-[#0B1B33]">Vehicles Exported</div>
-                  <div className="text-xs text-[#6B7280] mt-0.5">Shipped &amp; completed orders</div>
+                <div className="mt-2">
+                  <div className="text-[16px] font-semibold text-[#0B1B33]">Vehicles Exported</div>
+                  <div className="text-[13px] text-[#6B7280] mt-0.5">Shipped &amp; completed orders</div>
                 </div>
               </div>
-              <div className="flex flex-col justify-between p-5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
-                <div className="text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+              <div className="auzio-card-web p-6">
+                <div className="auzio-h1 text-[#111827] tabular-nums">
                   <AnimatedCounter
                     target={realStats.countriesCount}
                     suffix=""
                     active={statsVisible}
                   />
                 </div>
-                <div className="mt-1.5">
-                  <div className="text-sm font-semibold text-[#0B1B33]">Destination Countries</div>
-                  <div className="text-xs text-[#6B7280] mt-0.5">Active export corridors</div>
+                <div className="mt-2">
+                  <div className="text-[16px] font-semibold text-[#0B1B33]">Destination Countries</div>
+                  <div className="text-[13px] text-[#6B7280] mt-0.5">Active export corridors</div>
                 </div>
               </div>
-              <div className="flex flex-col justify-between p-5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
-                <div className="text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+              <div className="auzio-card-web p-6">
+                <div className="auzio-h1 text-[#111827] tabular-nums">
                   <AnimatedCounter
                     target={realStats.stockCount}
                     suffix=""
                     active={statsVisible}
                   />
                 </div>
-                <div className="mt-1.5">
-                  <div className="text-sm font-semibold text-[#0B1B33]">Vehicles Available</div>
-                  <div className="text-xs text-[#6B7280] mt-0.5">Active inventory ready for export</div>
+                <div className="mt-2">
+                  <div className="text-[16px] font-semibold text-[#0B1B33]">Vehicles Available</div>
+                  <div className="text-[13px] text-[#6B7280] mt-0.5">Active inventory ready for export</div>
                 </div>
               </div>
             </div>
@@ -600,26 +708,15 @@ export function LandingView({
       ====================================================================== */}
       <section
         id="vehicle-catalog"
-        className="relative py-10 sm:py-12 bg-[#F7F8FA] border-b border-[#E5E7EB] scroll-mt-24"
+        className="relative py-12 sm:py-16 bg-[#F7F8FA] border-b border-[#E5E7EB] scroll-mt-24"
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-5">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
-              Direct Japan Export Inventory &amp; Auction Access
-            </div>
-            <h2 className="text-2xl font-bold text-[#111827] tracking-tight mt-1">
-              Browse Stock &amp; Live Japanese Auctions
-            </h2>
-            <p className="text-sm text-[#6B7280] mt-1">
-              Switch between available export stock, live Japanese auctions, and JP direct dealers
-              with real-time CIF estimates to{' '}
-              <strong className="text-[#111827]">
-                {activePort.name}, {activePort.country}
-              </strong>
-              .
-            </p>
-          </div>
-        </div>
+        <RevealOnScroll className="auzio-container mb-8">
+          <SectionHeader
+            eyebrow="Direct Japan Export Inventory & Auction Access"
+            title="Browse Stock & Live Japanese Auctions"
+            description={`Switch between available export stock, live Japanese auctions, and JP direct dealers with real-time CIF estimates to ${activePort.name}, ${activePort.country}.`}
+          />
+        </RevealOnScroll>
 
         <CatalogView
           embedded
@@ -657,54 +754,73 @@ export function LandingView({
       {/* =====================================================================
           SECTION 4: WHY CHOOSE AUZIO TRADERS?
       ====================================================================== */}
-      <section className="py-14 sm:py-16 bg-white border-b border-[#E5E7EB]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
-            <div className="max-w-2xl">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
-                Direct Japan Export Coordination
-              </div>
-              <h2 className="text-2xl font-bold text-[#111827] tracking-tight mt-1">
-                Why Choose Auzio Traders?
-              </h2>
-              <p className="text-sm text-[#6B7280] mt-2">
-                Every purchase is backed by verifiable Japanese inspection records, transparent
-                commercial terms, and dedicated Yokohama export logistics.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigateView('how_to_buy', { anchor: 'services' })}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <span>Our Services &amp; How to Buy</span>
-                <ArrowRight className="w-4 h-4 text-red-400" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateView('how_to_buy', { anchor: 'about' })}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#E5E7EB] hover:border-[#0B1B33] text-[#111827] text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <span>About Auzio Traders</span>
-              </button>
-            </div>
-          </div>
+      <section className="relative overflow-hidden auzio-section auzio-blueprint-bg border-b border-[#E5E7EB]">
+        {/* Subtle Yokohama port architectural blueprint compass & coordinate overlay */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 640 640"
+          className="pointer-events-none absolute -right-24 -top-16 w-[540px] h-[540px] text-[#0B1B33] opacity-[0.045]"
+        >
+          <circle cx="320" cy="320" r="290" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="6 8" />
+          <circle cx="320" cy="320" r="210" fill="none" stroke="currentColor" strokeWidth="1" />
+          <circle cx="320" cy="320" r="120" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="3 6" />
+          <line x1="320" y1="16" x2="320" y2="624" stroke="currentColor" strokeWidth="1" />
+          <line x1="16" y1="320" x2="624" y2="320" stroke="currentColor" strokeWidth="1" />
+          <path d="M 96 520 Q 320 260 560 120" fill="none" stroke="#C8102E" strokeWidth="1.5" strokeDasharray="5 7" />
+          <circle cx="320" cy="320" r="5" fill="currentColor" />
+        </svg>
+
+        <div className="relative auzio-container">
+          <RevealOnScroll>
+            <SectionHeader
+              eyebrow="Direct Japan Export Coordination"
+              title="Why Choose Auzio Traders?"
+              description="Every purchase is backed by verifiable Japanese inspection records, transparent commercial terms, and dedicated Yokohama export logistics."
+              action={
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateView('how_to_buy', { anchor: 'services' })}
+                    className="auzio-btn auzio-btn-primary"
+                  >
+                    <span>Our Services &amp; How to Buy</span>
+                    <ArrowRight className="w-5 h-5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateView('how_to_buy', { anchor: 'about' })}
+                    className="auzio-btn auzio-btn-secondary"
+                  >
+                    <span>About Auzio Traders</span>
+                  </button>
+                </div>
+              }
+            />
+          </RevealOnScroll>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {WHY_CHOOSE_ITEMS.map((item, idx) => {
               const Icon = WHY_ICONS[idx % WHY_ICONS.length];
               return (
-                <div
-                  key={item.id}
-                  className="bg-[#F7F8FA] rounded-xl border border-[#E5E7EB] p-6 hover:bg-white hover:shadow-sm transition-all"
-                >
-                  <div className="w-10 h-10 rounded-lg bg-[#0B1B33] text-white flex items-center justify-center mb-4">
-                    <Icon className="w-5 h-5" />
+                <RevealOnScroll key={item.id} delayMs={idx * 75} className="h-full">
+                  <div className="auzio-card-web auzio-service-card h-full p-6 flex flex-col justify-between">
+                    <div>
+                      <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mb-5">
+                        <Icon className="w-5 h-5" strokeWidth={1.75} />
+                      </div>
+                      <h3 className="auzio-h3 text-[#111827]">{item.title}</h3>
+                      <p className="text-[14px] text-[#6B7280] mt-2 leading-relaxed">{item.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateView('how_to_buy', { anchor: 'services' })}
+                      className="mt-5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#C8102E] hover:text-[#A50D26] cursor-pointer"
+                    >
+                      <span>Explore Service</span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
+                    </button>
                   </div>
-                  <h3 className="text-base font-semibold text-[#111827]">{item.title}</h3>
-                  <p className="text-sm text-[#6B7280] mt-2 leading-relaxed">{item.description}</p>
-                </div>
+                </RevealOnScroll>
               );
             })}
           </div>
@@ -714,42 +830,37 @@ export function LandingView({
       {/* =====================================================================
           SECTION 5: GLOBAL SHIPPING NETWORK
       ====================================================================== */}
-      <section id="shipping-network" className="py-14 sm:py-16 bg-[#F7F8FA] scroll-mt-24">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="max-w-2xl">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-[#c8102e]">
-                Worldwide Maritime Logistics
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0c0f16] tracking-tight mt-1">
-                Global Shipping Network
-              </h2>
-              <p className="text-sm sm:text-base text-[#4a6280] mt-2">
-                Select any country and UN/LOCODE shipping port below to view verified Ro-Ro and
-                container rates from Japan or request a custom freight quote.
-              </p>
-            </div>
-          </div>
+      <section id="shipping-network" className="auzio-section bg-[#F7F8FA] scroll-mt-24">
+        <div className="auzio-container space-y-8">
+          <RevealOnScroll>
+            <SectionHeader
+              eyebrow="Worldwide Maritime Logistics"
+              title="Global Shipping Network"
+              description="Select any country and UN/LOCODE shipping port below to view verified Ro-Ro and container rates from Japan or request a custom freight quote."
+            />
+          </RevealOnScroll>
 
-          <InteractiveWorldMap
-            selectedPortId={selectedPortId}
-            onSelectDestination={(cCode, pId) => {
-              onCountryChange(cCode);
-              onPortChange(pId);
-            }}
-          />
+          <RevealOnScroll delayMs={80}>
+            <InteractiveWorldMap
+              selectedPortId={selectedPortId}
+              onSelectDestination={(cCode, pId) => {
+                onCountryChange(cCode);
+                onPortChange(pId);
+              }}
+            />
+          </RevealOnScroll>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Destination Country & Port Rate Lookup Card */}
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-[#dce6f4] p-6 space-y-5 shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)]">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#0c0f16]">
-                <Globe2 className="w-4 h-4 text-[#1557c0]" />
+            <div className="lg:col-span-7 auzio-card-web p-6 space-y-5">
+              <div className="flex items-center gap-2.5 auzio-h3 text-[#111827]">
+                <Globe2 className="w-5 h-5 text-[#C8102E]" strokeWidth={1.75} />
                 <span>Check Destination Port Availability &amp; Rates</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                     Destination Country / Territory
                   </label>
                   <SearchableSelect
@@ -761,7 +872,7 @@ export function LandingView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                     Destination Port (UN/LOCODE)
                   </label>
                   <SearchableSelect
@@ -775,25 +886,23 @@ export function LandingView({
               </div>
 
               {activePort.rateAvailable !== false && activePort.roroRatePerM3Usd > 0 ? (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+                <div className="rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold text-[#111827]">
+                      <div className="text-[16px] font-semibold text-[#111827]">
                         {activePort.name}, {activePort.country}
                         {activePort.unLocode && (
-                          <span className="ml-2 tabular-nums text-xs text-[#6B7280]">
+                          <span className="ml-2 tabular-nums text-[13px] text-[#6B7280] font-normal">
                             [{activePort.unLocode}]
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-[#6B7280] mt-0.5">{activePort.corridorNote}</div>
+                      <div className="text-[13px] text-[#6B7280] mt-0.5">{activePort.corridorNote}</div>
                     </div>
-                    <span className="text-xs font-semibold text-[#16A34A]">
-                      Supported Destination
-                    </span>
+                    <StatusBadge tone="green" label="Supported Destination" />
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E5E7EB] text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[#E5E7EB] text-[13px]">
                     <div>
                       <div className="text-[#6B7280]">Ro-Ro Tariff</div>
                       <div className="font-semibold text-[#111827] mt-0.5 tabular-nums">
@@ -821,13 +930,13 @@ export function LandingView({
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl bg-red-50 border border-red-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <div className="text-sm font-bold text-[#111827]">
+                    <div className="text-[14px] font-semibold text-[#111827]">
                       Custom Shipping Quote Required — {activePort.name}, {activePort.country}
                       {activePort.unLocode ? ` (${activePort.unLocode})` : ''}
                     </div>
-                    <p className="text-xs text-[#6B7280] mt-1">
+                    <p className="text-[13px] text-[#6B7280] mt-1">
                       Published online Ro-Ro/container rates are not yet listed for this destination
                       port. Request an exact carrier tariff from our Yokohama logistics desk.
                     </p>
@@ -840,7 +949,7 @@ export function LandingView({
                         `Hello Auzio Traders logistics team, please provide an exact ocean freight quotation (Ro-Ro and Container) from Japan to ${activePort.name}, ${activePort.country} (UN/LOCODE: ${activePort.unLocode || 'N/A'}).`
                       )
                     }
-                    className="shrink-0 px-4 py-2.5 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                    className="auzio-btn auzio-btn-primary shrink-0"
                   >
                     Request Shipping Quote
                   </button>
@@ -849,19 +958,19 @@ export function LandingView({
             </div>
 
             {/* Japanese Departure Ports */}
-            <div className="lg:col-span-5 bg-white rounded-xl border border-[#E5E7EB] p-6">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#111827] mb-4">
-                <Anchor className="w-4 h-4 text-[#C8102E]" />
+            <div className="lg:col-span-5 auzio-card-web p-6">
+              <div className="flex items-center gap-2.5 auzio-h3 text-[#111827] mb-4">
+                <Anchor className="w-5 h-5 text-[#C8102E]" strokeWidth={1.75} />
                 <span>Japanese Departure Ports</span>
               </div>
               <div className="divide-y divide-[#E5E7EB]">
                 {JAPAN_EXPORT_PORTS.map((jp) => (
-                  <div key={jp.code} className="py-2.5 flex items-start justify-between gap-3">
+                  <div key={jp.code} className="py-3 flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-xs font-semibold text-[#111827]">{jp.name}</div>
-                      <div className="text-xs text-[#6B7280] mt-0.5">{jp.note}</div>
+                      <div className="text-[14px] font-semibold text-[#111827]">{jp.name}</div>
+                      <div className="text-[13px] text-[#6B7280] mt-0.5">{jp.note}</div>
                     </div>
-                    <span className="tabular-nums text-xs font-semibold text-[#6B7280] shrink-0">
+                    <span className="tabular-nums text-[12px] font-semibold text-[#0B1B33] bg-[#F7F8FA] border border-[#E5E7EB] px-2.5 py-0.5 rounded-full shrink-0">
                       {jp.code}
                     </span>
                   </div>
@@ -877,59 +986,55 @@ export function LandingView({
       ====================================================================== */}
       <section
         id="testimonials"
-        className="py-16 sm:py-20 bg-white border-y border-slate-200 scroll-mt-24"
+        className="auzio-section bg-white border-y border-[#E5E7EB] scroll-mt-24"
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#c8102e]">
-                Verified Buyer Feedback
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight mt-1">
-                Customer Testimonials
-              </h2>
-              <p className="text-sm text-slate-600 mt-1.5">
-                Authentic delivery reviews from verified Auzio Traders international vehicle buyers.
-              </p>
-            </div>
-
-            {approvedTestimonials.length > 1 && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTestimonialIdx((prev) =>
-                      prev === 0 ? approvedTestimonials.length - 1 : prev - 1
-                    )
-                  }
-                  aria-label="Previous testimonial"
-                  className="w-9 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTestimonialIdx((prev) => (prev + 1) % approvedTestimonials.length)
-                  }
-                  aria-label="Next testimonial"
-                  className="w-9 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-          </div>
+        <div className="auzio-container">
+          <RevealOnScroll>
+            <SectionHeader
+            eyebrow="Verified Buyer Feedback"
+            title="Customer Testimonials"
+            description="Authentic delivery reviews from verified Auzio Traders international vehicle buyers."
+            action={
+              approvedTestimonials.length > 1 ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTestimonialIdx((prev) =>
+                        prev === 0 ? approvedTestimonials.length - 1 : prev - 1
+                      )
+                    }
+                    aria-label="Previous testimonial"
+                    className="w-10 h-10 rounded-[10px] border border-[#E5E7EB] bg-white hover:bg-[#F7F8FA] flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronLeft className="w-5 h-5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTestimonialIdx((prev) => (prev + 1) % approvedTestimonials.length)
+                    }
+                    aria-label="Next testimonial"
+                    className="w-10 h-10 rounded-[10px] border border-[#E5E7EB] bg-white hover:bg-[#F7F8FA] flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronRight className="w-5 h-5" strokeWidth={1.75} />
+                  </button>
+                </div>
+              ) : undefined
+            }
+          />
+          </RevealOnScroll>
 
           {approvedTestimonials.length === 0 ? (
-            <div className="bg-slate-50 rounded-2xl border border-slate-200 p-8 sm:p-10 text-center max-w-3xl mx-auto space-y-4">
-              <div className="w-12 h-12 rounded-full bg-red-50 text-[#c8102e] flex items-center justify-center mx-auto">
-                <Award className="w-6 h-6" />
+            <RevealOnScroll delayMs={80}>
+            <div className="auzio-card-web bg-[#F7F8FA] p-8 sm:p-10 text-center max-w-3xl mx-auto space-y-4">
+              <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mx-auto">
+                <Award className="w-5 h-5" strokeWidth={1.75} />
               </div>
-              <h3 className="text-lg font-bold text-slate-950">
+              <h3 className="auzio-h3 text-[#111827]">
                 Verified Customer Reviews — Published Directly from Real Deliveries
               </h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
+              <p className="text-[14px] text-[#6B7280] leading-relaxed">
                 Auzio Traders only publishes genuine, verified customer reviews. Once approved by
                 our export management team, buyer testimonials—complete with country, vehicle
                 purchased, and star rating—appear automatically here.
@@ -942,12 +1047,13 @@ export function LandingView({
                     'Hello Auzio Traders team, I recently imported a vehicle through Auzio Traders and would like to submit my verified review.'
                   )
                 }
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                className="auzio-btn auzio-btn-primary"
               >
                 <span>Share Your Delivery Experience</span>
-                <ArrowRight className="w-3.5 h-3.5 text-red-400" />
+                <ArrowRight className="w-5 h-5" strokeWidth={1.75} />
               </button>
             </div>
+            </RevealOnScroll>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {approvedTestimonials
@@ -962,51 +1068,51 @@ export function LandingView({
                     : []
                 )
                 .slice(0, Math.min(3, approvedTestimonials.length))
-                .map((rev) => (
-                  <div
-                    key={rev.id}
-                    className="bg-slate-50 rounded-2xl border border-slate-200 p-6 flex flex-col justify-between shadow-xs"
-                  >
+                .map((rev, idx) => (
+                  <RevealOnScroll key={rev.id} delayMs={idx * 80} className="h-full">
+                    <div className="auzio-card-web auzio-card-hover h-full p-6 flex flex-col justify-between">
                     <div className="space-y-3">
-                      <div className="flex items-center gap-1 text-red-500">
+                      <div className="flex items-center gap-1 text-[#C8102E]">
                         {Array.from({ length: 5 }).map((_, i) => (
                           <Star
                             key={i}
-                            className={`w-4 h-4 ${i < rev.rating ? 'fill-[#c8102e]' : 'text-slate-200'}`}
+                            className={`w-4 h-4 ${i < rev.rating ? 'fill-[#C8102E]' : 'text-[#E5E7EB]'}`}
+                            strokeWidth={1.75}
                           />
                         ))}
                       </div>
-                      <p className="text-sm text-slate-700 leading-relaxed">
+                      <p className="text-[14px] text-[#111827] leading-relaxed">
                         &ldquo;{rev.reviewText}&rdquo;
                       </p>
                     </div>
 
-                    <div className="mt-5 pt-4 border-t border-slate-200/80 flex items-center gap-3">
+                    <div className="mt-5 pt-4 border-t border-[#E5E7EB] flex items-center gap-3">
                       {rev.photoUrl ? (
                         <img
                           src={rev.photoUrl}
                           alt={rev.customerName}
                           loading="lazy"
-                          className="w-10 h-10 rounded-full object-cover border border-slate-200"
+                          className="w-10 h-10 rounded-full object-cover border border-[#E5E7EB]"
                         />
                       ) : (
-                        <div className="w-10 h-10 rounded-full bg-slate-950 text-red-400 font-bold text-sm flex items-center justify-center">
+                        <div className="w-10 h-10 rounded-full bg-[#0B1B33] text-white font-semibold text-[14px] flex items-center justify-center">
                           {rev.customerName.charAt(0).toUpperCase()}
                         </div>
                       )}
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-950 flex items-center gap-1.5">
+                        <div className="text-[14px] font-semibold text-[#111827] flex items-center gap-1.5">
                           <span className="truncate">{rev.customerName}</span>
                           {rev.verified && (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" strokeWidth={1.75} />
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-[13px] text-[#6B7280] truncate">
                           {rev.country} · {rev.vehiclePurchased}
                         </div>
                       </div>
                     </div>
-                  </div>
+                    </div>
+                  </RevealOnScroll>
                 ))}
             </div>
           )}
@@ -1016,92 +1122,143 @@ export function LandingView({
       {/* =====================================================================
           SECTION 7: CONTACT US & SHIPPING QUOTE DESK
       ====================================================================== */}
-      <section id="contact" className="py-14 sm:py-16 bg-[#F7F8FA] scroll-mt-24">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-            {/* Left: Verified Contact Channels (Single source from Settings > Company Profile) */}
+      <section
+        id="contact"
+        className="relative overflow-hidden auzio-section auzio-maritime-contact-bg scroll-mt-24"
+      >
+        {/* Subtle dark-tinted maritime shipping route backdrop */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1200 520"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full text-[#0B1B33] opacity-[0.06]"
+        >
+          <path d="M -40 420 Q 340 160 720 260 T 1240 110" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="6 8" />
+          <path d="M -20 300 Q 410 440 810 190 T 1240 280" fill="none" stroke="#C8102E" strokeWidth="1.25" strokeDasharray="4 8" />
+          <path d="M 140 520 Q 520 260 980 340" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="3 7" />
+          <circle cx="720" cy="260" r="4" fill="currentColor" />
+          <circle cx="810" cy="190" r="4" fill="#C8102E" />
+          <circle cx="340" cy="240" r="3" fill="currentColor" />
+        </svg>
+
+        <div className="relative auzio-container">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10">
+            {/* Left: Yokohama Office Visual Banner + Verified Contact Channels */}
             <div className="lg:col-span-5 space-y-6">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-[#C8102E]">
-                  Direct Japan Export Desk
+              <RevealOnScroll>
+                <div>
+                  <div className="auzio-eyebrow">Direct Japan Export Desk</div>
+                  <h2 className="auzio-h2 text-[#111827] mt-1.5">
+                    Contact {settings.companyName || 'Auzio Traders'}
+                  </h2>
+                  <p className="text-[16px] text-[#4B5563] mt-2 leading-relaxed">
+                    Need a custom shipping quotation, dealer volume pricing, or auction sheet
+                    translation? Reach our export specialists directly.
+                  </p>
                 </div>
-                <h2 className="text-2xl font-bold text-[#111827] tracking-tight mt-1">
-                  Contact {settings.companyName || 'Auzio Traders'}
-                </h2>
-                <p className="text-sm text-[#6B7280] mt-2 leading-relaxed">
-                  Need a custom shipping quotation, dealer volume pricing, or auction sheet
-                  translation? Reach our export specialists directly.
-                </p>
-              </div>
+              </RevealOnScroll>
+
+              {/* Yokohama Port Operations Visual Banner */}
+              <RevealOnScroll delayMs={80}>
+                <div className="relative rounded-2xl overflow-hidden border border-[#0B1B33]/15 shadow-[0_12px_28px_-10px_rgba(11,27,51,0.22)] bg-[#0B1426]">
+                  <img
+                    src={contactYokohamaOfficeImg}
+                    alt="Auzio Traders Yokohama Port Export Operations Office overlooking Yokohama Bay"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="w-full aspect-[16/9] object-cover object-center"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1426]/92 via-[#0B1426]/35 to-transparent"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 flex items-end justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#F87171]">
+                        Japan Headquarters
+                      </div>
+                      <div className="text-[15px] font-semibold text-white mt-0.5">
+                        Yokohama Port Operations Desk
+                      </div>
+                    </div>
+                    <div className="text-right text-[11px] font-medium text-[#CBD5E1] tabular-nums shrink-0">
+                      <div>JPYOK Terminal</div>
+                      <div>35.44° N, 139.64° E</div>
+                    </div>
+                  </div>
+                </div>
+              </RevealOnScroll>
 
               {(resolvedAddress || resolvedPhone || resolvedWhatsapp || resolvedEmail) && (
-                <div className="bg-white rounded-xl border border-[#E5E7EB] p-6 space-y-4 text-sm">
-                  {resolvedAddress && (
-                    <div className="flex items-start gap-3">
-                      <MapPin className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-semibold text-[#111827]">Office &amp; Export Desk</div>
-                        <div className="text-[#6B7280] text-xs mt-0.5 leading-relaxed">
-                          {resolvedAddress}
+                <RevealOnScroll delayMs={140}>
+                  <div className="auzio-card-web p-6 space-y-4">
+                    {resolvedAddress && (
+                      <div className="flex items-start gap-3">
+                        <MapPin className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" strokeWidth={1.75} />
+                        <div>
+                          <div className="text-[14px] font-semibold text-[#111827]">Office &amp; Export Desk</div>
+                          <div className="text-[13px] text-[#6B7280] mt-0.5 leading-relaxed">
+                            {resolvedAddress}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
-                  {resolvedPhone && (
-                    <div className="flex items-start gap-3">
-                      <Phone className="w-5 h-5 text-[#0B1B33] shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-semibold text-[#111827]">Telephone</div>
-                        <a
-                          href={`tel:${resolvedPhone.replace(/\s+/g, '')}`}
-                          className="text-[#6B7280] hover:text-[#0B1B33] tabular-nums text-xs"
-                        >
-                          {resolvedPhone}
-                        </a>
+                    )}
+                    {resolvedPhone && (
+                      <div className="flex items-start gap-3">
+                        <Phone className="w-5 h-5 text-[#0B1B33] shrink-0 mt-0.5" strokeWidth={1.75} />
+                        <div>
+                          <div className="text-[14px] font-semibold text-[#111827]">Telephone</div>
+                          <a
+                            href={`tel:${resolvedPhone.replace(/\s+/g, '')}`}
+                            className="text-[#C8102E] hover:text-[#A50D26] font-medium tabular-nums text-[14px]"
+                          >
+                            {resolvedPhone}
+                          </a>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                  {resolvedWhatsapp && (
-                    <div className="flex items-start gap-3">
-                      <MessageCircle className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-semibold text-[#111827]">WhatsApp Direct</div>
-                        <a
-                          href={`https://wa.me/${resolvedWhatsapp.replace(/[^\d]/g, '')}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[#16A34A] hover:underline tabular-nums text-xs"
-                        >
-                          {resolvedWhatsapp}
-                        </a>
+                    )}
+                    {resolvedWhatsapp && (
+                      <div className="flex items-start gap-3">
+                        <MessageCircle className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" strokeWidth={1.75} />
+                        <div>
+                          <div className="text-[14px] font-semibold text-[#111827]">WhatsApp Direct</div>
+                          <a
+                            href={`https://wa.me/${resolvedWhatsapp.replace(/[^\d]/g, '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#16A34A] hover:underline font-medium tabular-nums text-[14px]"
+                          >
+                            {resolvedWhatsapp}
+                          </a>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                  {resolvedEmail && (
-                    <div className="flex items-start gap-3">
-                      <Mail className="w-5 h-5 text-[#0B1B33] shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-semibold text-[#111827]">Export Sales Email</div>
-                        <a
-                          href={`mailto:${resolvedEmail}`}
-                          className="text-[#6B7280] hover:text-[#0B1B33] text-xs"
-                        >
-                          {resolvedEmail}
-                        </a>
+                    )}
+                    {resolvedEmail && (
+                      <div className="flex items-start gap-3">
+                        <Mail className="w-5 h-5 text-[#0B1B33] shrink-0 mt-0.5" strokeWidth={1.75} />
+                        <div>
+                          <div className="text-[14px] font-semibold text-[#111827]">Export Sales Email</div>
+                          <a
+                            href={`mailto:${resolvedEmail}`}
+                            className="text-[#C8102E] hover:text-[#A50D26] font-medium text-[14px]"
+                          >
+                            {resolvedEmail}
+                          </a>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                </RevealOnScroll>
               )}
             </div>
 
             {/* Right: Real Validated Inquiry Form */}
-            <div className="lg:col-span-7">
-              <div className="bg-white rounded-xl border border-[#E5E7EB] p-6 sm:p-8">
-                <h3 className="text-lg font-bold text-[#111827]">
+            <RevealOnScroll delayMs={160} className="lg:col-span-7">
+              <div className="auzio-card-web p-6 sm:p-8 shadow-[0_12px_30px_-14px_rgba(11,27,51,0.14)]">
+                <h3 className="auzio-h3 text-[#111827]">
                   Send an Export or Shipping Quote Inquiry
                 </h3>
-                <p className="text-xs text-[#6B7280] mt-1">
+                <p className="text-[13px] text-[#6B7280] mt-1">
                   Destination pre-filled:{' '}
                   <strong className="text-[#111827]">
                     {activePort.name}, {activeCountry.name}
@@ -1110,9 +1267,9 @@ export function LandingView({
                 </p>
 
                 {contactTrackingCode && (
-                  <div className="mt-4 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                  <div className="mt-4 p-4 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-[13px] text-[#166534] space-y-1">
                     <div className="font-semibold flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
+                      <CheckCircle2 className="w-4 h-4 text-[#16A34A]" strokeWidth={1.75} />
                       Inquiry Received — Reference:{' '}
                       <span className="tabular-nums font-bold">{contactTrackingCode}</span>
                     </div>
@@ -1124,15 +1281,15 @@ export function LandingView({
                 )}
 
                 {contactError && (
-                  <div className="mt-4 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#DC2626]">
+                  <div className="mt-4 p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[13px] text-[#DC2626]">
                     {contactError}
                   </div>
                 )}
 
-                <form onSubmit={handleContactSubmit} className="mt-5 space-y-4 text-xs" noValidate>
+                <form onSubmit={handleContactSubmit} className="mt-6 space-y-4" noValidate>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-semibold text-[#111827] mb-1">
+                      <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                         Full Name *
                       </label>
                       <input
@@ -1141,11 +1298,11 @@ export function LandingView({
                         value={contactName}
                         onChange={(e) => setContactName(e.target.value)}
                         placeholder="Your name or dealership"
-                        className="w-full px-3.5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#0B1B33]"
+                        className="auzio-input"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#111827] mb-1">
+                      <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                         Email Address *
                       </label>
                       <input
@@ -1159,21 +1316,17 @@ export function LandingView({
                           }
                         }}
                         placeholder="name@company.com"
-                        className={`w-full px-3.5 py-2.5 rounded-lg bg-white border text-sm focus:outline-none ${
-                          contactFieldErrors.email
-                            ? 'border-[#DC2626]'
-                            : 'border-[#E5E7EB] focus:border-[#0B1B33]'
-                        }`}
+                        className={`auzio-input ${contactFieldErrors.email ? 'border-[#DC2626]' : ''}`}
                       />
                       {contactFieldErrors.email && (
-                        <p className="text-xs text-[#DC2626] mt-1">{contactFieldErrors.email}</p>
+                        <p className="text-[13px] text-[#DC2626] mt-1">{contactFieldErrors.email}</p>
                       )}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-semibold text-[#111827] mb-1">
+                      <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                         WhatsApp / Phone Number
                       </label>
                       <input
@@ -1186,31 +1339,27 @@ export function LandingView({
                           }
                         }}
                         placeholder="+44 7700 900000"
-                        className={`w-full px-3.5 py-2.5 rounded-lg bg-white border text-sm focus:outline-none ${
-                          contactFieldErrors.phone
-                            ? 'border-[#DC2626]'
-                            : 'border-[#E5E7EB] focus:border-[#0B1B33]'
-                        }`}
+                        className={`auzio-input tabular-nums ${contactFieldErrors.phone ? 'border-[#DC2626]' : ''}`}
                       />
                       {contactFieldErrors.phone && (
-                        <p className="text-xs text-[#DC2626] mt-1">{contactFieldErrors.phone}</p>
+                        <p className="text-[13px] text-[#DC2626] mt-1">{contactFieldErrors.phone}</p>
                       )}
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#111827] mb-1">
+                      <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                         Inquiry Topic
                       </label>
                       <input
                         type="text"
                         value={contactSubject}
                         onChange={(e) => setContactSubject(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#0B1B33]"
+                        className="auzio-input"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-[#111827] mb-1">
+                    <label className="block text-[13px] font-semibold text-[#111827] mb-1.5">
                       Message &amp; Vehicle Requirements *
                     </label>
                     <textarea
@@ -1219,43 +1368,38 @@ export function LandingView({
                       value={contactMessage}
                       onChange={(e) => setContactMessage(e.target.value)}
                       placeholder="Tell us the vehicle make/model, target year, budget, or destination port shipping quote you need..."
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#0B1B33]"
+                      className="auzio-input h-auto py-3"
                     />
                   </div>
 
                   <button
                     type="submit"
                     disabled={contactSubmitting}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
+                    className="auzio-btn auzio-btn-primary"
                   >
-                    <Send className="w-4 h-4" />
+                    <Send className="w-5 h-5" strokeWidth={1.75} />
                     <span>{contactSubmitting ? 'Submitting Inquiry...' : 'Submit Inquiry'}</span>
                   </button>
                 </form>
               </div>
-            </div>
+            </RevealOnScroll>
           </div>
         </div>
       </section>
 
       {/* =====================================================================
-          SECTION 8: FINAL CALL-TO-ACTION BANNER
+          SECTION 8: FINAL CALL-TO-ACTION BANNER (Navy Pattern, No Stock Photo)
       ====================================================================== */}
-      <section className="relative bg-[#0B1B33] text-white overflow-hidden">
-        <div
-          className="absolute inset-0 bg-cover bg-center opacity-15"
-          style={{ backgroundImage: `url(${LANDING_MEDIA.shipping})` }}
-          aria-hidden="true"
-        />
-        <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 text-center space-y-5">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-red-400">
-            <Compass className="w-4 h-4" />
+      <section className="relative auzio-navy-pattern text-white overflow-hidden">
+        <RevealOnScroll className="relative auzio-container py-16 sm:py-24 text-center space-y-5">
+          <div className="inline-flex items-center gap-2 auzio-eyebrow text-[#F87171]">
+            <Compass className="w-4 h-4" strokeWidth={1.75} />
             <span>Global Vehicle Export From Japan</span>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+          <h2 className="auzio-h1 text-white max-w-2xl mx-auto">
             Your Next Vehicle Is Waiting in Japan.
           </h2>
-          <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
+          <p className="text-[16px] text-[#CBD5E1] max-w-2xl mx-auto leading-relaxed">
             Explore verified Japanese used vehicles, access live car auctions, and experience a
             reliable international vehicle export service with Auzio Traders.
           </p>
@@ -1263,27 +1407,27 @@ export function LandingView({
             <button
               type="button"
               onClick={() => jumpToCatalog('curated')}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="auzio-btn auzio-btn-primary"
             >
               <span>Explore Vehicles</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-5 h-5" strokeWidth={1.75} />
             </button>
             <button
               type="button"
               onClick={() => scrollToContactWithSubject('Speak With Export Team')}
-              className="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="auzio-btn auzio-btn-ghost"
             >
               Contact Our Team
             </button>
             <button
               type="button"
               onClick={() => onNavigateView('how_to_buy')}
-              className="px-6 py-3 rounded-lg border border-white/20 hover:border-white/40 text-slate-200 hover:text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="auzio-btn auzio-btn-ghost"
             >
               Services &amp; How to Buy
             </button>
           </div>
-        </div>
+        </RevealOnScroll>
       </section>
     </div>
   );

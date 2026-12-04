@@ -181,18 +181,23 @@ export function AdminSettingsPanel({
     );
   }, [auditLogs, auditSearch]);
 
+  const [companySaveError, setCompanySaveError] = useState('');
+
   const handleUploadBrandAsset = async (
     field: 'logoUrl' | 'stampUrl' | 'signatureUrl',
     file: File | null
   ) => {
     if (!file) return;
+    setCompanySaveError('');
     setUploadingField(field);
     try {
       const uploaded = await uploadFileAsset(`company/${field}`, file);
       setCompanyDraft((prev) => ({ ...prev, [field]: uploaded.url }));
-      onToast?.('Asset uploaded — remember to save Company Profile.');
+      onToast?.('Asset uploaded — click Save Company Profile to apply it.');
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Asset upload failed.');
+      const msg = err instanceof Error ? err.message : 'Asset upload failed.';
+      setCompanySaveError(msg);
+      onToast?.(msg);
     } finally {
       setUploadingField(null);
     }
@@ -201,6 +206,7 @@ export function AdminSettingsPanel({
   const handleSaveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEditSettings) return;
+    setCompanySaveError('');
     const errs: Record<string, string> = {};
     if (!companyDraft.companyName.trim()) errs.companyName = 'Company name is required.';
     if (companyDraft.supportEmail.trim() && !isValidEmail(companyDraft.supportEmail)) {
@@ -235,6 +241,11 @@ export function AdminSettingsPanel({
       );
       await onSaveCompanyProfile(merged);
       onToast?.('Company profile saved across website, invoices, and customer portal.');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to save company profile. Please try again.';
+      setCompanySaveError(msg);
+      onToast?.(msg);
     } finally {
       setSavingCompany(false);
     }
@@ -315,15 +326,19 @@ export function AdminSettingsPanel({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-[24px] font-bold text-[#111827] tracking-tight">Settings</h2>
-          <p className="text-[14px] text-[#6B7280] mt-0.5">
-            Single source of company profile, FX feeds, Owner-only banking details, backups, and read-only audit log.
-          </p>
-        </div>
+      <div>
+        <h2 className="auzio-h2 text-[#111827]">Settings</h2>
+        <p className="text-[14px] text-[#6B7280] mt-1">
+          Single source of company profile, FX feeds, Owner-only banking details, backups, and read-only audit log.
+        </p>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E5E7EB] p-1 rounded-xl">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Vertical Left Tabs */}
+        <nav
+          aria-label="Settings sections"
+          className="lg:col-span-3 auzio-card p-2 space-y-1 lg:sticky lg:top-24"
+        >
           {[
             { id: 'company', label: 'Company Profile', icon: Building2 },
             { id: 'exchange', label: 'Exchange Rates', icon: Globe },
@@ -331,28 +346,33 @@ export function AdminSettingsPanel({
             { id: 'audit', label: 'Audit Log & Backups', icon: ShieldAlert },
           ].map((tab) => {
             const Icon = tab.icon;
+            const active = subTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setSubTab(tab.id as typeof subTab)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold rounded-lg cursor-pointer ${
-                  subTab === tab.id
-                    ? 'bg-[#0B1B33] text-white'
-                    : 'text-[#6B7280] hover:text-[#111827]'
+                className={`w-full h-10 flex items-center gap-2.5 px-3 rounded-lg text-[14px] transition-colors cursor-pointer border-l-[3px] ${
+                  active
+                    ? 'border-[#C8102E] bg-[#F7F8FA] text-[#0B1B33] font-semibold'
+                    : 'border-transparent text-[#6B7280] hover:bg-[#F7F8FA] hover:text-[#111827] font-medium'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                {tab.label}
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${active ? 'text-[#C8102E]' : 'text-[#6B7280]'}`}
+                  strokeWidth={1.75}
+                />
+                <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
-        </div>
-      </div>
+        </nav>
 
+        {/* Right Content Column */}
+        <div className="lg:col-span-9 space-y-6 min-w-0">
       {/* TAB 1: SINGLE-SOURCE COMPANY PROFILE */}
       {subTab === 'company' && (
-        <form onSubmit={handleSaveCompany} className="auzio-card p-6 space-y-6 max-w-4xl">
+        <form onSubmit={handleSaveCompany} className="auzio-card p-6 space-y-6">
           <div className="border-b border-[#E5E7EB] pb-4">
             <h3 className="text-[18px] font-semibold text-[#111827]">
               Company Profile (Single Source of Truth)
@@ -616,9 +636,12 @@ export function AdminSettingsPanel({
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) =>
-                        void handleUploadBrandAsset(asset.key, e.target.files?.[0] || null)
-                      }
+                      disabled={uploadingField === asset.key}
+                      onChange={(e) => {
+                        const selected = e.target.files?.[0] || null;
+                        e.target.value = '';
+                        void handleUploadBrandAsset(asset.key, selected);
+                      }}
                       className="hidden"
                     />
                   </label>
@@ -627,8 +650,14 @@ export function AdminSettingsPanel({
             ))}
           </div>
 
+          {companySaveError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] font-medium text-red-700">
+              {companySaveError}
+            </div>
+          )}
+
           {canEditSettings && (
-            <button type="submit" disabled={savingCompany} className="auzio-btn-primary">
+            <button type="submit" disabled={savingCompany || Boolean(uploadingField)} className="auzio-btn-primary">
               {savingCompany ? 'Saving Company Profile...' : 'Save Company Profile'}
             </button>
           )}
@@ -659,7 +688,7 @@ export function AdminSettingsPanel({
               type="button"
               onClick={onRefreshFx}
               disabled={liveFx.loading}
-              className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B]"
+              className="auzio-btn-primary bg-[#0B1B33] hover:bg-[#13294B]"
             >
               <RefreshCw className={`w-4 h-4 ${liveFx.loading ? 'animate-spin' : ''}`} />
               {liveFx.loading ? 'Syncing...' : 'Sync Live Rates Now'}
@@ -860,7 +889,7 @@ export function AdminSettingsPanel({
                   </p>
                 </div>
                 <div>
-                  <button type="button" onClick={onDownloadFullBackup} className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B]">
+                  <button type="button" onClick={onDownloadFullBackup} className="auzio-btn-primary bg-[#0B1B33] hover:bg-[#13294B]">
                     <Download className="w-4 h-4" />
                     Download Full JSON Backup
                   </button>
@@ -978,6 +1007,8 @@ export function AdminSettingsPanel({
           </div>
         </div>
       )}
+        </div>
+      </div>
 
       <ConfirmModal
         open={cleanupModalOpen}

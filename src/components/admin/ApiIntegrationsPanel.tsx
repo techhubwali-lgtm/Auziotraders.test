@@ -536,19 +536,23 @@ export function ApiIntegrationsPanel({
 
   return (
     <div className="space-y-6">
-      {/* Header & Sub-Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-[24px] font-bold text-[#111827] flex items-center gap-2 tracking-tight">
-            <Activity className="w-5 h-5 text-[#C8102E]" />
-            API Integrations &amp; Telemetry
-          </h2>
-          <p className="text-[14px] text-[#6B7280] mt-0.5">
-            Live ExchangeRate-API (24h Firestore cache), AISStream vessel tracking with 1m/2m/4m/8m backoff, and 30-day auto-purged logs.
-          </p>
-        </div>
+      {/* Header */}
+      <div>
+        <h2 className="auzio-h2 text-[#111827] flex items-center gap-2.5">
+          <Activity className="w-5 h-5 text-[#C8102E]" strokeWidth={1.75} />
+          <span>API Integrations &amp; Telemetry</span>
+        </h2>
+        <p className="text-[14px] text-[#6B7280] mt-1">
+          Live ExchangeRate-API (24h Firestore cache), AISStream vessel tracking with 1m/2m/4m/8m backoff, and 30-day auto-purged logs.
+        </p>
+      </div>
 
-        <div className="flex flex-wrap gap-1.5 bg-white border border-[#E5E7EB] p-1 rounded-xl">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Vertical Left Tabs */}
+        <nav
+          aria-label="API integration sections"
+          className="lg:col-span-3 auzio-card p-2 space-y-1 lg:sticky lg:top-24"
+        >
           {(
             [
               { id: 'overview', label: 'Status & Keys' },
@@ -556,22 +560,26 @@ export function ApiIntegrationsPanel({
               { id: 'vessels', label: `Vessels (${vessels.length})` },
               { id: 'logs', label: `Error Logs (${combinedLogs.length})` },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`px-3 py-1.5 text-[12px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                subTab === tab.id
-                  ? 'bg-[#0B1B33] text-white'
-                  : 'text-[#6B7280] hover:text-[#111827]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
+          ).map((tab) => {
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`w-full h-10 flex items-center justify-between px-3 rounded-lg text-[14px] transition-colors cursor-pointer border-l-[3px] ${
+                  active
+                    ? 'border-[#C8102E] bg-[#F7F8FA] text-[#0B1B33] font-semibold'
+                    : 'border-transparent text-[#6B7280] hover:bg-[#F7F8FA] hover:text-[#111827] font-medium'
+                }`}
+              >
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="lg:col-span-9 space-y-6 min-w-0">
 
       {/* Owner Alert Banner if AISStream halted after 5 consecutive failures */}
       {aisWithBackoff?.stoppedAfterFailures && (
@@ -592,7 +600,7 @@ export function ApiIntegrationsPanel({
             type="button"
             onClick={handleSyncAisFilters}
             disabled={aisSyncing}
-            className="auzio-btn-primary !h-9 !px-3 !text-[12px] shrink-0"
+            className="auzio-btn-primary h-9 px-3 text-[12px] shrink-0"
           >
             Retry Connection
           </button>
@@ -686,7 +694,7 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handleTestFx}
                   disabled={fxTesting}
-                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B] !h-9 !px-3.5 !text-[12px]"
+                  className="auzio-btn-primary bg-[#0B1B33] hover:bg-[#13294B] h-9 px-3.5 text-[12px]"
                 >
                   {fxTesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
                   Test Connection
@@ -695,7 +703,7 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handleManualFxSync}
                   disabled={fxSyncing}
-                  className="auzio-btn-secondary !h-9 !px-3.5 !text-[12px]"
+                  className="auzio-btn-secondary h-9 px-3.5 text-[12px]"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${fxSyncing ? 'animate-spin' : ''}`} />
                   Sync &amp; Cache Now
@@ -856,7 +864,7 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handleTestAis}
                   disabled={aisTesting}
-                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B] !h-9 !px-3.5 !text-[12px]"
+                  className="auzio-btn-primary bg-[#0B1B33] hover:bg-[#13294B] h-9 px-3.5 text-[12px]"
                 >
                   {aisTesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
                   Test Connection
@@ -865,7 +873,7 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handleSyncAisFilters}
                   disabled={aisSyncing}
-                  className="auzio-btn-secondary !h-9 !px-3.5 !text-[12px]"
+                  className="auzio-btn-secondary h-9 px-3.5 text-[12px]"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${aisSyncing ? 'animate-spin' : ''}`} />
                   Sync MMSI Filters
@@ -874,7 +882,7 @@ export function ApiIntegrationsPanel({
                   type="button"
                   onClick={handlePersistLiveAis}
                   disabled={aisPersisting}
-                  className="auzio-btn-secondary !h-9 !px-3.5 !text-[12px]"
+                  className="auzio-btn-secondary h-9 px-3.5 text-[12px]"
                 >
                   <Save className="w-3.5 h-3.5" />
                   Save AIS to DB
@@ -990,7 +998,7 @@ export function ApiIntegrationsPanel({
                   type="button"
                   disabled={!canEditSettings}
                   onClick={handleAddCurrencyMargin}
-                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B]"
+                  className="auzio-btn-primary bg-[#0B1B33] hover:bg-[#13294B]"
                 >
                   <Plus className="w-4 h-4" />
                   Add Override
@@ -1042,7 +1050,7 @@ export function ApiIntegrationsPanel({
                 value={fxSearch}
                 onChange={(e) => setFxSearch(e.target.value)}
                 placeholder="Filter currencies..."
-                className="auzio-input w-full !pl-9"
+                className="auzio-input w-full pl-9"
               />
             </div>
 
@@ -1223,7 +1231,7 @@ export function ApiIntegrationsPanel({
                 <button
                   type="submit"
                   disabled={!canEditLogistics || savingVessel}
-                  className="auzio-btn-primary !bg-[#0B1B33] hover:!bg-[#13294B] w-full"
+                  className="auzio-btn-primary bg-[#0B1B33] hover:bg-[#13294B] w-full"
                 >
                   {savingVessel ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                   {editingVesselId ? 'Update Vessel Record' : 'Register Vessel & Subscribe MMSI'}
@@ -1329,7 +1337,7 @@ export function ApiIntegrationsPanel({
                               type="button"
                               disabled={!canEditLogistics}
                               onClick={() => openManualUpdate(v)}
-                              className="auzio-btn-secondary !h-8 !px-2.5 !text-[12px]"
+                              className="auzio-btn-secondary h-8 px-2.5 text-[12px]"
                             >
                               <MapPin className="w-3.5 h-3.5" />
                               Manual Update
@@ -1477,7 +1485,7 @@ export function ApiIntegrationsPanel({
               <select
                 value={logFilter}
                 onChange={(e) => setLogFilter(e.target.value as typeof logFilter)}
-                className="auzio-input !h-9 !text-[12px]"
+                className="auzio-input h-9 text-[12px]"
               >
                 <option value="all">All Providers</option>
                 <option value="exchange_rate">ExchangeRate-API</option>
@@ -1486,7 +1494,7 @@ export function ApiIntegrationsPanel({
               <button
                 type="button"
                 onClick={handleClearLogs}
-                className="auzio-btn-danger !h-9 !px-3 !text-[12px]"
+                className="auzio-btn-danger h-9 px-3 text-[12px]"
               >
                 Clear Diagnostic Logs
               </button>
@@ -1530,6 +1538,8 @@ export function ApiIntegrationsPanel({
           )}
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

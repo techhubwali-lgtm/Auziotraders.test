@@ -55,7 +55,21 @@ import type {
   JpDirectSourceId,
   UserProfile,
 } from '../types/portal';
-import type { CatalogFilterState } from './SearchFilterBanner';
+import type { DealerStockCatalogSummary } from './CarapisDealerStock';
+import {
+  type CatalogFilterState,
+  extractEngineCcFromText,
+  matchesBodyType,
+  matchesCustomPriceRange,
+  matchesDrivetrain,
+  matchesEngineCcRange,
+  matchesExteriorColor,
+  matchesFuelType,
+  matchesPriceJpyRange,
+  matchesPriceTierUsd,
+  matchesTransmission,
+  normalizeBodyTypeLabel,
+} from '../utils/catalogFilterUtils';
 
 interface JpDirectDealersStockProps {
   currency: CurrencyCode;
@@ -68,9 +82,11 @@ interface JpDirectDealersStockProps {
   userProfile?: UserProfile | null;
   externalFilters?: CatalogFilterState;
   resetNonce?: number;
+  onResetAllFilters?: () => void;
   onOpenLogin: (mode?: 'login' | 'signup') => void;
   onInquirySubmitted?: (trackingCode: string) => void;
   onCountLoaded?: (totalAvailable: number, totalCached: number) => void;
+  onCatalogSummary?: (summary: DealerStockCatalogSummary) => void;
 }
 
 const PAGE_SIZE = 18;
@@ -121,9 +137,11 @@ export function JpDirectDealersStock({
   userProfile,
   externalFilters,
   resetNonce = 0,
+  onResetAllFilters,
   onOpenLogin,
   onInquirySubmitted,
   onCountLoaded,
+  onCatalogSummary,
 }: JpDirectDealersStockProps) {
   const [cachedData, setCachedData] = useState<JpDirectListingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -184,7 +202,9 @@ export function JpDirectDealersStock({
     selectedPortId === 'liverpool-uk';
 
   const onCountLoadedRef = useRef(onCountLoaded);
+  const onCatalogSummaryRef = useRef(onCatalogSummary);
   onCountLoadedRef.current = onCountLoaded;
+  onCatalogSummaryRef.current = onCatalogSummary;
 
   const loadCached = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -217,29 +237,61 @@ export function JpDirectDealersStock({
     return () => clearTimeout(timer);
   }, [cachedData, loadCached]);
 
-  // Sync top-level catalog sidebar/search filters smoothly when user changes them
+  // Sync top-level catalog sidebar & advanced search bar filters cleanly (both setting and clearing)
   useEffect(() => {
     if (!externalFilters) return;
-    if (externalFilters.make && externalFilters.make !== 'ALL') {
-      setMakeFilter(externalFilters.make);
-    }
-    if (externalFilters.searchQuery) {
-      setQueryText(externalFilters.searchQuery);
-    }
-    if (externalFilters.bodyType && externalFilters.bodyType !== 'ALL') {
-      setBodyFilter(externalFilters.bodyType);
-    }
-    if (externalFilters.fuel && externalFilters.fuel !== 'ALL') {
-      setFuelFilter(externalFilters.fuel);
-    }
-    if (externalFilters.transmission && externalFilters.transmission !== 'ALL') {
-      setTransFilter(externalFilters.transmission);
-    }
-    if (externalFilters.yearMin) setYearMin(externalFilters.yearMin);
-    if (externalFilters.yearMax) setYearMax(externalFilters.yearMax);
-    if (externalFilters.maxMileageKm) setMaxMileage(externalFilters.maxMileageKm);
+    setMakeFilter(externalFilters.make || 'ALL');
+    setModelFilter(
+      externalFilters.model && externalFilters.model !== 'ALL' ? externalFilters.model : ''
+    );
+    setQueryText(externalFilters.searchQuery || '');
+    setBodyFilter(externalFilters.bodyType || 'ALL');
+    setFuelFilter(externalFilters.fuel || 'ALL');
+    setTransFilter(externalFilters.transmission || 'ALL');
+    setYearMin(externalFilters.yearMin || '');
+    setYearMax(externalFilters.yearMax || '');
+    setMaxMileage(externalFilters.maxMileageKm || '');
+    setMaxPriceLocal(externalFilters.priceMax || '');
     setCachePage(1);
   }, [externalFilters]);
+
+  // Emit real Make, Body Type & Model counts up to CatalogView for the right sidebar & model dropdown
+  useEffect(() => {
+    if (!cachedData || !onCatalogSummaryRef.current) return;
+    const scoped = (cachedData.listings || []).filter(
+      (car) => sourceFilter === 'all' || car.source === sourceFilter
+    );
+    const makeCounts: Record<string, number> = {};
+    const bodyCounts: Record<string, number> = {};
+    const modelMap = new Map<string, Map<string, number>>();
+    for (const item of scoped) {
+      if (item.make) {
+        makeCounts[item.make] = (makeCounts[item.make] || 0) + 1;
+      }
+      const normBody = normalizeBodyTypeLabel(item.bodyType);
+      bodyCounts[normBody] = (bodyCounts[normBody] || 0) + 1;
+      if (item.make && item.model) {
+        let mMap = modelMap.get(item.make);
+        if (!mMap) {
+          mMap = new Map<string, number>();
+          modelMap.set(item.make, mMap);
+        }
+        mMap.set(item.model, (mMap.get(item.model) || 0) + 1);
+      }
+    }
+    const modelsByMake: Record<string, { name: string; count: number }[]> = {};
+    for (const [mk, mMap] of modelMap.entries()) {
+      modelsByMake[mk] = Array.from(mMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ name, count }));
+    }
+    onCatalogSummaryRef.current({
+      total: scoped.length,
+      makeCounts,
+      bodyCounts,
+      modelsByMake,
+    });
+  }, [cachedData, sourceFilter]);
 
   useEffect(() => {
     if (resetNonce > 0) {
@@ -358,7 +410,7 @@ export function JpDirectDealersStock({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [cachedData]);
 
-  // Instant filtering on cached stock
+  // Instant filtering on cached stock using full unified filter state
   const filteredCached = useMemo(() => {
     const list = cachedData?.listings || [];
     const qTokens = queryText.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -366,24 +418,59 @@ export function JpDirectDealersStock({
     const minY = Number(yearMin) || 0;
     const maxY = Number(yearMax) || 0;
     const maxKm = Number(maxMileage) || 0;
-    const maxP = Number(maxPriceLocal) || 0;
+    const minP = externalFilters?.priceMin || '';
+    const maxP = maxPriceLocal || externalFilters?.priceMax || '';
+    const jpyPerUsd = effectiveUsdRates?.JPY || 154;
 
     const matched = list.filter((car) => {
       if (sourceFilter !== 'all' && car.source !== sourceFilter) return false;
       if (makeFilter !== 'ALL' && car.make.toLowerCase() !== makeFilter.toLowerCase()) return false;
       if (mLower && !`${car.model} ${car.trim}`.toLowerCase().includes(mLower)) return false;
-      if (bodyFilter !== 'ALL' && car.bodyType.toLowerCase() !== bodyFilter.toLowerCase()) return false;
-      if (fuelFilter !== 'ALL' && !car.fuelType.toLowerCase().includes(fuelFilter.toLowerCase())) return false;
-      if (transFilter !== 'ALL' && !car.transmission.toLowerCase().includes(transFilter.toLowerCase())) return false;
+      if (bodyFilter !== 'ALL' && !matchesBodyType(car.bodyType, bodyFilter)) return false;
+      if (fuelFilter !== 'ALL' && !matchesFuelType(car.fuelType, fuelFilter)) return false;
+      if (transFilter !== 'ALL' && !matchesTransmission(car.transmission, transFilter)) return false;
       if (minY > 0 && car.year > 0 && car.year < minY) return false;
       if (maxY > 0 && car.year > 0 && car.year > maxY) return false;
       if (maxKm > 0 && car.mileageKm !== null && car.mileageKm > maxKm) return false;
-      if (maxP > 0) {
-        const landed = computePrice(car.priceJpy);
-        if (landed.rateAvailable && landed.finalAmount > maxP) return false;
+
+      if (externalFilters?.priceRange && externalFilters.priceRange !== 'ALL') {
+        const refUsd = Math.round(car.priceJpy / jpyPerUsd);
+        if (!matchesPriceTierUsd(refUsd, externalFilters.priceRange)) return false;
       }
+      if (externalFilters?.priceJpyRange && externalFilters.priceJpyRange !== 'ALL') {
+        if (!matchesPriceJpyRange(car.priceJpy, externalFilters.priceJpyRange)) return false;
+      }
+      if (minP || maxP) {
+        const landed = computePrice(car.priceJpy);
+        const amount = landed.rateAvailable
+          ? landed.finalAmount
+          : Math.round((car.priceJpy / jpyPerUsd) * (effectiveUsdRates[displayCurrency] || 1));
+        if (!matchesCustomPriceRange(amount, minP, maxP)) return false;
+      }
+      if (externalFilters?.drivetrain && externalFilters.drivetrain !== 'ALL') {
+        if (!matchesDrivetrain(`${car.trim || ''} ${car.model || ''}`, externalFilters.drivetrain)) {
+          return false;
+        }
+      }
+      if (externalFilters?.engineCcRange && externalFilters.engineCcRange !== 'ALL') {
+        const parsedCc =
+          car.engineCc || extractEngineCcFromText(`${car.trim || ''} ${car.model || ''}`);
+        if (!matchesEngineCcRange(parsedCc, externalFilters.engineCcRange)) return false;
+      }
+      if (externalFilters?.steering && externalFilters.steering !== 'ALL') {
+        // JP Direct Dealers inventory consists of domestic Japanese RHD vehicles
+        if (externalFilters.steering === 'LHD') return false;
+      }
+      if (externalFilters?.color && externalFilters.color !== 'ALL') {
+        if (!matchesExteriorColor(car.color, externalFilters.color)) return false;
+      }
+      if (externalFilters?.highGradeOnly) {
+        if (car.mileageKm !== null && car.mileageKm > 60000) return false;
+      }
+      if (externalFilters?.uhdPhotosOnly && car.photos.length < 2) return false;
+
       if (qTokens.length > 0) {
-        const hay = `${car.refId} ${car.make} ${car.model} ${car.trim} ${car.bodyType} ${car.fuelType} ${car.color} ${car.prefecture} ${car.chassisCode}`.toLowerCase();
+        const hay = `${car.refId} ${car.make} ${car.model} ${car.trim} ${car.year} ${car.bodyType} ${car.fuelType} ${car.color} ${car.prefecture} ${car.chassisCode}`.toLowerCase();
         if (!qTokens.every((t) => hay.includes(t))) return false;
       }
       return true;
@@ -413,6 +500,9 @@ export function JpDirectDealersStock({
     queryText,
     sortBy,
     computePrice,
+    externalFilters,
+    effectiveUsdRates,
+    displayCurrency,
   ]);
 
   const activeListings = useMemo(() => {
@@ -553,6 +643,7 @@ export function JpDirectDealersStock({
     setLiveResult(null);
     setLiveError('');
     setCachePage(1);
+    onResetAllFilters?.();
   };
 
   return (
@@ -717,7 +808,7 @@ export function JpDirectDealersStock({
                 setCachePage(1);
               }}
               placeholder="Keyword (e.g. Prado, HiAce, Prius, Jimny)..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+              className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
             />
           </div>
 
@@ -727,7 +818,7 @@ export function JpDirectDealersStock({
               setMakeFilter(e.target.value);
               setCachePage(1);
             }}
-            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
           >
             <option value="ALL">All Makes (English / JP)</option>
             {availableMakes.map((m) => (
@@ -745,7 +836,7 @@ export function JpDirectDealersStock({
               setCachePage(1);
             }}
             placeholder="Model (e.g. Land Cruiser, Civic, Fit)"
-            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
           />
 
           <select
@@ -754,7 +845,7 @@ export function JpDirectDealersStock({
               setBodyFilter(e.target.value);
               setCachePage(1);
             }}
-            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
           >
             <option value="ALL">All Body Types</option>
             {BODY_TYPES.map((b) => (
@@ -770,7 +861,7 @@ export function JpDirectDealersStock({
               setFuelFilter(e.target.value);
               setCachePage(1);
             }}
-            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
           >
             <option value="ALL">All Fuel Types</option>
             {FUEL_TYPES.map((f) => (
@@ -786,7 +877,7 @@ export function JpDirectDealersStock({
               setTransFilter(e.target.value);
               setCachePage(1);
             }}
-            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
           >
             <option value="ALL">All Transmissions</option>
             {TRANSMISSIONS.map((t) => (
@@ -807,7 +898,7 @@ export function JpDirectDealersStock({
                 setCachePage(1);
               }}
               placeholder="Min Year"
-              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
             />
             <input
               type="number"
@@ -819,7 +910,7 @@ export function JpDirectDealersStock({
                 setCachePage(1);
               }}
               placeholder="Max Year"
-              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
             />
           </div>
 
@@ -834,7 +925,7 @@ export function JpDirectDealersStock({
                 setCachePage(1);
               }}
               placeholder="Max km"
-              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
             />
             <input
               type="number"
@@ -846,7 +937,7 @@ export function JpDirectDealersStock({
                 setCachePage(1);
               }}
               placeholder={`Max ${displayCurrency}`}
-              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#1557c0]"
+              className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#C8102E]"
             />
           </div>
 
@@ -854,7 +945,7 @@ export function JpDirectDealersStock({
           <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="text-xs text-slate-600">
               {liveMode ? (
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#1557c0]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#C8102E]">
                   <Sparkles className="w-3.5 h-3.5 text-[#c8102e]" />
                   Live Japan Search Mode ·{' '}
                   {liveSearching
@@ -1426,7 +1517,7 @@ export function JpDirectDealersStock({
           <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <div className="text-[11px] tabular-nums font-bold text-[#1557c0]">
+                <div className="text-[11px] tabular-nums font-bold text-[#C8102E]">
                   INTERNAL REF: {inquiryCar.refId}
                 </div>
                 <h3 className="text-base font-extrabold text-slate-950">
@@ -1455,7 +1546,7 @@ export function JpDirectDealersStock({
                   </p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 tabular-nums text-xs">
-                  Tracking Reference: <strong className="text-[#1557c0]">{inqSuccess.trackingCode}</strong>
+                  Tracking Reference: <strong className="text-[#C8102E]">{inqSuccess.trackingCode}</strong>
                 </div>
                 <button
                   type="button"
@@ -1502,7 +1593,7 @@ export function JpDirectDealersStock({
                       required
                       value={inqName}
                       onChange={(e) => setInqName(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#C8102E]"
                       placeholder="Your name"
                     />
                   </div>
@@ -1514,7 +1605,7 @@ export function JpDirectDealersStock({
                       type="text"
                       value={inqCompany}
                       onChange={(e) => setInqCompany(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#C8102E]"
                       placeholder="Dealership or company"
                     />
                   </div>
@@ -1530,7 +1621,7 @@ export function JpDirectDealersStock({
                       required
                       value={inqEmail}
                       onChange={(e) => setInqEmail(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#C8102E]"
                       placeholder="you@company.com"
                     />
                   </div>
@@ -1556,7 +1647,7 @@ export function JpDirectDealersStock({
                     rows={4}
                     value={inqMessage}
                     onChange={(e) => setInqMessage(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1557c0]"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#C8102E]"
                   />
                 </div>
 

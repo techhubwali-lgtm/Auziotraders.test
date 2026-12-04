@@ -99,7 +99,7 @@ service cloud.firestore {
         'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
         'operations', 'team_lead', 'sales'
       ]);
-      allow delete: if false; // Rule 5: Never delete business records; use archive
+      allow delete: if isValidId(vehicleId) && hasOwnerRole();
     }
 
     // Private cost price, auction fees, and supplier records — NEVER readable by sales reps or customers
@@ -110,7 +110,7 @@ service cloud.firestore {
       allow create, update: if hasActiveRole([
         'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
       ]);
-      allow delete: if false;
+      allow delete: if isValidId(vehicleId) && hasOwnerRole();
     }
 
     match /landingContent/{docId} {
@@ -128,7 +128,7 @@ service cloud.firestore {
     match /testimonials/{testimonialId} {
       allow read: if true;
       allow create, update: if hasMarketingRole();
-      allow delete: if false;
+      allow delete: if isValidId(testimonialId) && hasOwnerRole();
     }
 
     // Company profile settings (readable by site & portal for single source of truth)
@@ -176,6 +176,11 @@ service cloud.firestore {
         (isOwnerOfRecord(uid) &&
           request.resource.data.role in ['customer', 'dealer'] &&
           request.resource.data.uid == uid) ||
+        ((hasManagerRole() || hasLogisticsRole()) &&
+          isValidId(uid) &&
+          request.resource.data.role in ['customer', 'dealer'] &&
+          request.resource.data.uid == uid &&
+          request.resource.data.accountStatus == 'active') ||
         (hasSalesRole() &&
           isValidId(uid) &&
           request.resource.data.role in ['customer', 'dealer'] &&
@@ -192,13 +197,13 @@ service cloud.firestore {
           request.resource.data.get('role', 'customer') == resource.data.get('role', 'customer') &&
           request.resource.data.get('assignedRepUid', '') == resource.data.get('assignedRepUid', '') &&
           request.resource.data.get('accountStatus', 'active') == resource.data.get('accountStatus', 'active'));
-      allow delete: if false; // Never delete users; deactivate instead
+      allow delete: if isValidId(uid) && hasOwnerRole() && request.auth.uid != uid;
     }
 
     match /staffInvitations/{inviteId} {
       allow read: if hasHrRole() || (isAuthenticated() && resource.data.officialEmail == request.auth.token.email);
       allow create, update: if hasHrRole();
-      allow delete: if false;
+      allow delete: if isValidId(inviteId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -214,8 +219,8 @@ service cloud.firestore {
           resource.data.assignedRepUid == '') && hasActiveRole(['team_lead', 'sales'])) ||
         (resource.data.teamLeadUid == request.auth.uid && hasActiveRole(['team_lead'])) ||
         (isAuthenticated() && resource.data.buyerEmail == request.auth.token.email);
-      allow update: if hasSalesRole();
-      allow delete: if false;
+      allow update: if isValidId(inquiryId) && hasSalesRole();
+      allow delete: if isValidId(inquiryId) && hasOwnerRole();
     }
 
     match /sourcingRequests/{requestId} {
@@ -229,7 +234,7 @@ service cloud.firestore {
         ((resource.data.assignedStaffId == request.auth.uid ||
           resource.data.assignedStaffId == '') && hasActiveRole(['team_lead', 'sales'])) ||
         (isAuthenticated() && resource.data.customerId == request.auth.uid);
-      allow delete: if false;
+      allow delete: if isValidId(requestId) && hasOwnerRole();
     }
 
     match /quotations/{quoteId} {
@@ -244,7 +249,7 @@ service cloud.firestore {
         (resource.data.preparedByStaffId == request.auth.uid && hasActiveRole(['team_lead', 'sales'])) ||
         (isAuthenticated() && resource.data.customerId == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedAt', 'approvedByUid', 'declineReason', 'updatedAt']));
-      allow delete: if false;
+      allow delete: if isValidId(quoteId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -264,7 +269,7 @@ service cloud.firestore {
         isValidSalesPreviousWork(request.resource.data) &&
         request.resource.data.repUid == resource.data.repUid &&
         (hasManagerRole() || (resource.data.repUid == request.auth.uid && hasActiveRole(['team_lead', 'sales'])));
-      allow delete: if false; // Never delete business records; archive instead
+      allow delete: if isValidId(recordId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -285,25 +290,25 @@ service cloud.firestore {
           'accounts', 'operations'
         ]) ||
         (resource.data.assignedRepUid == request.auth.uid && hasActiveRole(['team_lead', 'sales']));
-      allow delete: if false;
+      allow delete: if isValidId(orderId) && hasOwnerRole();
     }
 
     match /orderStatus/{trackingCode} {
       allow read: if true; // Public tracking lookup by tracking code
       allow create, update: if isAuthenticated();
-      allow delete: if false;
+      allow delete: if isValidId(trackingCode) && hasOwnerRole();
     }
 
     match /containers/{containerId} {
       allow read: if isAuthenticated();
       allow create, update: if hasLogisticsRole();
-      allow delete: if false;
+      allow delete: if isValidId(containerId) && hasOwnerRole();
     }
 
     match /vessels/{vesselId} {
       allow read: if true;
       allow create, update: if hasLogisticsRole();
-      allow delete: if false;
+      allow delete: if isValidId(vesselId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -315,18 +320,24 @@ service cloud.firestore {
           'operations', 'accounts', 'team_lead', 'sales'
         ]) ||
         (isAuthenticated() &&
+          resource.data.customerId is string &&
+          resource.data.customerId.size() > 0 &&
           resource.data.customerId == request.auth.uid &&
           resource.data.isCustomerVisible == true &&
           !(resource.data.docType in ['internal_cost_sheet', 'auction_purchase_invoice']));
-      allow create, update: if hasActiveRole([
+      allow create, update: if isValidId(docId) && (
+        hasActiveRole([
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
           'operations', 'accounts'
         ]) ||
         (isAuthenticated() &&
+          resource.data.customerId is string &&
+          resource.data.customerId.size() > 0 &&
           resource.data.customerId == request.auth.uid &&
           resource.data.isCustomerVisible == true &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewLogs']));
-      allow delete: if false;
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewLogs']))
+      );
+      allow delete: if isValidId(docId) && hasOwnerRole();
     }
 
     match /kycDocuments/{kycId} {
@@ -334,10 +345,12 @@ service cloud.firestore {
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
         ]) || (isAuthenticated() && resource.data.customerId == request.auth.uid);
       allow create: if isAuthenticated() && request.resource.data.customerId == request.auth.uid;
-      allow update: if hasActiveRole([
+      allow update: if isValidId(kycId) && (
+        hasActiveRole([
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
-        ]) || (isAuthenticated() && resource.data.customerId == request.auth.uid && resource.data.status != 'approved');
-      allow delete: if false;
+        ]) || (isAuthenticated() && resource.data.customerId == request.auth.uid && resource.data.status != 'approved')
+      );
+      allow delete: if isValidId(kycId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -348,19 +361,26 @@ service cloud.firestore {
         (isAuthenticated() && resource.data.customerId == request.auth.uid && resource.data.isInternalStaffOnly == false);
       allow create: if hasAnyStaffRole() ||
         (isAuthenticated() && request.resource.data.customerId == request.auth.uid && request.resource.data.isInternalStaffOnly == false);
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(msgId) && hasOwnerRole();
     }
 
     match /teamTasks/{taskId} {
       allow read: if hasAnyStaffRole();
       allow create, update: if hasAnyStaffRole();
-      allow delete: if false;
+      allow delete: if isValidId(taskId) && hasOwnerRole();
     }
 
     match /teamMessages/{msgId} {
       allow read: if hasAnyStaffRole();
-      allow create: if hasAnyStaffRole();
-      allow update, delete: if false;
+      allow create: if isValidId(msgId) &&
+        request.resource.data.senderUid == request.auth.uid &&
+        request.resource.data.body is string &&
+        request.resource.data.body.size() >= 1 &&
+        request.resource.data.body.size() <= 1500 &&
+        hasAnyStaffRole();
+      allow update: if false;
+      allow delete: if isValidId(msgId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -371,12 +391,14 @@ service cloud.firestore {
         'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
       ]);
       allow create: if hasFinanceRole() ||
-        (request.resource.data.type == 'invoice' &&
-          request.resource.data.invoiceKind == 'proforma' &&
+        (hasLogisticsRole() &&
           request.resource.data.createdByUid == request.auth.uid &&
-          hasSalesRole());
+          request.resource.data.type in ['invoice', 'payment', 'expense']) ||
+        (hasSalesRole() &&
+          request.resource.data.createdByUid == request.auth.uid &&
+          request.resource.data.type in ['invoice', 'payment']);
       allow update: if hasFinanceRole();
-      allow delete: if false; // Never delete financial entries; create a reversal entry
+      allow delete: if isValidId(recordId) && hasOwnerRole();
     }
 
     match /salesTargets/{targetId} {
@@ -385,7 +407,7 @@ service cloud.firestore {
         ]) ||
         (resource.data.staffEmail == request.auth.token.email && hasActiveRole(['team_lead', 'sales']));
       allow create, update: if hasManagerRole();
-      allow delete: if false;
+      allow delete: if isValidId(targetId) && hasOwnerRole();
     }
 
     // =========================================================================
@@ -396,12 +418,12 @@ service cloud.firestore {
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'hr'
         ]) || (isAuthenticated() && resource.data.email == request.auth.token.email);
       allow create, update: if hasHrRole();
-      allow delete: if false;
+      allow delete: if isValidId(empId) && hasOwnerRole();
     }
 
     match /hrPrivate/{empId} {
       allow read, create, update: if hasHrRole();
-      allow delete: if false;
+      allow delete: if isValidId(empId) && hasOwnerRole();
     }
 
     match /hrAttendance/{recordId} {
@@ -410,7 +432,7 @@ service cloud.firestore {
         ]) || (isAuthenticated() && resource.data.employeeUid == request.auth.uid);
       allow create: if request.resource.data.employeeUid == request.auth.uid && hasAnyStaffRole();
       allow update: if hasHrRole() || (resource.data.employeeUid == request.auth.uid && hasAnyStaffRole());
-      allow delete: if false;
+      allow delete: if isValidId(recordId) && hasOwnerRole();
     }
 
     match /hrLeaveRequests/{reqId} {
@@ -421,13 +443,13 @@ service cloud.firestore {
       allow update: if hasActiveRole([
         'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'hr', 'team_lead'
       ]);
-      allow delete: if false;
+      allow delete: if isValidId(reqId) && hasOwnerRole();
     }
 
     match /payrollRuns/{runId} {
       allow read: if hasActiveRole(['owner', 'admin', 'sub_admin', 'hr', 'accounts']);
       allow create, update: if hasHrRole();
-      allow delete: if false;
+      allow delete: if isValidId(runId) && hasOwnerRole();
     }
 
     // =========================================================================

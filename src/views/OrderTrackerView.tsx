@@ -95,12 +95,21 @@ export function OrderTrackerView({
 
   // Merge registered Firestore vessels, server live AIS positions, and session-resolved vessels
   const combinedVessels = useMemo<RegisteredVessel[]>(() => {
+    const isTestVessel = (v: { name?: string; imo?: string; mmsi?: string }) => {
+      const n = (v.name || '').trim().toLowerCase();
+      const imo = (v.imo || '').replace(/\D/g, '');
+      const mmsi = (v.mmsi || '').replace(/\D/g, '');
+      return n === 'motor gb' || imo === '1256789' || mmsi === '123456789';
+    };
+
     const mergedLiveByMmsi: Record<string, LiveVesselTelemetry> = {
       ...(liveAisPositions || {}),
       ...resolvedMap,
     };
 
-    const enrichedRegistered = vessels.map((v) => {
+    const enrichedRegistered = vessels
+      .filter((v) => !isTestVessel(v))
+      .map((v) => {
       const live =
         mergedLiveByMmsi[v.mmsi] ||
         Object.values(mergedLiveByMmsi).find((t) => v.imo && t.imo === v.imo);
@@ -139,12 +148,18 @@ export function OrderTrackerView({
     }
 
     for (const [mmsi, live] of Object.entries(liveAisPositions || {})) {
-      if (existingMmsis.has(mmsi) || seenExtraKeys.has(mmsi)) continue;
+      if (
+        existingMmsis.has(mmsi) ||
+        seenExtraKeys.has(mmsi) ||
+        isTestVessel({ name: live.vesselName, imo: live.imo, mmsi: live.mmsi || mmsi })
+      ) {
+        continue;
+      }
       seenExtraKeys.add(mmsi);
       extras.push(telemetryToRegisteredVessel(live));
     }
 
-    return [...extras, ...enrichedRegistered];
+    return [...extras, ...enrichedRegistered].filter((v) => !isTestVessel(v));
   }, [vessels, liveAisPositions, resolvedMap]);
 
   const filteredVessels = useMemo(() => {
@@ -441,211 +456,192 @@ export function OrderTrackerView({
     return settings.exchangeRates;
   }, [record, settings.exchangeRates]);
 
+  // Determine if a matched vessel should be displayed for the currently looked-up valid order
+  const orderMatchedVessel = useMemo<RegisteredVessel | null>(() => {
+    if (!record) return null;
+    return (
+      combinedVessels.find(
+        (v) =>
+          (record.vesselId && v.id === record.vesselId) ||
+          (record.vesselMmsi && v.mmsi === record.vesselMmsi) ||
+          (record.vesselName && v.name.toLowerCase() === record.vesselName.toLowerCase())
+      ) ||
+      (activeVessel &&
+      record.vesselName &&
+      activeVessel.name.toLowerCase() === record.vesselName.toLowerCase()
+        ? activeVessel
+        : null)
+    );
+  }, [record, combinedVessels, activeVessel]);
+
+  const orderMatchedFreshness = orderMatchedVessel ? getVesselFreshness(orderMatchedVessel) : null;
+  const orderMatchedTelemetry = useMemo<LiveVesselTelemetry | null>(() => {
+    if (!orderMatchedVessel) return null;
+    return (
+      resolvedMap[orderMatchedVessel.mmsi] ||
+      liveAisPositions[orderMatchedVessel.mmsi] ||
+      Object.values(resolvedMap).find(
+        (t) => orderMatchedVessel.imo && t.imo === orderMatchedVessel.imo
+      ) ||
+      null
+    );
+  }, [orderMatchedVessel, resolvedMap, liveAisPositions]);
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-20 space-y-8">
+    <div className="auzio-container py-12 sm:py-16 pb-24 space-y-8">
       {/* Unified Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#dce6f4] pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E5E7EB] pb-6">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 text-xs tabular-nums uppercase tracking-wider text-[#c8102e] font-bold">
-            <Radio className="w-3.5 h-3.5" />
+          <div className="auzio-eyebrow inline-flex items-center gap-2">
+            <Radio className="w-4 h-4" strokeWidth={1.75} />
             Export Orders &amp; Live Global Maritime AIS
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-[#0c0f16]">Track</h1>
-          <p className="text-sm text-[#4a6280] max-w-2xl">
-            Enter an <strong>Export Order Code</strong> (
-            <span className="tabular-nums text-[#0c0f16]">AUZ-2026-XXXXXX</span>), a{' '}
-            <strong>7-digit IMO number</strong>, a <strong>9-digit MMSI number</strong>, or a{' '}
-            <strong>Vessel Name</strong> to follow your 14-stage export pipeline and live satellite
-            vessel position in one place.
+          <h1 className="auzio-h1 text-[#111827]">Track Your Shipment</h1>
+          <p className="text-[16px] text-[#6B7280] max-w-2xl leading-relaxed">
+            Enter your <strong className="text-[#111827]">Export Order Code</strong> (
+            <span className="tabular-nums text-[#111827] font-medium">AUZ-2026-XXXXXX</span>) to
+            follow your 14-stage export pipeline and live vessel position.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRefresh}
-          disabled={refreshing}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-[#0c3c78] bg-white border border-[#c7d9f5] hover:bg-[#edf4ff] rounded-xl cursor-pointer disabled:opacity-60 self-start md:self-auto shadow-2xs"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh Live Position
-        </button>
+        {record && (
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="auzio-btn auzio-btn-secondary self-start md:self-auto"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
+            Refresh Live Position
+          </button>
+        )}
       </div>
 
-      {/* Unified Search Bar (Order Code OR Vessel IMO / MMSI / Name) */}
-      <div className="bg-gradient-to-r from-[#090b10] via-[#0e2046] to-[#1557c0] text-white rounded-2xl p-5 border border-[#1d54a0] shadow-md space-y-3.5">
+      {/* Search Box (Navy + Subtle Pattern) */}
+      <div className="auzio-navy-pattern text-white rounded-2xl p-6 sm:p-8 border border-white/10 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <div className="text-xs font-bold text-red-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Search className="w-3.5 h-3.5" />
-              Track by Export Order Code or Vessel Number (IMO / MMSI / Ship Name)
+            <div className="text-[12px] font-semibold text-[#C8102E] uppercase tracking-[0.08em] flex items-center gap-2">
+              <Search className="w-4 h-4" strokeWidth={1.75} />
+              Order &amp; Shipment Tracking Lookup
             </div>
-            <p className="text-xs text-sky-100/85 mt-0.5">
-              Automatically detects export orders, Bills of Lading, and active Ro-Ro or container
-              ships on the live satellite map below.
+            <p className="text-[14px] text-[#CBD5E1] mt-1">
+              Enter your Auzio export order code or Bill of Lading reference to view shipment milestones and assigned vessel telemetry.
             </p>
           </div>
-          <span className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] tabular-nums font-semibold border bg-emerald-950/70 text-emerald-300 border-emerald-700/70">
-            {aisStatus?.connected
-              ? `AISSTREAM LIVE · ${aisStatus.subscribedMmsis.length} MMSI`
-              : 'LIVE GLOBAL AIS READY'}
+          <span className="shrink-0 inline-flex items-center gap-2 text-[12px] font-semibold text-[#CBD5E1]">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                aisStatus?.connected ? 'bg-[#16A34A]' : 'bg-[#CBD5E1]'
+              }`}
+            />
+            {aisStatus?.connected ? 'Live AIS Feed Active' : 'Global AIS Ready'}
           </span>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
+        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
-            <Ship className="w-4 h-4 text-sky-300 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Ship
+              className="w-5 h-5 text-[#CBD5E1] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              strokeWidth={1.75}
+            />
             <input
               type="text"
               maxLength={60}
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
-              placeholder="Order code (AUZ-2026-...), IMO (9700524), MMSI (265012000), or Vessel Name..."
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm tabular-nums bg-[#090b10]/75 border border-white/20 rounded-xl text-white placeholder:text-sky-200/50 focus:outline-none focus:border-blue-400"
+              placeholder="Enter Export Order Code (e.g. AUZ-2026-XXXXXX) or Bill of Lading..."
+              className="w-full h-[44px] pl-11 pr-4 text-[14px] tabular-nums bg-[#13284A] border border-white/20 rounded-[10px] text-white placeholder:text-[#CBD5E1]/60 focus:outline-none focus:border-[#C8102E] focus:ring-2 focus:ring-[#C8102E]/25"
             />
           </div>
           <button
             type="submit"
             disabled={loading || queryInput.trim().length < 2}
-            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs cursor-pointer disabled:opacity-60 shrink-0"
+            className="auzio-btn auzio-btn-primary shrink-0"
           >
             {loading ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
                 Tracking...
               </>
             ) : (
               <>
-                <Search className="w-4 h-4" />
+                <Search className="w-4 h-4" strokeWidth={1.75} />
                 Track
               </>
             )}
           </button>
         </form>
 
-        {/* Quick-try buttons for both real vessels & sample orders */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-          <span>Live Ro-Ro ships:</span>
-          {QUICK_REAL_VESSELS.map((ex) => (
-            <button
-              key={ex.query}
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setQueryInput(ex.query);
-                void runUnifiedLookup(ex.query);
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-red-300 tabular-nums transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Ship className="w-3 h-3" />
-              {ex.label}
-            </button>
-          ))}
-          <span className="text-slate-700">|</span>
-          <span>Orders:</span>
-          {SEED_ORDERS.map((o) => (
-            <button
-              key={o.trackingCode}
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                setQueryInput(o.trackingCode);
-                void runUnifiedLookup(o.trackingCode);
-              }}
-              className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 tabular-nums transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {o.trackingCode} ({o.destinationCountry})
-            </button>
-          ))}
-        </div>
-
-        {/* Multiple vessel candidate matches */}
-        {candidates.length > 1 && (
-          <div className="pt-2 border-t border-slate-800 space-y-2">
-            <div className="text-[11px] font-semibold text-slate-300">
-              Matching vessels ({candidates.length}) — click any ship to plot its live position:
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {candidates.slice(0, 8).map((c) => (
-                <button
-                  key={c.detailId}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    const target = c.imo || c.mmsi || c.detailId;
-                    setQueryInput(target);
-                    void runUnifiedLookup(target);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-[#c8102e]/20 border border-slate-700 hover:border-[#c8102e] text-left text-[11px] transition-colors cursor-pointer"
-                >
-                  <span className="font-bold text-white">{c.name}</span>
-                  {c.imo && <span className="text-red-400 tabular-nums ml-1.5">IMO {c.imo}</span>}
-                  {c.vesselType && <span className="text-slate-400 ml-1.5">· {c.vesselType}</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {lookupNotice && (
-          <div
-            className={`p-3 rounded-lg text-xs border ${
-              lookupNotice.ok
-                ? lookupNotice.vessel?.latitude !== null
-                  ? 'bg-emerald-950/70 border-emerald-700 text-emerald-200'
-                  : 'bg-amber-950/70 border-red-700 text-red-200'
-                : 'bg-red-950/70 border-red-700 text-red-200'
-            }`}
-          >
-            {lookupNotice.message}
-          </div>
-        )}
-
         {error && (
-          <div className="p-3 rounded-lg text-xs border bg-red-950/70 border-red-700 text-red-200">
+          <div className="p-3 rounded-[10px] text-[13px] border bg-[#DC2626]/15 border-[#DC2626]/40 text-white">
             {error}
           </div>
         )}
       </div>
 
-      {/* Not Found Notice (when query matched neither an order nor a vessel) */}
+      {/* Empty Ready State (before a valid order code is entered) */}
+      {!loading && !record && !notFoundQuery && !error && (
+        <div className="auzio-card-web text-center py-12 px-6 space-y-3">
+          <div className="w-14 h-14 rounded-full bg-[#F3F4F6] text-[#6B7280] flex items-center justify-center mx-auto">
+            <PackageSearch className="w-6 h-6" strokeWidth={1.75} />
+          </div>
+          <h2 className="auzio-h3 text-[#111827]">Enter your order code to view live tracking</h2>
+          <p className="text-[14px] text-[#6B7280] max-w-md mx-auto leading-relaxed">
+            For buyer privacy, vessel assignments and shipment progress are only shown once you enter a valid Auzio export order code above.
+          </p>
+        </div>
+      )}
+
+      {/* Not Found Notice */}
       {!loading && notFoundQuery && !record && !error && (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2">
-          <PackageSearch className="w-8 h-8 text-slate-400 mx-auto" strokeWidth={1.5} />
-          <h2 className="text-base font-semibold text-slate-900">
-            No order or active vessel found for &ldquo;{searchedQuery}&rdquo;
+        <div className="auzio-card-web p-8 text-center space-y-2.5">
+          <div className="w-14 h-14 rounded-full bg-[#F3F4F6] text-[#6B7280] flex items-center justify-center mx-auto">
+            <PackageSearch className="w-6 h-6" strokeWidth={1.75} />
+          </div>
+          <h2 className="auzio-h3 text-[#111827]">
+            No shipment found for &ldquo;{searchedQuery}&rdquo;
           </h2>
-          <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Verify your <strong>7-digit IMO number</strong>, <strong>9-digit MMSI</strong>, vessel
-            name, or <span className="tabular-nums">AUZ-2026-XXXXXX</span> export order code, or
-            contact {settings.supportEmail}.
+          <p className="text-[14px] text-[#6B7280] max-w-md mx-auto">
+            Verify your <span className="tabular-nums font-medium text-[#111827]">AUZ-2026-XXXXXX</span>{' '}
+            export order code or contact{' '}
+            <a
+              href={`mailto:${settings.supportEmail}`}
+              className="text-[#C8102E] hover:text-[#A50D26] font-semibold"
+            >
+              {settings.supportEmail}
+            </a>
+            .
           </p>
         </div>
       )}
 
       {/* Matched Export Order Pipeline Card */}
       {record && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-          <div className="px-6 py-5 bg-slate-950 text-white flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <div className="px-6 py-5 bg-[#0B1B33] text-white flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="text-xs tabular-nums text-red-400">{record.trackingCode}</div>
-              <h2 className="text-lg font-bold mt-0.5">{record.vehicleTitle}</h2>
-              <div className="text-xs text-slate-300 tabular-nums mt-1">
+              <div className="text-[12px] font-semibold uppercase tracking-[0.08em] tabular-nums text-[#C8102E]">
+                {record.trackingCode}
+              </div>
+              <h2 className="auzio-h3 text-white mt-0.5">{record.vehicleTitle}</h2>
+              <div className="text-[13px] text-[#CBD5E1] tabular-nums mt-1">
                 Stock {record.vehicleStockCode} · Destination: {record.destinationPortName}
               </div>
             </div>
             <div className="flex items-start gap-4">
               <div className="text-left sm:text-right tabular-nums">
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[12px] text-[#CBD5E1]">
                   {record.lockedExchangeRate ? 'Confirmed CIF (Locked FX)' : 'Quoted CIF'}
                 </div>
-                <div className="text-xl font-bold">
+                <div className="text-[20px] font-bold">
                   {formatMoney(
                     record.quotedCifUsd,
                     record.lockedCurrency || record.currency,
                     recordRates
                   )}
                 </div>
-                <div className="text-[11px] text-slate-300 mt-0.5">
+                <div className="text-[12px] text-[#CBD5E1] mt-0.5">
                   {SHIPPING_METHOD_LABELS[record.shippingMethod]}
                 </div>
               </div>
@@ -654,20 +650,20 @@ export function OrderTrackerView({
                 onClick={() => setRecord(null)}
                 aria-label="Close order details"
                 title="Close order details"
-                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="p-2 rounded-[10px] bg-[#13284A] hover:bg-white/15 text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" strokeWidth={1.75} />
               </button>
             </div>
           </div>
 
           <div className="p-6 space-y-6">
             {record.milestone === 'cancelled' ? (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-5 flex items-start gap-3 text-red-900">
-                <XCircle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+              <div className="bg-[#DC2626]/10 border border-[#DC2626]/25 rounded-xl p-5 flex items-start gap-3 text-[#DC2626]">
+                <XCircle className="w-5 h-5 shrink-0 mt-0.5" strokeWidth={1.75} />
                 <div>
-                  <div className="font-semibold text-sm">Order Cancelled</div>
-                  <p className="text-xs mt-1 text-red-800">
+                  <div className="font-semibold text-[14px]">Order Cancelled</div>
+                  <p className="text-[13px] mt-1 text-[#111827]">
                     {record.publicNote || MILESTONE_META.cancelled.description}
                   </p>
                 </div>
@@ -675,10 +671,10 @@ export function OrderTrackerView({
             ) : isTradeMilestone ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  <h3 className="text-[12px] font-semibold text-[#6B7280] uppercase tracking-[0.08em]">
                     14-Stage Export Trade Pipeline
                   </h3>
-                  <span className="text-xs tabular-nums font-semibold text-red-800">
+                  <span className="text-[13px] tabular-nums font-semibold text-[#C8102E]">
                     Stage {activeTradeIdx + 1} of 14:{' '}
                     {TRADE_MILESTONE_META[record.milestone as TradeOrderMilestone].label}
                   </span>
@@ -691,18 +687,22 @@ export function OrderTrackerView({
                     return (
                       <div
                         key={step}
-                        className={`p-2.5 rounded-lg border text-xs ${
+                        className={`p-3 rounded-xl border text-[13px] ${
                           isCurrent
-                            ? 'bg-red-50 border-[#c8102e] text-red-950 font-semibold'
+                            ? 'bg-[#C8102E]/5 border-[#C8102E] text-[#111827] font-semibold'
                             : isCompleted
-                              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                              : 'bg-white border-slate-200 text-slate-400'
+                              ? 'bg-[#16A34A]/5 border-[#16A34A]/30 text-[#111827]'
+                              : 'bg-white border-[#E5E7EB] text-[#6B7280]'
                         }`}
                       >
-                        <div className="flex items-center justify-between text-[10px] tabular-nums mb-1">
+                        <div className="flex items-center justify-between text-[12px] tabular-nums mb-1">
                           <span>{String(index + 1).padStart(2, '0')}</span>
-                          {isCompleted && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />}
-                          {isCurrent && <Clock className="w-3.5 h-3.5 text-[#c8102e]" />}
+                          {isCompleted && (
+                            <CheckCircle2 className="w-4 h-4 text-[#16A34A]" strokeWidth={1.75} />
+                          )}
+                          {isCurrent && (
+                            <Clock className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                          )}
                         </div>
                         <div className="leading-snug">{meta.shortLabel}</div>
                       </div>
@@ -712,7 +712,7 @@ export function OrderTrackerView({
               </div>
             ) : (
               <div className="space-y-3">
-                <h3 className="text-xs font-semibold text-slate-500">
+                <h3 className="text-[12px] font-semibold text-[#6B7280] uppercase tracking-[0.08em]">
                   Export Milestone Timeline
                 </h3>
                 <ol className="space-y-2.5">
@@ -723,35 +723,35 @@ export function OrderTrackerView({
                     return (
                       <li
                         key={step}
-                        className={`flex items-start gap-3.5 p-3 rounded-lg border ${
+                        className={`flex items-start gap-3.5 p-3.5 rounded-xl border ${
                           isCurrent
-                            ? 'bg-red-50/70 border-red-300'
+                            ? 'bg-[#C8102E]/5 border-[#C8102E]/40'
                             : isCompleted
-                              ? 'bg-slate-50 border-slate-200'
-                              : 'bg-white border-slate-100 opacity-65'
+                              ? 'bg-[#F7F8FA] border-[#E5E7EB]'
+                              : 'bg-white border-[#E5E7EB] opacity-70'
                         }`}
                       >
                         <div className="mt-0.5 shrink-0">
                           {isCompleted ? (
-                            <CheckCircle2 className="w-5 h-5 text-emerald-700" />
+                            <CheckCircle2 className="w-5 h-5 text-[#16A34A]" strokeWidth={1.75} />
                           ) : isCurrent ? (
-                            <Clock className="w-5 h-5 text-[#c8102e]" />
+                            <Clock className="w-5 h-5 text-[#C8102E]" strokeWidth={1.75} />
                           ) : (
-                            <span className="w-5 h-5 rounded-full border-2 border-slate-300 inline-flex items-center justify-center text-[10px] tabular-nums text-slate-500">
+                            <span className="w-5 h-5 rounded-full border-2 border-[#E5E7EB] inline-flex items-center justify-center text-[11px] tabular-nums text-[#6B7280]">
                               {index + 1}
                             </span>
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-slate-950">
+                            <span className="text-[14px] font-semibold text-[#111827]">
                               {meta.label}
                             </span>
-                            <span className="text-xs tabular-nums text-slate-500">
+                            <span className="text-[12px] tabular-nums text-[#6B7280]">
                               {isCompleted ? 'Completed' : isCurrent ? 'Current Stage' : 'Pending'}
                             </span>
                           </div>
-                          <p className="text-xs text-slate-600 mt-0.5">{meta.description}</p>
+                          <p className="text-[13px] text-[#6B7280] mt-0.5">{meta.description}</p>
                         </div>
                       </li>
                     );
@@ -761,41 +761,41 @@ export function OrderTrackerView({
             )}
 
             {/* Assigned Vessel & Coordinator Notes */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-200">
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#E5E7EB]">
+              <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl p-4">
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
-                    <Anchor className="w-4 h-4 text-[#c8102e]" />
+                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[#111827]">
+                    <Anchor className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
                     <span>Vessel &amp; Sailing Schedule</span>
                   </div>
                   {resolvingOrderVessel && (
-                    <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[#c8102e]">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Locating on map...
+                    <span className="inline-flex items-center gap-1 text-[12px] tabular-nums text-[#C8102E]">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                      Locating vessel...
                     </span>
                   )}
                 </div>
-                <div className="space-y-1 text-xs">
+                <div className="space-y-1.5 text-[13px]">
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Assigned Vessel:</span>
-                    <span className="tabular-nums font-medium text-slate-900">
+                    <span className="text-[#6B7280]">Assigned Vessel:</span>
+                    <span className="tabular-nums font-semibold text-[#111827]">
                       {record.vesselName || 'Pending Vessel Allocation'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Estimated Arrival (ETA):</span>
-                    <span className="tabular-nums font-medium text-slate-900">
+                    <span className="text-[#6B7280]">Estimated Arrival (ETA):</span>
+                    <span className="tabular-nums font-semibold text-[#111827]">
                       {record.etaDate || 'To Be Confirmed'}
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
-                <div className="text-xs font-semibold text-slate-900 mb-1.5">
+              <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl p-4">
+                <div className="text-[13px] font-semibold text-[#111827] mb-1.5">
                   Latest Yokohama Export Desk Update
                 </div>
-                <p className="text-xs text-slate-700 leading-relaxed">
+                <p className="text-[13px] text-[#6B7280] leading-relaxed">
                   {record.publicNote ||
                     'Our Yokohama export coordinators will update this record as inspection and carrier booking progress.'}
                 </p>
@@ -805,324 +805,211 @@ export function OrderTrackerView({
         </div>
       )}
 
-      {/* Live Satellite Vessel Tracking Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Tracked Vessels Roster */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={rosterFilter}
-              onChange={(e) => setRosterFilter(e.target.value)}
-              placeholder="Filter vessels by name, IMO, MMSI, port, order..."
-              className="w-full pl-9 pr-3 py-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#c8102e]"
-            />
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-900">
-              <span className="flex items-center gap-1.5">
-                <Ship className="w-4 h-4 text-[#c8102e]" />
-                Tracked Vessels ({filteredVessels.length})
-              </span>
-              <span className="text-[10px] tabular-nums text-emerald-700 font-semibold">
-                {aisStatus?.connected ? 'AISSTREAM' : 'GLOBAL AIS'}
-              </span>
-            </div>
-
-            {filteredVessels.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500 space-y-2">
-                <Anchor className="w-7 h-7 text-slate-300 mx-auto" />
-                <div className="font-semibold text-slate-700">No vessels tracked yet</div>
-                <p>
-                  Enter any ship&apos;s <strong>IMO number</strong>, <strong>MMSI</strong>, or{' '}
-                  <strong>vessel name</strong> above to plot its live satellite position.
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-200 max-h-[460px] overflow-y-auto">
-                {filteredVessels.map((v) => {
-                  const freshness = getVesselFreshness(v);
-                  const isSelected = activeVessel?.id === v.id;
-                  const dotColor =
-                    freshness.status === 'live'
-                      ? 'bg-emerald-500'
-                      : freshness.status === 'stale'
-                        ? 'bg-[#c8102e]'
-                        : freshness.status === 'outdated'
-                          ? 'bg-red-500'
-                          : freshness.status === 'manual_only'
-                            ? 'bg-blue-500'
-                            : 'bg-slate-400';
-
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      onClick={() => setSelectedVesselId(v.id)}
-                      className={`w-full text-left p-4 transition-colors cursor-pointer space-y-1.5 ${
-                        isSelected
-                          ? 'bg-slate-950 text-white'
-                          : 'bg-white text-slate-900 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-sm truncate">{v.name}</span>
-                        <span className="inline-flex items-center gap-1.5 text-[10px] tabular-nums shrink-0">
-                          <span className={`w-2 h-2 rounded-full ${dotColor}`} />
-                          {freshness.status === 'live'
-                            ? 'LIVE'
-                            : freshness.status === 'manual_only'
-                              ? 'MANUAL'
-                              : freshness.status === 'outdated'
-                                ? 'OUTDATED'
-                                : freshness.status === 'stale'
-                                  ? 'DELAYED'
-                                  : 'PENDING'}
-                        </span>
-                      </div>
-                      <div
-                        className={`text-[11px] tabular-nums ${
-                          isSelected ? 'text-red-400' : 'text-slate-500'
-                        }`}
-                      >
-                        {v.imo ? `IMO ${v.imo}` : ''}
-                        {v.imo && v.mmsi ? ' · ' : ''}
-                        {v.mmsi ? `MMSI ${v.mmsi}` : ''}
-                      </div>
-                      <div className={`text-xs ${isSelected ? 'text-slate-300' : 'text-slate-600'}`}>
-                        {v.originPort || 'At Sea'} &rarr;{' '}
-                        {v.aisDestination || v.destinationPort || 'Destination TBD'}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Live Google Satellite Map + Selected Vessel Telemetry */}
-        <div className="lg:col-span-8 space-y-6">
+      {/* Live Vessel Map & Telemetry — shown ONLY after a valid order code resolves to a vessel */}
+      {record && orderMatchedVessel && orderMatchedFreshness && (
+        <div className="space-y-6">
           <VesselLeafletMap
-            vessels={filteredVessels}
-            selectedVesselId={activeVessel?.id || null}
+            vessels={[orderMatchedVessel]}
+            selectedVesselId={orderMatchedVessel.id}
             onSelectVessel={setSelectedVesselId}
-            heightClass="h-[460px]"
+            heightClass="h-[440px]"
           />
 
-          {activeVessel && activeFreshness && (
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
-                <div>
-                  <div className="text-xs tabular-nums text-[#c8102e] font-semibold">
-                    {activeVessel.imo ? `IMO ${activeVessel.imo}` : ''}
-                    {activeVessel.imo && activeVessel.mmsi ? ' · ' : ''}
-                    {activeVessel.mmsi ? `MMSI ${activeVessel.mmsi}` : ''}
-                    {activeVessel.callSign ? ` · Call Sign ${activeVessel.callSign}` : ''}
-                  </div>
-                  <h2 className="text-xl font-bold text-slate-950 mt-0.5">{activeVessel.name}</h2>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    {activeVessel.carrier ? `${activeVessel.carrier} · ` : ''}
-                    {activeVessel.voyageNumber ? `Voyage ${activeVessel.voyageNumber} · ` : ''}
-                    Route: {activeVessel.originPort || 'Last Port N/A'} &rarr;{' '}
-                    {activeVessel.aisDestination || activeVessel.destinationPort || 'TBD'}
-                  </div>
+          <div className="auzio-card-web space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5E7EB] pb-4">
+              <div>
+                <div className="text-[12px] tabular-nums text-[#C8102E] font-semibold">
+                  {orderMatchedVessel.imo ? `IMO ${orderMatchedVessel.imo}` : ''}
+                  {orderMatchedVessel.imo && orderMatchedVessel.mmsi ? ' · ' : ''}
+                  {orderMatchedVessel.mmsi ? `MMSI ${orderMatchedVessel.mmsi}` : ''}
+                  {orderMatchedVessel.callSign ? ` · Call Sign ${orderMatchedVessel.callSign}` : ''}
                 </div>
+                <h2 className="auzio-h3 text-[#111827] mt-0.5">{orderMatchedVessel.name}</h2>
+                <div className="text-[13px] text-[#6B7280] mt-0.5">
+                  {orderMatchedVessel.carrier ? `${orderMatchedVessel.carrier} · ` : ''}
+                  {orderMatchedVessel.voyageNumber ? `Voyage ${orderMatchedVessel.voyageNumber} · ` : ''}
+                  Route: {orderMatchedVessel.originPort || 'Last Port N/A'} &rarr;{' '}
+                  {orderMatchedVessel.aisDestination || orderMatchedVessel.destinationPort || 'TBD'}
+                </div>
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {isTemporaryLiveVessel && canRegisterVessels && onQuickRegisterVessel && (
+              <div className="flex flex-wrap items-center gap-2">
+                {orderMatchedVessel.id.startsWith('live-') &&
+                  canRegisterVessels &&
+                  onQuickRegisterVessel && (
                     <button
                       type="button"
                       disabled={savingToFleet}
                       onClick={async () => {
                         setSavingToFleet(true);
                         try {
-                          await onQuickRegisterVessel(activeVessel);
+                          await onQuickRegisterVessel(orderMatchedVessel);
                         } finally {
                           setSavingToFleet(false);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-60"
+                      className="auzio-btn auzio-btn-admin auzio-btn-primary"
                     >
                       {savingToFleet ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
                       ) : (
-                        <PlusCircle className="w-3.5 h-3.5" />
+                        <PlusCircle className="w-4 h-4" strokeWidth={1.75} />
                       )}
                       Save to Fleet Roster
                     </button>
                   )}
-                  <div
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${
-                      activeFreshness.status === 'live'
-                        ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                        : activeFreshness.status === 'outdated'
-                          ? 'bg-red-50 text-red-900 border-red-200'
-                          : activeFreshness.status === 'stale'
-                            ? 'bg-red-50 text-red-900 border-red-200'
-                            : 'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    {activeFreshness.status === 'outdated' || activeFreshness.status === 'stale' ? (
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                    ) : (
-                      <Radio className="w-3.5 h-3.5" />
-                    )}
-                    {activeFreshness.label}
-                  </div>
-                </div>
-              </div>
-
-              {(activeFreshness.status === 'outdated' || activeFreshness.status === 'stale') && (
-                <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-950 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-[#c8102e] shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Delayed AIS Position Notice:</strong> The last automated AIS broadcast
-                    for {activeVessel.name} was received on{' '}
-                    {new Date(activeVessel.lastAisUpdateAt).toLocaleString()}. Deep-ocean vessels
-                    outside coastal terrestrial AIS receivers update intermittently.
-                  </div>
-                </div>
-              )}
-
-              {/* Telemetry Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Gauge className="w-3 h-3 text-[#c8102e]" />
-                    Speed (SOG)
-                  </div>
-                  <div className="tabular-nums font-bold text-slate-950 text-sm mt-1">
-                    {typeof activeVessel.speedKnots === 'number'
-                      ? `${activeVessel.speedKnots.toFixed(1)} kn`
-                      : 'N/A'}
-                  </div>
-                </div>
-
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Compass className="w-3 h-3 text-[#c8102e]" />
-                    Course / Heading
-                  </div>
-                  <div className="tabular-nums font-bold text-slate-950 text-sm mt-1">
-                    {typeof activeVessel.courseDeg === 'number'
-                      ? `${activeVessel.courseDeg.toFixed(1)}°`
-                      : '—'}
-                    {typeof activeVessel.headingDeg === 'number'
-                      ? ` / ${activeVessel.headingDeg}°`
-                      : ''}
-                  </div>
-                </div>
-
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Navigation className="w-3 h-3 text-[#c8102e]" />
-                    AIS Destination
-                  </div>
-                  <div
-                    className="tabular-nums font-bold text-slate-950 text-sm mt-1 truncate"
-                    title={activeVessel.aisDestination || activeVessel.destinationPort || 'Pending'}
-                  >
-                    {activeVessel.aisDestination || activeVessel.destinationPort || 'Pending'}
-                  </div>
-                </div>
-
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-[#c8102e]" />
-                    Reported ETA
-                  </div>
-                  <div className="tabular-nums font-bold text-slate-950 text-sm mt-1">
-                    {activeVessel.etaReported || activeVessel.etaManual || 'Pending'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                  <div className="text-[10px] font-semibold text-slate-500 uppercase flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-[#c8102e]" />
-                    Live Coordinates &amp; Navigation Status
-                  </div>
-                  <div className="tabular-nums text-slate-900 font-semibold">
-                    {typeof activeVessel.latitude === 'number' &&
-                    typeof activeVessel.longitude === 'number'
-                      ? `${activeVessel.latitude.toFixed(4)}°, ${activeVessel.longitude.toFixed(4)}°`
-                      : typeof activeVessel.manualLatitude === 'number' &&
-                          typeof activeVessel.manualLongitude === 'number'
-                        ? `${activeVessel.manualLatitude.toFixed(4)}°, ${activeVessel.manualLongitude.toFixed(4)}° (Manual Fix)`
-                        : 'Awaiting coordinates'}
-                  </div>
-                  <div className="text-slate-600">
-                    {activeTelemetry?.navStatusText || formatNavigationalStatus(activeVessel.navStatus)}
-                    {activeVessel.lastAisUpdateAt
-                      ? ` · Last AIS: ${new Date(activeVessel.lastAisUpdateAt).toLocaleString()}`
-                      : ''}
-                  </div>
-                </div>
-
-                <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-lg space-y-1">
-                  <div className="text-[10px] font-semibold text-blue-900 uppercase">
-                    Port Call &amp; Coordinator Status
-                  </div>
-                  <div className="font-semibold text-slate-950">
-                    {activeVessel.originPort
-                      ? `Last Port: ${activeVessel.originPort}`
-                      : activeVessel.manualStatus || 'Carrier schedule monitored by Operations Desk'}
-                  </div>
-                  <div className="text-slate-700">
-                    {activeVessel.manualLocationNote ||
-                      'When vessels sail outside coastal AIS range, operations coordinators post verified carrier checkpoints here.'}
-                  </div>
-                  {activeVessel.manualUpdatedAt && (
-                    <div className="text-[10px] tabular-nums text-blue-800">
-                      Posted: {new Date(activeVessel.manualUpdatedAt).toLocaleString()}
-                    </div>
+                <span
+                  className={`auzio-badge ${
+                    orderMatchedFreshness.status === 'live'
+                      ? 'bg-[#16A34A]/10 text-[#16A34A]'
+                      : orderMatchedFreshness.status === 'outdated' ||
+                          orderMatchedFreshness.status === 'stale'
+                        ? 'bg-[#D97706]/10 text-[#D97706]'
+                        : 'bg-[#F3F4F6] text-[#6B7280]'
+                  }`}
+                >
+                  {orderMatchedFreshness.status === 'outdated' ||
+                  orderMatchedFreshness.status === 'stale' ? (
+                    <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Radio className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
+                  {orderMatchedFreshness.label}
+                </span>
+              </div>
+            </div>
+
+            {(orderMatchedFreshness.status === 'outdated' ||
+              orderMatchedFreshness.status === 'stale') && (
+              <div className="p-3.5 bg-[#D97706]/10 border border-[#D97706]/25 rounded-xl text-[13px] text-[#111827] flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" strokeWidth={1.75} />
+                <div>
+                  <strong>Delayed AIS Position Notice:</strong> The last automated AIS broadcast for{' '}
+                  {orderMatchedVessel.name} was received on{' '}
+                  {new Date(orderMatchedVessel.lastAisUpdateAt).toLocaleString()}. Deep-ocean vessels
+                  outside coastal terrestrial AIS receivers update intermittently.
+                </div>
+              </div>
+            )}
+
+            {/* Telemetry Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[13px]">
+              <div className="p-3.5 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl">
+                <div className="text-[12px] font-semibold text-[#6B7280] flex items-center gap-1.5">
+                  <Gauge className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                  Speed (SOG)
+                </div>
+                <div className="tabular-nums font-bold text-[#111827] text-[16px] mt-1">
+                  {typeof orderMatchedVessel.speedKnots === 'number'
+                    ? `${orderMatchedVessel.speedKnots.toFixed(1)} kn`
+                    : 'N/A'}
                 </div>
               </div>
 
-              {assignedOrdersForVessel.length > 0 && (
-                <div className="pt-3 border-t border-slate-200 space-y-2">
-                  <div className="text-xs font-bold text-slate-900">
-                    Assigned Shipments on {activeVessel.name} ({assignedOrdersForVessel.length})
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {assignedOrdersForVessel.map((ord) => (
-                      <button
-                        key={ord.trackingCode}
-                        type="button"
-                        onClick={() => {
-                          setQueryInput(ord.trackingCode);
-                          void runUnifiedLookup(ord.trackingCode);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-slate-100 hover:bg-red-50 border border-slate-200 hover:border-red-300 text-slate-900 rounded-lg tabular-nums cursor-pointer transition-colors"
-                      >
-                        <span className="font-semibold text-red-800">{ord.trackingCode}</span>
-                        <span>· {ord.vehicleTitle}</span>
-                      </button>
-                    ))}
-                  </div>
+              <div className="p-3.5 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl">
+                <div className="text-[12px] font-semibold text-[#6B7280] flex items-center gap-1.5">
+                  <Compass className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                  Course / Heading
                 </div>
-              )}
+                <div className="tabular-nums font-bold text-[#111827] text-[16px] mt-1">
+                  {typeof orderMatchedVessel.courseDeg === 'number'
+                    ? `${orderMatchedVessel.courseDeg.toFixed(1)}°`
+                    : '—'}
+                  {typeof orderMatchedVessel.headingDeg === 'number'
+                    ? ` / ${orderMatchedVessel.headingDeg}°`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl">
+                <div className="text-[12px] font-semibold text-[#6B7280] flex items-center gap-1.5">
+                  <Navigation className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                  AIS Destination
+                </div>
+                <div
+                  className="tabular-nums font-bold text-[#111827] text-[16px] mt-1 truncate"
+                  title={
+                    orderMatchedVessel.aisDestination ||
+                    orderMatchedVessel.destinationPort ||
+                    'Pending'
+                  }
+                >
+                  {orderMatchedVessel.aisDestination ||
+                    orderMatchedVessel.destinationPort ||
+                    'Pending'}
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl">
+                <div className="text-[12px] font-semibold text-[#6B7280] flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                  Reported ETA
+                </div>
+                <div className="tabular-nums font-bold text-[#111827] text-[16px] mt-1">
+                  {orderMatchedVessel.etaReported || orderMatchedVessel.etaManual || 'Pending'}
+                </div>
+              </div>
             </div>
-          )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
+              <div className="p-4 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl space-y-1">
+                <div className="text-[12px] font-semibold text-[#6B7280] flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                  Live Coordinates &amp; Navigation Status
+                </div>
+                <div className="tabular-nums text-[#111827] font-semibold">
+                  {typeof orderMatchedVessel.latitude === 'number' &&
+                  typeof orderMatchedVessel.longitude === 'number'
+                    ? `${orderMatchedVessel.latitude.toFixed(4)}°, ${orderMatchedVessel.longitude.toFixed(4)}°`
+                    : typeof orderMatchedVessel.manualLatitude === 'number' &&
+                        typeof orderMatchedVessel.manualLongitude === 'number'
+                      ? `${orderMatchedVessel.manualLatitude.toFixed(4)}°, ${orderMatchedVessel.manualLongitude.toFixed(4)}° (Manual Fix)`
+                      : 'Awaiting coordinates'}
+                </div>
+                <div className="text-[#6B7280]">
+                  {orderMatchedTelemetry?.navStatusText ||
+                    formatNavigationalStatus(orderMatchedVessel.navStatus)}
+                  {orderMatchedVessel.lastAisUpdateAt
+                    ? ` · Last AIS: ${new Date(orderMatchedVessel.lastAisUpdateAt).toLocaleString()}`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="p-4 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl space-y-1">
+                <div className="text-[12px] font-semibold text-[#6B7280]">
+                  Port Call &amp; Coordinator Status
+                </div>
+                <div className="font-semibold text-[#111827]">
+                  {orderMatchedVessel.originPort
+                    ? `Last Port: ${orderMatchedVessel.originPort}`
+                    : orderMatchedVessel.manualStatus ||
+                      'Carrier schedule monitored by Operations Desk'}
+                </div>
+                <div className="text-[#6B7280]">
+                  {orderMatchedVessel.manualLocationNote ||
+                    'When vessels sail outside coastal AIS range, operations coordinators post verified carrier checkpoints here.'}
+                </div>
+                {orderMatchedVessel.manualUpdatedAt && (
+                  <div className="text-[12px] tabular-nums text-[#6B7280]">
+                    Posted: {new Date(orderMatchedVessel.manualUpdatedAt).toLocaleString()}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Attribution Notice */}
-      <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-3 text-xs text-slate-600">
-        <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+      <div className="p-4 bg-white border border-[#E5E7EB] rounded-2xl flex items-start gap-3 text-[13px] text-[#6B7280]">
+        <ShieldCheck className="w-5 h-5 text-[#6B7280] shrink-0 mt-0.5" strokeWidth={1.75} />
         <p>
           Vessel AIS telemetry powered by{' '}
           <a
             href="https://aisstream.io/"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-slate-900 font-semibold underline hover:text-[#a30d25]"
+            className="text-[#C8102E] font-semibold hover:text-[#A50D26]"
           >
             AISStream
           </a>{' '}
@@ -1131,7 +1018,7 @@ export function OrderTrackerView({
             href="https://mapsplatform.google.com/?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-slate-900 font-semibold underline hover:text-[#a30d25]"
+            className="text-[#C8102E] font-semibold hover:text-[#A50D26]"
           >
             Google Maps Platform
           </a>{' '}

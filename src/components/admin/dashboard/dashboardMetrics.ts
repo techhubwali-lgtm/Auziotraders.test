@@ -1,6 +1,7 @@
 import { formatMoney } from '../../../data/ports';
 import type {
   CompanySettings,
+  ContainerShipment,
   CurrencyCode,
   ExportDocument,
   ExportOrder,
@@ -315,6 +316,8 @@ export function formatOrderHistoricalAmount(
 }
 
 export function getOrderDateMs(order: ExportOrder): number {
+  const d = parseRecordDateMs(order.dealDate);
+  if (d > 0) return d;
   const c = parseRecordDateMs(order.createdAt);
   if (c > 0) return c;
   const u = parseRecordDateMs(order.updatedAt);
@@ -433,6 +436,7 @@ export interface DashboardComputationInput {
   teamTasks: TeamTask[];
   salesTargets: SalesTarget[];
   vessels: RegisteredVessel[];
+  containers?: ContainerShipment[];
   documents: ExportDocument[];
 }
 
@@ -442,19 +446,32 @@ export function computeDashboardAnalytics(input: DashboardComputationInput) {
     currency,
     fxRates,
     canSeeProfit,
-    vehicles,
-    users,
-    sourcingRequests,
-    quotations,
-    orders,
-    inquiries,
-    financeRecords,
-    hrEmployees,
+    vehicles: rawVehicles,
+    users: rawUsers,
+    sourcingRequests: rawSourcingRequests,
+    quotations: rawQuotations,
+    orders: rawOrders,
+    inquiries: rawInquiries,
+    financeRecords: rawFinanceRecords,
+    hrEmployees: rawHrEmployees,
     leaveRequests,
-    teamTasks,
+    teamTasks: rawTeamTasks,
     salesTargets,
     vessels,
+    containers: rawContainers = [],
   } = input;
+
+  // Exclude archived/deleted records so every KPI, chart, and stage counter updates immediately in real time
+  const vehicles = rawVehicles.filter((v) => v.status !== 'archived' && !(v as { archived?: boolean }).archived);
+  const users = rawUsers.filter((u) => !u.archived);
+  const sourcingRequests = rawSourcingRequests.filter((s) => !(s as { archived?: boolean }).archived);
+  const quotations = rawQuotations.filter((q) => !(q as { archived?: boolean }).archived);
+  const orders = rawOrders.filter((o) => !o.archived);
+  const inquiries = rawInquiries.filter((i) => !i.archived);
+  const financeRecords = rawFinanceRecords.filter((f) => !f.archived && f.status !== 'reversed');
+  const hrEmployees = rawHrEmployees.filter((e) => !e.archived);
+  const teamTasks = rawTeamTasks.filter((t) => !t.archived);
+  const containers = rawContainers.filter((c) => !c.archived);
 
   const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
   const nowMs = Date.now();
@@ -1168,26 +1185,34 @@ export function computeDashboardAnalytics(input: DashboardComputationInput) {
   ];
 
   // =========================================================================
-  // 5. ORDERS & LOGISTICS OVERVIEW KPIs
+  // 5. ORDERS & LOGISTICS OVERVIEW KPIs (Synced Live with Container Stages)
   // =========================================================================
-  const orderDerived = orders.map((o) => ({
+  const activeOrders = orders.filter((o) => !o.archived);
+  const activeContainers = containers.filter((c) => !c.archived);
+  const orderDerived = activeOrders.map((o) => ({
     order: o,
     statuses: deriveOrderStatuses(o, financeRecords, nowMs),
   }));
   const delayedShipments = orderDerived.filter((d) => d.statuses.shippingStatus === 'Delayed');
-  const awaitingShipment = orderDerived.filter(
-    (d) => d.statuses.shippingStatus === 'Awaiting Shipment'
+  const inYardOrders = activeOrders.filter(
+    (o) => o.milestone === 'vehicle_in_yard' || o.milestone === 'export_docs_ready'
   );
-  const inTransitOrders = orderDerived.filter((d) => d.statuses.shippingStatus === 'In Transit');
-  const arrivedOrders = orderDerived.filter((d) => d.statuses.shippingStatus === 'Arrived');
-  const deliveredOrders = orderDerived.filter((d) => d.statuses.shippingStatus === 'Delivered');
+  const loadedInContainerOrders = activeOrders.filter((o) => o.milestone === 'shipment_booked');
+  const onWaterOrders = activeOrders.filter((o) => o.milestone === 'shipped');
+  const arrivedOrders = activeOrders.filter((o) => o.milestone === 'arrived_port');
+  const deliveredOrders = activeOrders.filter((o) => o.milestone === 'completed');
+
+  const inYardContainersCount = activeContainers.filter((c) => c.stage === 'in_yard').length;
+  const loadedContainersCount = activeContainers.filter((c) => c.stage === 'vessel_booked').length;
+  const onWaterContainersCount = activeContainers.filter((c) => c.stage === 'on_water').length;
+  const arrivedContainersCount = activeContainers.filter((c) => c.stage === 'arrived_port').length;
 
   const logisticsKpis: KpiMetricItem[] = [
     {
       id: 'ord_total',
-      label: 'Total Orders',
-      value: orders.length,
-      formattedValue: String(orders.length),
+      label: 'Total Active Orders',
+      value: activeOrders.length,
+      formattedValue: String(activeOrders.length),
       previousValue: ordersPrevPeriod.length,
       deltaPct: calcDeltaPct(ordersInPeriod.length, ordersPrevPeriod.length),
       sparkline: salesCountSpark,
@@ -1195,75 +1220,76 @@ export function computeDashboardAnalytics(input: DashboardComputationInput) {
       tone: 'default',
     },
     {
-      id: 'ord_pending',
-      label: 'Pending Orders',
-      value: orderDerived.filter((d) => d.statuses.orderStatus === 'Pending').length,
-      formattedValue: String(orderDerived.filter((d) => d.statuses.orderStatus === 'Pending').length),
+      id: 'log_in_yard',
+      label: 'In Japan Yard',
+      value: inYardOrders.length,
+      formattedValue: String(inYardOrders.length),
       previousValue: null,
       deltaPct: null,
-      sparkline: [],
-      targetSection: 'orders',
-      tone: 'amber',
-    },
-    {
-      id: 'ord_confirmed',
-      label: 'Confirmed Orders',
-      value: orderDerived.filter((d) => d.statuses.orderStatus === 'Confirmed' || d.statuses.orderStatus === 'In Progress').length,
-      formattedValue: String(
-        orderDerived.filter(
-          (d) => d.statuses.orderStatus === 'Confirmed' || d.statuses.orderStatus === 'In Progress'
-        ).length
-      ),
-      previousValue: null,
-      deltaPct: null,
-      sparkline: [],
-      targetSection: 'orders',
-      tone: 'indigo',
-    },
-    {
-      id: 'log_awaiting',
-      label: 'Awaiting Shipment',
-      value: awaitingShipment.length,
-      formattedValue: String(awaitingShipment.length),
-      previousValue: null,
-      deltaPct: null,
+      deltaHint: `${inYardContainersCount} container(s) in yard`,
       sparkline: [],
       targetSection: 'logistics',
       tone: 'amber',
     },
     {
-      id: 'log_in_transit',
-      label: 'Vehicles In Transit',
-      value: inTransitOrders.length,
-      formattedValue: String(inTransitOrders.length),
+      id: 'log_in_container',
+      label: 'Loaded in Container',
+      value: loadedInContainerOrders.length,
+      formattedValue: String(loadedInContainerOrders.length),
       previousValue: null,
       deltaPct: null,
-      deltaHint: `${vessels.length} registered vessels`,
+      deltaHint: `${loadedContainersCount} shipment(s) loaded`,
+      sparkline: [],
+      targetSection: 'logistics',
+      tone: 'indigo',
+    },
+    {
+      id: 'log_on_water',
+      label: 'On the Water',
+      value: onWaterOrders.length,
+      formattedValue: String(onWaterOrders.length),
+      previousValue: null,
+      deltaPct: null,
+      deltaHint: `${onWaterContainersCount} container(s) · ${vessels.length} vessels`,
       sparkline: [],
       targetSection: 'logistics',
       tone: 'sky',
     },
     {
       id: 'log_arrived',
-      label: 'Vehicles Arrived',
+      label: 'Arrived at Port',
       value: arrivedOrders.length,
       formattedValue: String(arrivedOrders.length),
       previousValue: null,
       deltaPct: null,
+      deltaHint: `${arrivedContainersCount} container(s) at port`,
       sparkline: [],
       targetSection: 'logistics',
       tone: 'emerald',
     },
     {
       id: 'log_delivered',
-      label: 'Delivered Vehicles',
+      label: 'Completed / Delivered',
       value: deliveredOrders.length,
       formattedValue: String(deliveredOrders.length),
       previousValue: null,
       deltaPct: null,
       sparkline: [],
-      targetSection: 'logistics',
+      targetSection: 'orders',
       tone: 'emerald',
+    },
+    {
+      id: 'ord_pending',
+      label: 'Deposit / Pending Orders',
+      value: orderDerived.filter((d) => d.statuses.orderStatus === 'Pending').length,
+      formattedValue: String(
+        orderDerived.filter((d) => d.statuses.orderStatus === 'Pending').length
+      ),
+      previousValue: null,
+      deltaPct: null,
+      sparkline: [],
+      targetSection: 'orders',
+      tone: 'amber',
     },
     {
       id: 'log_delayed',

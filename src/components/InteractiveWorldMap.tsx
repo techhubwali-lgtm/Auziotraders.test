@@ -153,6 +153,31 @@ const CORRIDOR_NODES: CorridorNode[] = [
     ],
   },
   {
+    id: 'liverpool',
+    countryCode: 'GB',
+    portId: 'liverpool-uk',
+    label: 'Liverpool, UK',
+    shortLabel: 'Liverpool',
+    unLocode: 'GBLIV',
+    transit: '38–46 days',
+    position: { lat: 53.4084, lng: -2.9916 },
+    seaRoute: [
+      JAPAN_HUB,
+      { lat: 24, lng: 126 },
+      { lat: 13, lng: 115 },
+      { lat: 1.3, lng: 104 },
+      { lat: 6, lng: 88 },
+      { lat: 12, lng: 65 },
+      { lat: 12.6, lng: 43.4 },
+      { lat: 30.0, lng: 32.6 },
+      { lat: 35.5, lng: 16 },
+      { lat: 36.0, lng: -5.6 },
+      { lat: 43.5, lng: -10.5 },
+      { lat: 51.0, lng: -6.2 },
+      { lat: 53.4084, lng: -2.9916 },
+    ],
+  },
+  {
     id: 'sydney',
     countryCode: 'AU',
     portId: 'sydney-au',
@@ -235,7 +260,7 @@ function SeaLanePolylines({ selectedPortId, hoveredId }: SeaLanePolylinesProps) 
       return new mapsLib.Polyline({
         path: node.seaRoute,
         geodesic: true,
-        strokeColor: emphasized ? '#fbbf24' : '#38bdf8',
+        strokeColor: emphasized ? '#C8102E' : '#CBD5E1',
         strokeOpacity: emphasized ? 0.95 : 0.45,
         strokeWeight: emphasized ? 3.5 : 1.75,
         zIndex: emphasized ? 20 : 5,
@@ -326,18 +351,18 @@ function PortMarker({
             style={{
               width: isSelected ? '16px' : '12px',
               height: isSelected ? '16px' : '12px',
-              backgroundColor: isSelected ? '#fbbf24' : '#38bdf8',
-              border: '2px solid #020617',
+              backgroundColor: isSelected ? '#C8102E' : '#FFFFFF',
+              border: '2px solid #0B1B33',
               boxShadow: isSelected
-                ? '0 0 0 5px rgba(251,191,36,0.45), 0 2px 8px rgba(0,0,0,0.6)'
-                : '0 0 0 3px rgba(56,189,248,0.28), 0 2px 6px rgba(0,0,0,0.5)',
+                ? '0 0 0 5px rgba(200,16,46,0.35), 0 2px 8px rgba(0,0,0,0.6)'
+                : '0 0 0 3px rgba(203,213,225,0.35), 0 2px 6px rgba(0,0,0,0.5)',
             }}
           />
           <span
-            className={`mt-1 px-1.5 py-0.5 rounded text-[10px] tabular-nums font-bold whitespace-nowrap shadow-md border ${
+            className={`mt-1 px-2 py-0.5 rounded-full text-[11px] tabular-nums font-semibold whitespace-nowrap shadow-md border ${
               isSelected
-                ? 'bg-[#c8102e] text-white border-red-200'
-                : 'bg-slate-950/85 text-slate-100 border-white/20'
+                ? 'bg-[#C8102E] text-white border-white/30'
+                : 'bg-[#0B1B33]/90 text-white border-white/20'
             }`}
           >
             {node.shortLabel}
@@ -347,9 +372,9 @@ function PortMarker({
 
       {isInfoOpen && marker && (
         <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onCloseInfo}>
-          <div className="text-xs text-slate-900 space-y-1.5 p-0.5 min-w-[200px]">
-            <div className="font-bold text-sm text-slate-950">{node.label}</div>
-            <div className="tabular-nums text-[11px] text-red-800 font-semibold">
+          <div className="text-xs text-[#111827] space-y-1.5 p-0.5 min-w-[200px]">
+            <div className="font-bold text-sm text-[#111827]">{node.label}</div>
+            <div className="tabular-nums text-[12px] text-[#C8102E] font-semibold">
               UN/LOCODE: {node.unLocode}
             </div>
             <div className="text-[11px] text-slate-700">
@@ -395,20 +420,20 @@ export function InteractiveWorldMap({
   );
 
   return (
-    <div className="bg-slate-950 rounded-2xl border border-slate-800 p-4 sm:p-6 overflow-hidden space-y-3">
+    <div className="bg-[#0B1B33] rounded-2xl border border-white/10 p-4 sm:p-6 overflow-hidden space-y-4">
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-          <Anchor className="w-4 h-4 text-red-400 shrink-0" />
+        <div className="flex items-center gap-2 text-[13px] font-semibold text-white">
+          <Anchor className="w-5 h-5 text-[#C8102E] shrink-0" strokeWidth={1.75} />
           <span>Japan Export Hubs (Yokohama · Nagoya · Kobe · Osaka · Hakata)</span>
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-slate-300 tabular-nums">
-          <span className="text-red-400 font-semibold">{activeNode.label}</span>
-          <span className="text-slate-600" aria-hidden="true">
+        <div className="flex items-center gap-2.5 text-[13px] text-[#CBD5E1] tabular-nums">
+          <span className="text-white font-semibold">{activeNode.label}</span>
+          <span className="text-white/30" aria-hidden="true">
             ·
           </span>
           <span className="tabular-nums">{activeNode.unLocode}</span>
-          <span className="text-slate-600" aria-hidden="true">
+          <span className="text-white/30" aria-hidden="true">
             ·
           </span>
           <span>Est. Sea Transit {activeNode.transit}</span>
@@ -416,14 +441,14 @@ export function InteractiveWorldMap({
       </div>
 
       {/* Live Google Maps Satellite Viewport */}
-      <div className="relative w-full h-[420px] sm:h-[470px] rounded-xl overflow-hidden border border-slate-800 bg-slate-900">
+      <div className="relative w-full h-[420px] sm:h-[470px] rounded-xl overflow-hidden border border-white/10 bg-[#13284A]">
         {!GOOGLE_MAPS_API_KEY ? (
           <div className="w-full h-full flex items-center justify-center p-6 text-center text-white">
             <div className="max-w-md space-y-2">
-              <Layers className="w-8 h-8 text-red-400 mx-auto" />
+              <Layers className="w-8 h-8 text-[#C8102E] mx-auto" strokeWidth={1.75} />
               <div className="text-sm font-bold">Google Maps API Key Required</div>
-              <p className="text-xs text-slate-300">
-                Configure <span className="tabular-nums text-red-300">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
+              <p className="text-[13px] text-[#CBD5E1]">
+                Configure <span className="tabular-nums text-white font-semibold">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
                 to display the live Google Satellite shipping network map.
               </p>
             </div>
@@ -462,13 +487,13 @@ export function InteractiveWorldMap({
               >
                 <div className="flex flex-col items-center -translate-y-1/2 select-none">
                   <div
-                    className="w-4 h-4 rounded-full bg-red-500 border-2 border-white"
+                    className="w-4 h-4 rounded-full bg-[#C8102E] border-2 border-white"
                     style={{
                       boxShadow:
-                        '0 0 0 6px rgba(245,158,11,0.4), 0 2px 10px rgba(0,0,0,0.65)',
+                        '0 0 0 6px rgba(200,16,46,0.35), 0 2px 10px rgba(0,0,0,0.65)',
                     }}
                   />
-                  <span className="mt-1 px-2 py-0.5 rounded bg-[#c8102e] text-white text-[10px] tabular-nums font-extrabold whitespace-nowrap shadow-md">
+                  <span className="mt-1 px-2 py-0.5 rounded-full bg-[#C8102E] text-white text-[11px] tabular-nums font-semibold whitespace-nowrap shadow-md">
                     JAPAN (JPYOK)
                   </span>
                 </div>
@@ -491,7 +516,7 @@ export function InteractiveWorldMap({
         )}
 
         {/* Top-left Map Type Switcher */}
-        <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1 bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/15 shadow-lg">
+        <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1 bg-[#0B1B33]/90 backdrop-blur-md p-1 rounded-[10px] border border-white/15 shadow-lg">
           {MAP_STYLE_OPTIONS.map(({ id, label, Icon }) => {
             const active = mapTypeId === id;
             return (
@@ -499,13 +524,13 @@ export function InteractiveWorldMap({
                 key={id}
                 type="button"
                 onClick={() => setMapTypeId(id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-semibold rounded-[8px] transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#c8102e] text-white shadow-xs'
-                    : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                    ? 'bg-[#C8102E] text-white'
+                    : 'text-[#CBD5E1] hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-4 h-4" strokeWidth={1.75} />
                 {label}
               </button>
             );
@@ -521,18 +546,18 @@ export function InteractiveWorldMap({
               setOpenInfoId(null);
               setResetNonce((n) => n + 1);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold bg-slate-950/85 backdrop-blur-md text-white border border-white/15 hover:bg-slate-900 rounded-lg shadow-lg cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-[12px] font-semibold bg-[#0B1B33]/90 backdrop-blur-md text-white border border-white/15 hover:bg-[#13284A] rounded-[10px] shadow-lg cursor-pointer"
             title="Reset to global shipping network view"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-red-400" />
+            <Maximize2 className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
             World View
           </button>
         </div>
       </div>
 
-      {/* Quick Destination Corridor Buttons + Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Quick Destination Corridor Pills + Matched Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+        <div className="flex flex-wrap items-center gap-2">
           {CORRIDOR_NODES.map((node) => {
             const isSelected = selectedPortId === node.portId;
             return (
@@ -542,10 +567,10 @@ export function InteractiveWorldMap({
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 onClick={() => handleSelectPortNode(node)}
-                className={`px-2.5 py-1 rounded-md text-[11px] tabular-nums font-semibold border transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-full text-[12px] tabular-nums font-semibold border transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-[#c8102e] text-white border-red-300'
-                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-[#c8102e]/60 hover:text-white'
+                    ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                    : 'bg-[#13284A] text-[#CBD5E1] border-white/15 hover:border-white/40 hover:text-white'
                 }`}
               >
                 {node.shortLabel} ({node.unLocode})
@@ -554,18 +579,22 @@ export function InteractiveWorldMap({
           })}
         </div>
 
-        <div className="flex items-center gap-4 text-[11px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-4 text-[12px] text-[#CBD5E1]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#C8102E]" />
             Japan Hub
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-400" />
+            <span className="w-2.5 h-2.5 rounded-full bg-white border border-[#0B1B33]" />
             Destination Port
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 h-0.5 bg-red-500 inline-block" />
+            <span className="w-4 h-0.5 bg-[#C8102E] inline-block" />
             Active Lane
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-4 h-0.5 bg-[#CBD5E1] inline-block" />
+            Standard Lane
           </span>
         </div>
       </div>

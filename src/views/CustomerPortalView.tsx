@@ -1,8 +1,12 @@
 import { sendEmailVerification } from 'firebase/auth';
 import {
   AlertTriangle,
+  ArrowLeft,
+  Bell,
   Building2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   CreditCard,
   Download,
@@ -14,7 +18,10 @@ import {
   LayoutDashboard,
   Loader2,
   Lock,
+  LogOut,
   Mail,
+  Menu,
+  MessageCircle,
   MessageSquare,
   Package,
   Radio,
@@ -22,14 +29,15 @@ import {
   ShieldCheck,
   Ship,
   Upload,
-  UserCheck,
   UserCircle2,
+  X,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VesselLeafletMap } from '../components/VesselLeafletMap';
 import { VehicleImage } from '../components/VehicleImage';
 import { EmptyState, FieldError, StatusBadge } from '../components/ui/DesignSystem';
+import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import {
   ALL_CURRENCIES,
   calculateCif,
@@ -145,6 +153,8 @@ interface CustomerPortalViewProps {
   onNotify?: (msg: string) => void;
   onOpenVesselTracking?: () => void;
   onOpenCustomerLogin: () => void;
+  onNavigateHome?: () => void;
+  onSignOut?: () => void;
 }
 
 export function CustomerPortalView({
@@ -173,8 +183,51 @@ export function CustomerPortalView({
   onNotify,
   onOpenVesselTracking,
   onOpenCustomerLogin,
+  onNavigateHome,
+  onSignOut,
 }: CustomerPortalViewProps) {
   const fmt = (usd: number) => formatMoney(usd, currency, settings.exchangeRates);
+
+  // Unified app shell UI state & tab navigation history
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  const tabHistoryRef = useRef<CustomerPortalTab[]>([]);
+  const prevTabRef = useRef<CustomerPortalTab>(activeTab);
+  const isPoppingTabRef = useRef(false);
+
+  useEffect(() => {
+    if (prevTabRef.current !== activeTab) {
+      if (!isPoppingTabRef.current) {
+        tabHistoryRef.current = [...tabHistoryRef.current.slice(-24), prevTabRef.current];
+      }
+      isPoppingTabRef.current = false;
+      prevTabRef.current = activeTab;
+    }
+  }, [activeTab]);
+
+  const handlePortalBack = useCallback(() => {
+    if (tabHistoryRef.current.length > 0) {
+      const previous = tabHistoryRef.current.pop();
+      if (previous && previous !== activeTab) {
+        isPoppingTabRef.current = true;
+        onTabChange(previous);
+        return;
+      }
+    }
+    if (activeTab !== 'overview') {
+      isPoppingTabRef.current = true;
+      onTabChange('overview');
+      return;
+    }
+    if (onNavigateHome) {
+      onNavigateHome();
+    } else if (window.history.length > 1) {
+      window.history.back();
+    }
+  }, [activeTab, onTabChange, onNavigateHome]);
 
   // Email verification resend state
   const [resendingVerify, setResendingVerify] = useState(false);
@@ -372,6 +425,16 @@ export function CustomerPortalView({
     [messages, activeOrder, profile]
   );
 
+  const customerVisibleMessages = useMemo(
+    () =>
+      profile
+        ? messages.filter(
+            (m) => m.customerId === profile.uid && m.isInternalStaffOnly === false
+          )
+        : [],
+    [messages, profile]
+  );
+
   // Overview computed KPIs
   const carsOnWater = useMemo(
     () => myOrders.filter((o) => o.milestone === 'shipped' || o.milestone === 'arrived_port'),
@@ -392,23 +455,65 @@ export function CustomerPortalView({
 
   if (!profile) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-5">
-        <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mx-auto">
-          <Lock className="w-6 h-6" />
+      <div className="min-h-screen bg-[#F7F8FA] flex flex-col">
+        <header className="h-16 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onNavigateHome}
+            className="flex items-center gap-2.5 cursor-pointer"
+          >
+            <img
+              src={OFFICIAL_LOGO_URL}
+              alt={settings.companyName || 'Auzio Traders'}
+              className="h-9 w-auto object-contain"
+            />
+          </button>
+          {onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              className="auzio-btn-secondary h-10 px-4 text-sm"
+            >
+              <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
+              Back to Website
+            </button>
+          )}
+        </header>
+        <div className="flex-1 flex items-center justify-center px-4 py-16">
+          <div className="auzio-card max-w-lg w-full p-8 text-center space-y-5">
+            <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mx-auto">
+              <Lock className="w-5 h-5" strokeWidth={1.75} />
+            </div>
+            <div className="space-y-2">
+              <div className="auzio-eyebrow">Buyer Portal</div>
+              <h1 className="auzio-h1 text-[#111827]">Customer &amp; Dealer Portal</h1>
+              <p className="text-sm text-[#6B7280] leading-relaxed">
+                Sign in with your verified account to manage sourcing requests, authorize auction
+                bid ceilings, track live shipments, upload payment receipts, and download export
+                documents.
+              </p>
+            </div>
+            <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={onOpenCustomerLogin}
+                className="auzio-btn-primary"
+              >
+                <Building2 className="w-4 h-4" strokeWidth={1.75} />
+                Sign In to Portal
+              </button>
+              {onNavigateHome && (
+                <button
+                  type="button"
+                  onClick={onNavigateHome}
+                  className="auzio-btn-secondary"
+                >
+                  Return to Website
+                </button>
+              )}
+            </div>
+          </div>
         </div>
-        <h1 className="text-2xl font-bold text-[#111827]">Customer &amp; Dealer Portal</h1>
-        <p className="text-sm text-[#6B7280]">
-          Sign in with your verified account to manage sourcing requests, authorize auction bid
-          ceilings, track live shipments, upload payment receipts, and download export documents.
-        </p>
-        <button
-          type="button"
-          onClick={onOpenCustomerLogin}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#C8102E] rounded-lg hover:bg-[#A30D25] cursor-pointer"
-        >
-          <Building2 className="w-4 h-4" />
-          Sign In to Portal
-        </button>
       </div>
     );
   }
@@ -632,25 +737,80 @@ export function CustomerPortalView({
           ? 'blue'
           : 'amber';
 
+  const activeNavMeta = navItems.find((item) => item.id === activeTab) || navItems[0];
+
+  const getInitials = (name: string) => {
+    const parts = (name || 'AT').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'AT';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  };
+
+  const customerInitials = getInitials(profile.displayName || profile.companyName || profile.email);
+  const repDisplayName =
+    profile.assignedRepName || `${settings.companyName || 'Auzio Traders'} Export Desk`;
+  const repInitials = getInitials(repDisplayName);
+  const repEmail = profile.assignedRepEmail || settings.supportEmail || '';
+  const repWhatsappRaw = settings.whatsappNumber || settings.whatsappPhone || settings.phone || '';
+  const repWhatsappDigits = repWhatsappRaw.replace(/[^\d]/g, '');
+  const repWhatsappHref = repWhatsappDigits ? `https://wa.me/${repWhatsappDigits}` : '';
+
+  const alertCount =
+    (pendingQuoteCount > 0 ? 1 : 0) +
+    (kycStatusLabel !== 'Approved' ? 1 : 0) +
+    (needsEmailVerification ? 1 : 0);
+
+  const mobileBottomTabs: { id: CustomerPortalTab; label: string; icon: typeof LayoutDashboard }[] =
+    [
+      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+      { id: 'orders', label: 'Orders', icon: Ship },
+      { id: 'documents', label: 'Documents', icon: FileCheck2 },
+      { id: 'messages', label: 'Messages', icon: MessageSquare },
+      { id: 'profile', label: 'Profile', icon: UserCircle2 },
+    ];
+
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#F7F8FA] flex flex-col lg:flex-row">
-      {/* Left Navigation Sidebar (#0B1B33 Navy matching Admin Console) */}
-      <aside className="lg:w-64 bg-[#0B1B33] text-white shrink-0 flex flex-col">
-        <div className="p-5 border-b border-white/10 space-y-1.5">
-          <div className="text-xs font-semibold uppercase tracking-wider text-red-400">
-            Buyer Portal
-          </div>
-          <div className="text-base font-bold text-white truncate">
-            {profile.companyName || profile.displayName}
-          </div>
-          <div className="text-xs text-slate-300 truncate">{profile.email}</div>
-          <div className="pt-1.5">
-            <StatusBadge label={`KYC: ${kycStatusLabel}`} tone={kycBadgeTone} />
-          </div>
+    <div className="min-h-screen bg-[#F7F8FA] flex">
+      {/* Desktop Collapsible Navy Sidebar (#0B1B33 matching Admin Console) */}
+      <aside
+        className={`hidden lg:flex flex-col bg-[#0B1B33] text-white shrink-0 sticky top-0 h-screen transition-all duration-200 border-r border-white/10 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[260px]'
+        }`}
+      >
+        <div className="h-16 px-4 border-b border-white/10 flex items-center justify-between gap-2">
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => onTabChange('overview')}
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+            >
+              <div className="bg-white rounded-lg px-2 py-1 shrink-0">
+                <img
+                  src={OFFICIAL_LOGO_URL}
+                  alt={settings.companyName || 'Auzio Traders'}
+                  className="h-6 w-auto object-contain"
+                />
+              </div>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#CBD5E1] truncate">
+                Portal
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#CBD5E1] hover:text-white hover:bg-[#13284A] transition-colors cursor-pointer mx-auto lg:mx-0"
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
+            ) : (
+              <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />
+            )}
+          </button>
         </div>
 
-        {/* Desktop Vertical Navigation / Mobile Horizontal Scroll */}
-        <nav className="p-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
+        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -658,23 +818,22 @@ export function CustomerPortalView({
               <button
                 key={item.id}
                 type="button"
+                title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => onTabChange(item.id)}
-                className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`w-full h-10 flex items-center ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                } rounded-lg text-[13px] font-medium transition-colors cursor-pointer border-l-[3px] ${
                   active
-                    ? 'bg-[#C8102E] text-white font-semibold'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    ? 'border-[#C8102E] bg-[#13284A] text-white font-semibold'
+                    : 'border-transparent text-[#CBD5E1] hover:bg-[#13284A]/60 hover:text-white'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-5 h-5 shrink-0" strokeWidth={1.75} />
+                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
-                {typeof item.badge === 'number' && item.badge > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 text-xs rounded-full tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-white/10 text-slate-200'
-                    }`}
-                  >
+                {!sidebarCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
+                  <span className="h-5 min-w-[20px] px-1.5 inline-flex items-center justify-center rounded-full bg-[#C8102E] text-white text-[11px] font-semibold tabular-nums">
                     {item.badge}
                   </span>
                 )}
@@ -683,274 +842,734 @@ export function CustomerPortalView({
           })}
         </nav>
 
-        {/* Bottom Default Port Summary (Desktop) */}
-        <div className="hidden lg:block mt-auto p-4 border-t border-white/10 text-xs text-slate-300 space-y-1">
-          <div className="text-slate-400">Default Discharge Port</div>
-          <div className="font-semibold text-white">
-            {getPortById(profile.defaultPortId || 'southampton-uk').name},{' '}
-            {profile.country || 'United Kingdom'}
-          </div>
+        {/* Bottom Customer Card */}
+        <div className="p-3 border-t border-white/10 space-y-2">
+          <button
+            type="button"
+            onClick={() => onTabChange('profile')}
+            className={`w-full flex items-center ${
+              sidebarCollapsed ? 'justify-center p-1.5' : 'gap-3 p-2.5'
+            } rounded-xl bg-[#13284A] hover:bg-[#13284A]/80 transition-colors text-left cursor-pointer`}
+          >
+            <div className="w-9 h-9 rounded-full bg-[#C8102E] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+              {customerInitials}
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-white truncate">
+                  {profile.displayName}
+                </div>
+                <div className="text-[12px] text-[#CBD5E1] truncate">
+                  {profile.companyName || getPortById(profile.defaultPortId || 'southampton-uk').name}
+                </div>
+              </div>
+            )}
+          </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6">
-        {/* Email Verification Banner */}
-        {needsEmailVerification && (
-          <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
-              <span>
-                Please verify your email address (<strong>{profile.email}</strong>) to receive
-                official quotation and shipping notifications.
-              </span>
+      {/* Mobile Slide-Over Navigation Drawer */}
+      {mobileSidebarOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-[#0B1B33]/60 backdrop-blur-xs"
+            onClick={() => setMobileSidebarOpen(false)}
+          />
+          <aside className="relative z-10 w-[280px] max-w-[85vw] bg-[#0B1B33] text-white h-full flex flex-col shadow-2xl">
+            <div className="h-16 px-4 border-b border-white/10 flex items-center justify-between">
+              <div className="bg-white rounded-lg px-2 py-1">
+                <img
+                  src={OFFICIAL_LOGO_URL}
+                  alt={settings.companyName || 'Auzio Traders'}
+                  className="h-6 w-auto object-contain"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileSidebarOpen(false)}
+                aria-label="Close portal menu"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-[#CBD5E1] hover:text-white hover:bg-[#13284A] cursor-pointer"
+              >
+                <X className="w-5 h-5" strokeWidth={1.75} />
+              </button>
             </div>
+            <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onTabChange(item.id);
+                      setMobileSidebarOpen(false);
+                    }}
+                    className={`w-full h-10 flex items-center justify-between px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer border-l-[3px] ${
+                      active
+                        ? 'border-[#C8102E] bg-[#13284A] text-white font-semibold'
+                        : 'border-transparent text-[#CBD5E1] hover:bg-[#13284A]/60 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="w-5 h-5 shrink-0" strokeWidth={1.75} />
+                      <span>{item.label}</span>
+                    </span>
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span className="h-5 min-w-[20px] px-1.5 inline-flex items-center justify-center rounded-full bg-[#C8102E] text-white text-[11px] font-semibold tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-3 border-t border-white/10 space-y-2">
+              {onNavigateHome && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    onNavigateHome();
+                  }}
+                  className="w-full h-10 px-3 rounded-lg flex items-center gap-2.5 text-[13px] font-medium text-[#CBD5E1] hover:bg-[#13284A] hover:text-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
+                  Back to Website
+                </button>
+              )}
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    onSignOut();
+                  }}
+                  className="w-full h-10 px-3 rounded-lg flex items-center gap-2.5 text-[13px] font-medium text-[#CBD5E1] hover:bg-[#13284A] hover:text-white cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" strokeWidth={1.75} />
+                  Sign Out
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Right Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        {/* 64px White Sticky Top Bar */}
+        <header className="h-16 bg-white border-b border-[#E2E8F0] sticky top-0 z-30 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              disabled={resendingVerify || verifySent}
-              onClick={() => void handleResendVerification()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white font-semibold disabled:opacity-60 cursor-pointer"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Open portal navigation"
+              className="lg:hidden w-10 h-10 rounded-lg border border-[#E2E8F0] flex items-center justify-center text-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer shrink-0"
             >
-              {resendingVerify && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <Mail className="w-3.5 h-3.5" />
-              <span>{verifySent ? 'Verification Email Sent' : 'Resend Verification Email'}</span>
+              <Menu className="w-5 h-5" strokeWidth={1.75} />
             </button>
+            <button
+              type="button"
+              onClick={handlePortalBack}
+              title="Go back to previous tab"
+              aria-label="Go back"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#CBD5E1] text-[12px] font-semibold text-[#0F172A] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2} />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+            <img
+              src={OFFICIAL_LOGO_URL}
+              alt={settings.companyName || 'Auzio Traders'}
+              className="lg:hidden h-7 w-auto object-contain shrink-0"
+            />
+            <div className="hidden sm:flex items-center gap-2 text-sm min-w-0">
+              <span className="text-[#64748B] font-medium">Buyer Portal</span>
+              <span className="text-[#CBD5E1]">/</span>
+              <span className="font-semibold text-[#0F172A] truncate">{activeNavMeta.label}</span>
+            </div>
           </div>
-        )}
 
-        {/* ===================================================================
-            SECTION 1: OVERVIEW
-        =================================================================== */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            <div>
-              <h1 className="text-2xl font-bold text-[#111827]">
-                Welcome back, {profile.displayName}
-              </h1>
-              <p className="text-sm text-[#6B7280] mt-1">
-                Live overview of your orders, quotes, documents, and saved vehicles.
-              </p>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {onNavigateHome && (
+              <button
+                type="button"
+                onClick={onNavigateHome}
+                className="hidden sm:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-[10px] border border-[#E5E7EB] bg-white text-[13px] font-semibold text-[#111827] hover:border-[#0B1B33] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 text-[#6B7280]" strokeWidth={1.75} />
+                Website
+              </button>
+            )}
+
+            {/* Notifications Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen((o) => !o);
+                  setProfileMenuOpen(false);
+                }}
+                aria-label="Portal notifications"
+                className="relative w-10 h-10 rounded-[10px] border border-[#E5E7EB] bg-white hover:border-[#0B1B33] flex items-center justify-center text-[#111827] transition-colors cursor-pointer"
+              >
+                <Bell className="w-5 h-5" strokeWidth={1.75} />
+                {alertCount > 0 && (
+                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#C8102E]" />
+                )}
+              </button>
+              {notificationsOpen && (
+                <div className="absolute right-0 mt-2 w-80 bg-white border border-[#E5E7EB] rounded-xl shadow-lg p-4 space-y-3 z-50">
+                  <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[13px] font-semibold text-[#111827]">Notifications</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotificationsOpen(false)}
+                      className="text-[#6B7280] hover:text-[#111827] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                  {alertCount === 0 ? (
+                    <p className="text-[13px] text-[#6B7280] py-2">
+                      You are all caught up. No pending actions right now.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 text-[13px]">
+                      {pendingQuoteCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onTabChange('quotations');
+                            setNotificationsOpen(false);
+                          }}
+                          className="w-full text-left p-2.5 rounded-lg bg-[#F7F8FA] hover:bg-[#E5E7EB]/50 transition-colors cursor-pointer"
+                        >
+                          <div className="font-semibold text-[#111827]">
+                            {pendingQuoteCount} quote{pendingQuoteCount === 1 ? '' : 's'} awaiting
+                            review
+                          </div>
+                          <div className="text-xs text-[#6B7280] mt-0.5">
+                            Open Quotes &amp; Bids to approve or decline.
+                          </div>
+                        </button>
+                      )}
+                      {kycStatusLabel !== 'Approved' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onTabChange('profile');
+                            setNotificationsOpen(false);
+                          }}
+                          className="w-full text-left p-2.5 rounded-lg bg-[#F7F8FA] hover:bg-[#E5E7EB]/50 transition-colors cursor-pointer"
+                        >
+                          <div className="font-semibold text-[#111827]">
+                            Importer KYC status: {kycStatusLabel}
+                          </div>
+                          <div className="text-xs text-[#6B7280] mt-0.5">
+                            Complete verification in Profile &amp; KYC.
+                          </div>
+                        </button>
+                      )}
+                      {needsEmailVerification && (
+                        <div className="p-2.5 rounded-lg bg-[#F7F8FA]">
+                          <div className="font-semibold text-[#111827]">Verify your email</div>
+                          <div className="text-xs text-[#6B7280] mt-0.5">
+                            Confirm {profile.email} for shipping alerts.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* KPI Summary Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            {/* Avatar Menu */}
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => onTabChange('orders')}
-                className="auzio-card p-4 text-left hover:border-[#0B1B33] transition-colors cursor-pointer"
+                onClick={() => {
+                  setProfileMenuOpen((o) => !o);
+                  setNotificationsOpen(false);
+                }}
+                className="flex items-center gap-2.5 h-10 pl-1.5 pr-3 rounded-[10px] border border-[#E5E7EB] bg-white hover:border-[#0B1B33] transition-colors cursor-pointer"
               >
-                <div className="text-xs font-medium text-[#6B7280]">Cars on Water</div>
-                <div className="text-2xl font-bold text-[#111827] mt-1 tabular-nums">
-                  {carsOnWater.length}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-1 truncate">
-                  {carsOnWater[0]?.vesselName
-                    ? `${carsOnWater[0].vesselName}${carsOnWater[0].etaDate ? ` · ETA ${formatDate(carsOnWater[0].etaDate)}` : ''}`
-                    : `${myOrders.length} total order${myOrders.length === 1 ? '' : 's'}`}
-                </div>
+                <span className="w-7 h-7 rounded-full bg-[#0B1B33] text-white text-xs font-semibold flex items-center justify-center">
+                  {customerInitials}
+                </span>
+                <span className="hidden md:block text-[13px] font-semibold text-[#111827] max-w-[140px] truncate">
+                  {profile.displayName}
+                </span>
               </button>
+              {profileMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-2 z-50">
+                  <div className="px-4 py-2 border-b border-[#E5E7EB]">
+                    <div className="text-[13px] font-semibold text-[#111827] truncate">
+                      {profile.displayName}
+                    </div>
+                    <div className="text-xs text-[#6B7280] truncate">{profile.email}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTabChange('profile');
+                      setProfileMenuOpen(false);
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-[13px] font-medium text-[#111827] hover:bg-[#F7F8FA] flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <UserCircle2 className="w-4 h-4 text-[#6B7280]" strokeWidth={1.75} />
+                    Profile &amp; KYC
+                  </button>
+                  {onNavigateHome && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onNavigateHome();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[13px] font-medium text-[#111827] hover:bg-[#F7F8FA] flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4 text-[#6B7280]" strokeWidth={1.75} />
+                      Back to Website
+                    </button>
+                  )}
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onSignOut();
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-[13px] font-semibold text-[#C8102E] hover:bg-[#F7F8FA] flex items-center gap-2.5 border-t border-[#E5E7EB] mt-1 pt-2.5 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" strokeWidth={1.75} />
+                      Sign Out
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
 
+        {/* Main Content Workspace */}
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 space-y-6">
+          {/* Email Verification Banner */}
+          {needsEmailVerification && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px] text-amber-950">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-[#D97706] shrink-0" strokeWidth={1.75} />
+                <span>
+                  Please verify your email address (<strong>{profile.email}</strong>) to receive
+                  official quotation and shipping notifications.
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => onTabChange('payments')}
-                className="auzio-card p-4 text-left hover:border-[#0B1B33] transition-colors cursor-pointer"
+                disabled={resendingVerify || verifySent}
+                onClick={() => void handleResendVerification()}
+                className="inline-flex items-center gap-2 h-9 px-3.5 rounded-[10px] bg-[#0B1B33] hover:bg-[#13284A] text-white text-[13px] font-semibold disabled:opacity-50 cursor-pointer"
               >
-                <div className="text-xs font-medium text-[#6B7280]">Balance Due</div>
-                <div className="text-2xl font-bold text-[#111827] mt-1 tabular-nums">
-                  {fmt(totalBalanceDueUsd)}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-1">Across open orders</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onTabChange('documents')}
-                className="auzio-card p-4 text-left hover:border-[#0B1B33] transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-medium text-[#6B7280]">Ready Documents</div>
-                <div className="text-2xl font-bold text-[#111827] mt-1 tabular-nums">
-                  {myVisibleDocs.length}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-1">Released to your vault</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onTabChange('quotations')}
-                className="auzio-card p-4 text-left hover:border-[#0B1B33] transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-medium text-[#6B7280]">Active Quotes</div>
-                <div className="text-2xl font-bold text-[#111827] mt-1 tabular-nums">
-                  {pendingQuoteCount}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-1">
-                  {myQuotations.length} total issued
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onTabChange('saved')}
-                className="auzio-card p-4 text-left hover:border-[#0B1B33] transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-medium text-[#6B7280]">Saved Cars</div>
-                <div className="text-2xl font-bold text-[#111827] mt-1 tabular-nums">
-                  {mySavedVehicles.length}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-1">Shortlisted vehicles</div>
+                {resendingVerify && <Loader2 className="w-4 h-4 animate-spin" />}
+                <Mail className="w-4 h-4" strokeWidth={1.75} />
+                <span>{verifySent ? 'Verification Email Sent' : 'Resend Verification Email'}</span>
               </button>
             </div>
+          )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Recent Orders Table */}
-              <div className="lg:col-span-8 auzio-card overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-[#111827]">Recent Orders</h2>
+          {/* ===================================================================
+              SECTION 1: OVERVIEW
+          =================================================================== */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              {/* Navy Welcome Header Card with Assigned Rep Card */}
+              <div className="auzio-navy-pattern rounded-2xl p-6 sm:p-8 text-white">
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="space-y-2.5">
+                    <div className="auzio-eyebrow">Customer Dashboard</div>
+                    <h1 className="auzio-h1 text-white">
+                      Welcome back, {profile.displayName}
+                    </h1>
+                    <div className="flex flex-wrap items-center gap-3 text-sm text-[#CBD5E1]">
+                      <span>{profile.companyName || 'Direct Importer Account'}</span>
+                      <span className="text-white/25">·</span>
+                      <span>
+                        Default Port:{' '}
+                        {getPortById(profile.defaultPortId || 'southampton-uk').name}
+                      </span>
+                      <StatusBadge label={`KYC: ${kycStatusLabel}`} tone={kycBadgeTone} />
+                    </div>
+                  </div>
+
+                  {/* Compact Assigned Representative Card (#13284A) */}
+                  <div className="bg-[#13284A] border border-white/10 rounded-2xl p-4 sm:p-5 w-full lg:w-[340px] shrink-0 space-y-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-full bg-[#C8102E] text-white text-sm font-semibold flex items-center justify-center shrink-0">
+                        {repInitials}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#CBD5E1]">
+                          {profile.assignedRepName ? 'Assigned Representative' : 'Export Desk'}
+                        </div>
+                        <div className="text-base font-semibold text-white truncate">
+                          {repDisplayName}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {repWhatsappHref && (
+                        <a
+                          href={repWhatsappHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex-1 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[10px] bg-[#C8102E] hover:bg-[#A50D26] text-white text-[13px] font-semibold transition-colors"
+                        >
+                          <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
+                          WhatsApp
+                        </a>
+                      )}
+                      {repEmail && (
+                        <a
+                          href={`mailto:${repEmail}`}
+                          className="flex-1 inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[10px] border border-white/25 hover:bg-white/10 text-white text-[13px] font-semibold transition-colors"
+                        >
+                          <Mail className="w-4 h-4" strokeWidth={1.75} />
+                          Email
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 KPI Summary Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <button
+                  type="button"
+                  onClick={() => onTabChange('orders')}
+                  className="auzio-card auzio-card-hover p-5 text-left cursor-pointer space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-[#6B7280]">Active orders</span>
+                    <span className="w-9 h-9 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] flex items-center justify-center text-[#0B1B33]">
+                      <Package className="w-5 h-5" strokeWidth={1.75} />
+                    </span>
+                  </div>
+                  <div className="text-3xl font-bold text-[#111827] tabular-nums">
+                    {myOrders.length}
+                  </div>
+                  <div className="text-[13px] text-[#6B7280]">
+                    {pendingQuoteCount > 0
+                      ? `${pendingQuoteCount} pending quote${pendingQuoteCount === 1 ? '' : 's'}`
+                      : 'Open export orders'}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onTabChange('orders')}
+                  className="auzio-card auzio-card-hover p-5 text-left cursor-pointer space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-[#6B7280]">
+                      Cars on the water
+                    </span>
+                    <span className="w-9 h-9 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] flex items-center justify-center text-[#0B1B33]">
+                      <Ship className="w-5 h-5" strokeWidth={1.75} />
+                    </span>
+                  </div>
+                  <div className="text-3xl font-bold text-[#111827] tabular-nums">
+                    {carsOnWater.length}
+                  </div>
+                  <div className="text-[13px] text-[#6B7280] truncate">
+                    {carsOnWater[0]?.vesselName
+                      ? `${carsOnWater[0].vesselName}${carsOnWater[0].etaDate ? ` · ETA ${formatDate(carsOnWater[0].etaDate)}` : ''}`
+                      : 'Currently in sea transit'}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onTabChange('payments')}
+                  className="auzio-card auzio-card-hover p-5 text-left cursor-pointer space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-[#6B7280]">Balance due</span>
+                    <span className="w-9 h-9 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] flex items-center justify-center text-[#C8102E]">
+                      <CreditCard className="w-5 h-5" strokeWidth={1.75} />
+                    </span>
+                  </div>
+                  <div className="text-3xl font-bold text-[#111827] tabular-nums">
+                    {fmt(totalBalanceDueUsd)}
+                  </div>
+                  <div className="text-[13px] text-[#6B7280]">Across open orders</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onTabChange('documents')}
+                  className="auzio-card auzio-card-hover p-5 text-left cursor-pointer space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-[#6B7280]">Documents ready</span>
+                    <span className="w-9 h-9 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] flex items-center justify-center text-[#16A34A]">
+                      <FileCheck2 className="w-5 h-5" strokeWidth={1.75} />
+                    </span>
+                  </div>
+                  <div className="text-3xl font-bold text-[#111827] tabular-nums">
+                    {myVisibleDocs.length}
+                  </div>
+                  <div className="text-[13px] text-[#6B7280]">Released to your vault</div>
+                </button>
+              </div>
+
+              {/* KYC Reminder Banner if not yet Approved */}
+              {kycStatusLabel !== 'Approved' && (
+                <div className="auzio-card p-5 flex flex-wrap items-center justify-between gap-4 border-amber-200 bg-amber-50/40">
+                  <div className="flex items-start gap-3 max-w-2xl">
+                    <ShieldCheck
+                      className="w-5 h-5 text-[#D97706] shrink-0 mt-0.5"
+                      strokeWidth={1.75}
+                    />
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold text-[#111827]">
+                        Complete Importer Verification
+                      </div>
+                      <p className="text-[13px] text-[#6B7280] leading-relaxed">
+                        Upload your Photo ID and dealer details so our team can authorize live
+                        auction bidding and release Bills of Lading smoothly.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('profile')}
+                    className="auzio-btn-secondary h-10 px-4 text-[13px]"
+                  >
+                    Go to Profile &amp; KYC
+                  </button>
+                </div>
+              )}
+
+              {/* My Shipments Section */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="auzio-h2 text-[#111827]">My shipments</h2>
+                    <p className="text-[13px] text-[#6B7280] mt-0.5">
+                      Live milestone progress across your active vehicle exports.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => onTabChange('orders')}
-                    className="text-xs font-semibold text-[#C8102E] hover:underline cursor-pointer"
+                    className="text-[13px] font-semibold text-[#C8102E] hover:text-[#A50D26] cursor-pointer"
                   >
-                    View All Orders
+                    View all orders &rarr;
                   </button>
                 </div>
+
                 {myOrders.length === 0 ? (
-                  <div className="p-6">
+                  <div className="auzio-card p-8">
                     <EmptyState
-                      icon={<Ship className="w-5 h-5" />}
-                      title="No orders yet"
+                      icon={<Ship className="w-5 h-5" strokeWidth={1.75} />}
+                      title="No shipments yet"
                       description="Submit a car sourcing request or approve a quote to start your first export order."
                       actionLabel="Request a Car"
                       onAction={() => onTabChange('sourcing')}
                     />
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#F7F8FA] text-[#6B7280] border-b border-[#E5E7EB]">
-                        <tr>
-                          <th className="px-4 py-3 font-semibold">Order</th>
-                          <th className="px-4 py-3 font-semibold">Vehicle</th>
-                          <th className="px-4 py-3 font-semibold">Stage</th>
-                          <th className="px-4 py-3 font-semibold text-right">CIF Total</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E5E7EB]">
-                        {myOrders.slice(0, 5).map((ord) => (
-                          <tr
-                            key={ord.id}
-                            onClick={() => {
-                              setSelectedOrderId(ord.id);
-                              onTabChange('orders');
-                            }}
-                            className="hover:bg-[#F7F8FA] cursor-pointer"
-                          >
-                            <td className="px-4 py-3 font-semibold text-[#111827] tabular-nums">
-                              {ord.orderNumber}
-                            </td>
-                            <td className="px-4 py-3 text-[#111827]">{ord.vehicleTitle}</td>
-                            <td className="px-4 py-3">
-                              <StatusBadge
-                                label={
-                                  TRADE_MILESTONE_META[ord.milestone]?.label ||
-                                  ord.milestone.replace(/_/g, ' ')
-                                }
-                                tone={
-                                  ord.milestone === 'completed'
-                                    ? 'green'
-                                    : ord.milestone === 'shipped' || ord.milestone === 'arrived_port'
-                                      ? 'blue'
-                                      : 'amber'
-                                }
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {myOrders.slice(0, 4).map((ord) => {
+                      const milestoneIdx = Math.max(
+                        0,
+                        TRADE_MILESTONE_ORDER.indexOf(ord.milestone)
+                      );
+                      const progressPct = Math.round(
+                        ((milestoneIdx + 1) / Math.max(1, TRADE_MILESTONE_ORDER.length)) * 100
+                      );
+                      return (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedOrderId(ord.id);
+                            onTabChange('orders');
+                          }}
+                          className="auzio-card auzio-card-hover p-5 text-left space-y-4 cursor-pointer"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-semibold text-[#C8102E] tabular-nums">
+                                {ord.orderNumber}
+                              </div>
+                              <h3 className="auzio-h3 text-[#111827] truncate mt-0.5">
+                                {ord.vehicleTitle}
+                              </h3>
+                            </div>
+                            <StatusBadge
+                              label={
+                                TRADE_MILESTONE_META[ord.milestone]?.label ||
+                                ord.milestone.replace(/_/g, ' ')
+                              }
+                              tone={
+                                ord.milestone === 'completed'
+                                  ? 'green'
+                                  : ord.milestone === 'shipped' || ord.milestone === 'arrived_port'
+                                    ? 'blue'
+                                    : 'amber'
+                              }
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-3 text-[13px] pt-1">
+                            <div>
+                              <div className="text-[#6B7280] text-xs">Vessel</div>
+                              <div className="font-semibold text-[#111827] truncate mt-0.5">
+                                {ord.vesselName || 'Pending booking'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[#6B7280] text-xs">ETA</div>
+                              <div className="font-semibold text-[#111827] tabular-nums mt-0.5">
+                                {ord.etaDate ? formatDate(ord.etaDate) : 'TBD'}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[#6B7280] text-xs">CIF Total</div>
+                              <div className="font-semibold text-[#111827] tabular-nums mt-0.5">
+                                {fmt(ord.totalCifUsd)}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Horizontal Milestone Progress Bar */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-[#6B7280]">
+                              <span>
+                                Stage {milestoneIdx + 1} of {TRADE_MILESTONE_ORDER.length}
+                              </span>
+                              <span className="font-semibold text-[#111827] tabular-nums">
+                                {progressPct}%
+                              </span>
+                            </div>
+                            <div className="h-2 w-full rounded-full bg-[#F7F8FA] border border-[#E5E7EB] overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-[#C8102E] transition-all duration-300"
+                                style={{ width: `${progressPct}%` }}
                               />
-                            </td>
-                            <td className="px-4 py-3 text-right font-semibold text-[#111827] tabular-nums">
-                              {fmt(ord.totalCifUsd)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
-              {/* Real Assigned Representative / Export Desk Card */}
-              <div className="lg:col-span-4 space-y-4">
-                <div className="auzio-card p-5 space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#C8102E]">
-                    <UserCheck className="w-4 h-4" />
-                    <span>
-                      {profile.assignedRepName ? 'Your Account Representative' : 'Export Desk Contact'}
-                    </span>
+              {/* Side-by-side Recent Documents + Recent Messages */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Recent Documents Card */}
+                <div className="auzio-card overflow-hidden flex flex-col">
+                  <div className="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
+                    <h3 className="auzio-h3 text-[#111827]">Recent Documents</h3>
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('documents')}
+                      className="text-[13px] font-semibold text-[#C8102E] hover:text-[#A50D26] cursor-pointer"
+                    >
+                      View all
+                    </button>
                   </div>
-                  {profile.assignedRepName ? (
-                    <>
-                      <div className="text-base font-bold text-[#111827]">
-                        {profile.assignedRepName}
-                      </div>
-                      {profile.assignedRepEmail && (
-                        <a
-                          href={`mailto:${profile.assignedRepEmail}`}
-                          className="block text-xs text-[#2563EB] hover:underline"
-                        >
-                          {profile.assignedRepEmail}
-                        </a>
-                      )}
-                      <p className="text-xs text-[#6B7280] leading-relaxed">
-                        Your dedicated coordinator for auction sheet translations, bidding
-                        authorizations, and shipping schedules.
-                      </p>
-                    </>
+                  {myVisibleDocs.length === 0 ? (
+                    <div className="p-6">
+                      <EmptyState
+                        icon={<FileCheck2 className="w-5 h-5" strokeWidth={1.75} />}
+                        title="No documents released yet"
+                        description="Export certificates, Bills of Lading, and invoices appear here once issued."
+                      />
+                    </div>
                   ) : (
-                    <>
-                      <div className="text-base font-bold text-[#111827]">
-                        {settings.companyName || 'Auzio Traders'} Export Desk
-                      </div>
-                      {settings.supportEmail && (
-                        <a
-                          href={`mailto:${settings.supportEmail}`}
-                          className="block text-xs text-[#2563EB] hover:underline"
+                    <div className="divide-y divide-[#E5E7EB]">
+                      {myVisibleDocs.slice(0, 4).map((docItem) => (
+                        <div
+                          key={docItem.id}
+                          className="px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#F9FAFB]"
                         >
-                          {settings.supportEmail}
-                        </a>
-                      )}
-                      {(settings.whatsappNumber || settings.whatsappPhone || settings.phone) && (
-                        <div className="text-xs text-[#6B7280] tabular-nums">
-                          {settings.whatsappNumber || settings.whatsappPhone || settings.phone}
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-[#111827] truncate">
+                              {docItem.title}
+                            </div>
+                            <div className="text-xs text-[#6B7280] tabular-nums mt-0.5">
+                              {docItem.orderNumber} · {docItem.fileName}
+                            </div>
+                          </div>
+                          <a
+                            href={docItem.fileUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => handleDocAccess(docItem, 'view')}
+                            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#C8102E] hover:text-[#A50D26] shrink-0"
+                          >
+                            <ExternalLink className="w-4 h-4" strokeWidth={1.75} />
+                            Open
+                          </a>
                         </div>
-                      )}
-                      <p className="text-xs text-[#6B7280] leading-relaxed">
-                        A dedicated representative will be assigned once you submit a sourcing
-                        request or quotation.
-                      </p>
-                    </>
+                      ))}
+                    </div>
                   )}
                 </div>
 
-                {kycStatusLabel !== 'Approved' && (
-                  <div className="auzio-card p-5 space-y-2.5 bg-amber-50/50 border-amber-200">
-                    <div className="text-xs font-semibold text-[#111827] flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#D97706]" />
-                      <span>Complete Importer Verification</span>
-                    </div>
-                    <p className="text-xs text-[#6B7280] leading-relaxed">
-                      Upload your Photo ID and dealer details so our team can authorize live auction
-                      bidding and release Bills of Lading smoothly.
-                    </p>
+                {/* Recent Messages Card */}
+                <div className="auzio-card overflow-hidden flex flex-col">
+                  <div className="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
+                    <h3 className="auzio-h3 text-[#111827]">Recent Messages</h3>
                     <button
                       type="button"
-                      onClick={() => onTabChange('profile')}
-                      className="text-xs font-semibold text-[#C8102E] hover:underline cursor-pointer"
+                      onClick={() => onTabChange('messages')}
+                      className="text-[13px] font-semibold text-[#C8102E] hover:text-[#A50D26] cursor-pointer"
                     >
-                      Go to Profile &amp; KYC &rarr;
+                      Open inbox
                     </button>
                   </div>
-                )}
+                  {customerVisibleMessages.length === 0 ? (
+                    <div className="p-6">
+                      <EmptyState
+                        icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
+                        title="No messages yet"
+                        description="Order updates and direct replies from your export coordinator will show here."
+                      />
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#E5E7EB]">
+                      {customerVisibleMessages.slice(0, 4).map((msg) => (
+                        <button
+                          key={msg.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedOrderId(msg.orderId);
+                            onTabChange('messages');
+                          }}
+                          className="w-full px-6 py-3.5 text-left hover:bg-[#F9FAFB] transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[#111827] truncate">
+                              {msg.senderName}
+                            </span>
+                            <span className="text-xs text-[#6B7280] shrink-0">Reply &rarr;</span>
+                          </div>
+                          <p className="text-[13px] text-[#6B7280] truncate mt-0.5">{msg.body}</p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
         {/* ===================================================================
             SECTION 2: MY ORDERS & LIVE TRACKING
@@ -2250,7 +2869,8 @@ export function CustomerPortalView({
         {activeTab === 'profile' && (
           <div className="space-y-6">
             <div>
-              <h1 className="text-2xl font-bold text-[#111827]">
+              <div className="auzio-eyebrow">Account Settings</div>
+              <h1 className="auzio-h1 text-[#111827] mt-1">
                 Profile, Consignee Details &amp; KYC
               </h1>
               <p className="text-sm text-[#6B7280] mt-1">
@@ -2259,156 +2879,172 @@ export function CustomerPortalView({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Extended Consignee & Dealership Profile Form */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Extended Consignee & Dealership Profile Form (2-col grouped + sticky save bar) */}
               <form
                 onSubmit={handleProfileSave}
-                className="lg:col-span-7 auzio-card p-6 space-y-5"
+                className="lg:col-span-7 auzio-card p-6 space-y-6"
               >
-                <div className="border-b border-[#E5E7EB] pb-3">
-                  <h2 className="text-base font-bold text-[#111827]">
-                    Dealership &amp; Consignee Billing Profile
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      Contact Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={pName}
-                      onChange={(e) => setPName(e.target.value)}
-                      className="auzio-input"
-                    />
+                {/* Section 1: Company details */}
+                <div className="space-y-4">
+                  <div className="border-b border-[#E5E7EB] pb-2.5">
+                    <h2 className="auzio-h3 text-[#111827]">Company details</h2>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      Dealership / Importer Name
-                    </label>
-                    <input
-                      type="text"
-                      value={pCompany}
-                      onChange={(e) => setPCompany(e.target.value)}
-                      className="auzio-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      Default Discharge Port
-                    </label>
-                    <select
-                      value={pPortId}
-                      onChange={(e) => {
-                        setPPortId(e.target.value);
-                        setPCountry(getPortById(e.target.value).country);
-                      }}
-                      className="auzio-input"
-                    >
-                      {GLOBAL_PORTS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.country} — {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      WhatsApp / Direct Phone *
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={pPhone}
-                      onChange={(e) => {
-                        setPPhone(e.target.value);
-                        setPPhoneError('');
-                      }}
-                      placeholder="+44 7700 900000"
-                      className="auzio-input tabular-nums"
-                    />
-                    <FieldError error={pPhoneError} />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      Bill of Lading Consignee Name
-                    </label>
-                    <input
-                      type="text"
-                      value={pConsigneeName}
-                      onChange={(e) => setPConsigneeName(e.target.value)}
-                      placeholder="Legal consignee name on B/L"
-                      className="auzio-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      Notify Party (Clearing Agent / Same as Consignee)
-                    </label>
-                    <input
-                      type="text"
-                      value={pNotifyParty}
-                      onChange={(e) => setPNotifyParty(e.target.value)}
-                      placeholder="UK clearing agent name & contact"
-                      className="auzio-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      UK VAT / EORI Number (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={pVatNumber}
-                      onChange={(e) => setPVatNumber(e.target.value)}
-                      placeholder="GB000000000"
-                      className="auzio-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
-                      Company Registration Number (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={pCompanyReg}
-                      onChange={(e) => setPCompanyReg(e.target.value)}
-                      placeholder="Companies House / Reg #"
-                      className="auzio-input"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="auzio-label">Dealership / Importer Name</label>
+                      <input
+                        type="text"
+                        value={pCompany}
+                        onChange={(e) => setPCompany(e.target.value)}
+                        className="auzio-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="auzio-label">UK VAT / EORI Number (Optional)</label>
+                      <input
+                        type="text"
+                        value={pVatNumber}
+                        onChange={(e) => setPVatNumber(e.target.value)}
+                        placeholder="GB000000000"
+                        className="auzio-input tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="auzio-label">
+                        Company Registration Number (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={pCompanyReg}
+                        onChange={(e) => setPCompanyReg(e.target.value)}
+                        placeholder="Companies House / Reg #"
+                        className="auzio-input tabular-nums"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-[#111827] mb-1">
-                    Consignee Street Address *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={pAddress}
-                    onChange={(e) => setPAddress(e.target.value)}
-                    placeholder="Full registered street address, city, postcode"
-                    className="auzio-input"
-                  />
+                {/* Section 2: Contact */}
+                <div className="space-y-4">
+                  <div className="border-b border-[#E5E7EB] pb-2.5">
+                    <h2 className="auzio-h3 text-[#111827]">Contact</h2>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="auzio-label">Contact Full Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={pName}
+                        onChange={(e) => setPName(e.target.value)}
+                        className="auzio-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="auzio-label">WhatsApp / Direct Phone *</label>
+                      <input
+                        type="tel"
+                        required
+                        value={pPhone}
+                        onChange={(e) => {
+                          setPPhone(e.target.value);
+                          setPPhoneError('');
+                        }}
+                        placeholder="+44 7700 900000"
+                        className="auzio-input tabular-nums"
+                      />
+                      <FieldError error={pPhoneError} />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="auzio-label">Account Email</label>
+                      <input
+                        type="email"
+                        readOnly
+                        disabled
+                        value={profile.email}
+                        className="auzio-input bg-[#F7F8FA] text-[#6B7280] cursor-not-allowed"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-[#111827] mb-1">
-                    DHL Original Document Delivery Address
-                  </label>
-                  <input
-                    type="text"
-                    value={pDhlAddress}
-                    onChange={(e) => setPDhlAddress(e.target.value)}
-                    placeholder="Leave blank if same as Consignee address"
-                    className="auzio-input"
-                  />
+                {/* Section 3: Shipping & Consignee */}
+                <div className="space-y-4">
+                  <div className="border-b border-[#E5E7EB] pb-2.5">
+                    <h2 className="auzio-h3 text-[#111827]">Shipping &amp; Consignee</h2>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="auzio-label">Default Discharge Port</label>
+                      <select
+                        value={pPortId}
+                        onChange={(e) => {
+                          setPPortId(e.target.value);
+                          setPCountry(getPortById(e.target.value).country);
+                        }}
+                        className="auzio-input"
+                      >
+                        {GLOBAL_PORTS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.country} — {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="auzio-label">Bill of Lading Consignee Name</label>
+                      <input
+                        type="text"
+                        value={pConsigneeName}
+                        onChange={(e) => setPConsigneeName(e.target.value)}
+                        placeholder="Legal consignee name on B/L"
+                        className="auzio-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="auzio-label">
+                        Notify Party (Clearing Agent / Same as Consignee)
+                      </label>
+                      <input
+                        type="text"
+                        value={pNotifyParty}
+                        onChange={(e) => setPNotifyParty(e.target.value)}
+                        placeholder="UK clearing agent name & contact"
+                        className="auzio-input"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="auzio-label">Consignee Street Address *</label>
+                      <input
+                        type="text"
+                        required
+                        value={pAddress}
+                        onChange={(e) => setPAddress(e.target.value)}
+                        placeholder="Full registered street address, city, postcode"
+                        className="auzio-input"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="auzio-label">
+                        DHL Original Document Delivery Address
+                      </label>
+                      <input
+                        type="text"
+                        value={pDhlAddress}
+                        onChange={(e) => setPDhlAddress(e.target.value)}
+                        placeholder="Leave blank if same as Consignee address"
+                        className="auzio-input"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="pt-1">
+                {/* Sticky Save Bar */}
+                <div className="sticky bottom-16 lg:bottom-0 -mx-6 -mb-6 px-6 py-4 bg-white/95 backdrop-blur-xs border-t border-[#E5E7EB] rounded-b-2xl flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[13px] text-[#6B7280]">
+                    Used on Proforma Invoices and Bills of Lading.
+                  </span>
                   <button
                     type="submit"
                     disabled={savingProfile}
@@ -2424,51 +3060,51 @@ export function CustomerPortalView({
               <div className="lg:col-span-5 space-y-4">
                 <form onSubmit={handleKycSubmit} className="auzio-card p-6 space-y-4">
                   <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] pb-3">
-                    <h2 className="text-base font-bold text-[#111827] flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#C8102E]" />
+                    <h2 className="auzio-h3 text-[#111827] flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-[#C8102E]" strokeWidth={1.75} />
                       KYC Verification
                     </h2>
                     <StatusBadge label={kycStatusLabel} tone={kycBadgeTone} />
                   </div>
 
                   {profile.kycNote && (
-                    <div className="p-3 rounded-lg bg-[#F7F8FA] border border-[#E5E7EB] text-xs text-[#111827]">
+                    <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[13px] text-[#111827]">
                       <strong>Reviewer Note:</strong> {profile.kycNote}
                     </div>
                   )}
 
-                  <p className="text-xs text-[#6B7280] leading-relaxed">
+                  <p className="text-[13px] text-[#6B7280] leading-relaxed">
                     Upload a valid Photo ID (Passport or Driving Licence) and optional Business
                     Registration certificate to verify your importer account.
                   </p>
 
                   <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
+                    <label className="auzio-label">
                       Photo ID (Passport / Driving Licence) *
                     </label>
                     <input
                       type="file"
                       accept="application/pdf,image/*"
                       onChange={(e) => setKycIdFile(e.target.files?.[0] || null)}
-                      className="block w-full text-xs text-[#6B7280] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-[#E5E7EB] file:text-xs file:font-semibold file:bg-[#F7F8FA] file:text-[#111827] hover:file:bg-slate-100"
+                      className="block w-full text-[13px] text-[#6B7280] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-[#E5E7EB] file:text-xs file:font-semibold file:bg-[#F7F8FA] file:text-[#111827] hover:file:bg-[#E5E7EB]/60"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-[#111827] mb-1">
+                    <label className="auzio-label">
                       Business Registration / Dealer Proof (Optional)
                     </label>
                     <input
                       type="file"
                       accept="application/pdf,image/*"
                       onChange={(e) => setKycBizFile(e.target.files?.[0] || null)}
-                      className="block w-full text-xs text-[#6B7280] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-[#E5E7EB] file:text-xs file:font-semibold file:bg-[#F7F8FA] file:text-[#111827] hover:file:bg-slate-100"
+                      className="block w-full text-[13px] text-[#6B7280] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-[#E5E7EB] file:text-xs file:font-semibold file:bg-[#F7F8FA] file:text-[#111827] hover:file:bg-[#E5E7EB]/60"
                     />
                   </div>
 
                   <FieldError error={kycError} />
                   {kycSuccess && (
-                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[13px] text-emerald-900">
                       {kycSuccess}
                     </div>
                   )}
@@ -2486,7 +3122,32 @@ export function CustomerPortalView({
             </div>
           </div>
         )}
+        </main>
       </div>
+
+      {/* Fixed Mobile Bottom 5-Tab Navigation Bar */}
+      <nav
+        aria-label="Mobile portal navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white border-t border-[#E5E7EB] grid grid-cols-5"
+      >
+        {mobileBottomTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onTabChange(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                active ? 'text-[#C8102E]' : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              <Icon className="w-5 h-5" strokeWidth={1.75} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

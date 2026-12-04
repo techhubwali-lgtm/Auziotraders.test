@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -1455,34 +1456,55 @@ export async function deleteVehicle(vehicleId: string): Promise<void> {
 
 export async function saveCompanySettings(settings: CompanySettings): Promise<void> {
   const path = 'companySettings/exportProfile';
-  const payload = {
-    companyName: settings.companyName.trim().slice(0, 100),
-    tagline: settings.tagline.trim().slice(0, 160),
-    officeAddress: settings.officeAddress.trim().slice(0, 240),
-    supportEmail: settings.supportEmail.trim().slice(0, 120),
-    whatsappPhone: settings.whatsappPhone.trim().slice(0, 40),
-    bankName: settings.bankName.trim().slice(0, 120),
-    bankBranch: settings.bankBranch.trim().slice(0, 120),
-    accountName: settings.accountName.trim().slice(0, 120),
-    accountNumber: settings.accountNumber.trim().slice(0, 60),
-    swiftCode: settings.swiftCode.trim().toUpperCase().slice(0, 20),
-    bankAddress: settings.bankAddress.trim().slice(0, 240),
-    invoiceValidityDays: Math.min(30, Math.max(1, Math.round(settings.invoiceValidityDays))),
+  const payload: Record<string, unknown> = {
+    companyName: (settings.companyName || '').trim().slice(0, 100),
+    tagline: (settings.tagline || '').trim().slice(0, 160),
+    officeAddress: (settings.officeAddress || '').trim().slice(0, 240),
+    supportEmail: (settings.supportEmail || '').trim().slice(0, 120),
+    whatsappPhone: (settings.whatsappPhone || '').trim().slice(0, 40),
+    whatsappNumber: (settings.whatsappNumber || settings.whatsappPhone || '').trim().slice(0, 40),
+    supportPhone: (settings.supportPhone || settings.phone || settings.companyPhone || '').trim().slice(0, 40),
+    phone: (settings.phone || settings.supportPhone || settings.companyPhone || '').trim().slice(0, 40),
+    companyPhone: (settings.companyPhone || settings.supportPhone || settings.phone || '').trim().slice(0, 40),
+    companyRegNumber: (settings.companyRegNumber || settings.companyRegistrationNumber || settings.registrationNumber || '').trim().slice(0, 80),
+    companyRegistrationNumber: (settings.companyRegistrationNumber || settings.companyRegNumber || settings.registrationNumber || '').trim().slice(0, 80),
+    registrationNumber: (settings.registrationNumber || settings.companyRegNumber || '').trim().slice(0, 80),
+    legalName: (settings.legalName || '').trim().slice(0, 120),
+    vatNumber: (settings.vatNumber || '').trim().slice(0, 60),
+    licenseNumber: (settings.licenseNumber || '').trim().slice(0, 80),
+    logoUrl: (settings.logoUrl || '').trim(),
+    stampUrl: (settings.stampUrl || '').trim(),
+    signatureUrl: (settings.signatureUrl || '').trim(),
+    invoicePrefix: (settings.invoicePrefix || 'PI-AUZ').trim().slice(0, 24),
+    quoteValidityDays: Math.min(60, Math.max(1, Math.round(settings.quoteValidityDays || 7))),
+    timezone: (settings.timezone || 'Europe/London').trim().slice(0, 60),
+    iban: (settings.iban || '').trim().slice(0, 60),
+    expenseApprovalThresholdUsd: Math.max(0, Number(settings.expenseApprovalThresholdUsd ?? settings.approvalThresholdUsd ?? 1000)),
+    approvalThresholdUsd: Math.max(0, Number(settings.approvalThresholdUsd ?? settings.expenseApprovalThresholdUsd ?? 1000)),
+    aiDailyLimitPerUser: Math.max(1, Math.round(settings.aiDailyLimitPerUser || 25)),
+    showThirdPartyBadges: Boolean(settings.showThirdPartyBadges),
+    bankName: (settings.bankName || '').trim().slice(0, 120),
+    bankBranch: (settings.bankBranch || '').trim().slice(0, 120),
+    accountName: (settings.accountName || '').trim().slice(0, 120),
+    accountNumber: (settings.accountNumber || '').trim().slice(0, 60),
+    swiftCode: (settings.swiftCode || '').trim().toUpperCase().slice(0, 20),
+    bankAddress: (settings.bankAddress || '').trim().slice(0, 240),
+    invoiceValidityDays: Math.min(30, Math.max(1, Math.round(settings.invoiceValidityDays || 5))),
     exchangeRates: {
-      JPY: Math.max(1, Number(settings.exchangeRates.JPY)),
-      EUR: Math.max(0.1, Number(settings.exchangeRates.EUR)),
-      AUD: Math.max(0.1, Number(settings.exchangeRates.AUD)),
-      GBP: Math.max(0.1, Number(settings.exchangeRates.GBP)),
-      KES: Math.max(1, Number(settings.exchangeRates.KES)),
-      ZAR: Math.max(0.1, Number(settings.exchangeRates.ZAR)),
-      NZD: Math.max(0.1, Number(settings.exchangeRates.NZD)),
-      CAD: Math.max(0.1, Number(settings.exchangeRates.CAD)),
+      JPY: Math.max(1, Number(settings.exchangeRates?.JPY || 152)),
+      EUR: Math.max(0.1, Number(settings.exchangeRates?.EUR || 0.92)),
+      AUD: Math.max(0.1, Number(settings.exchangeRates?.AUD || 1.54)),
+      GBP: Math.max(0.1, Number(settings.exchangeRates?.GBP || 0.79)),
+      KES: Math.max(1, Number(settings.exchangeRates?.KES || 129)),
+      ZAR: Math.max(0.1, Number(settings.exchangeRates?.ZAR || 18.5)),
+      NZD: Math.max(0.1, Number(settings.exchangeRates?.NZD || 1.68)),
+      CAD: Math.max(0.1, Number(settings.exchangeRates?.CAD || 1.38)),
     },
     updatedAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'companySettings', 'exportProfile'), payload);
+    await setDoc(doc(db, 'companySettings', 'exportProfile'), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -2288,20 +2310,56 @@ export async function postTeamChannelMessage(input: {
   senderName: string;
   senderRole: PersistedUserRole;
   body: string;
+  dmRecipientUid?: string;
+  dmRecipientName?: string;
 }): Promise<string> {
   const id = generateDocumentId('tmsg');
   try {
-    await setDoc(doc(db, 'teamMessages', id), {
+    const payload: Record<string, unknown> = {
       channel: input.channel,
       senderUid: input.senderUid.slice(0, 128),
       senderName: input.senderName.trim().slice(0, 100),
       senderRole: input.senderRole,
       body: input.body.trim().slice(0, 1500),
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.dmRecipientUid) {
+      payload.dmRecipientUid = input.dmRecipientUid.slice(0, 128);
+    }
+    if (input.dmRecipientName) {
+      payload.dmRecipientName = input.dmRecipientName.trim().slice(0, 100);
+    }
+    await setDoc(doc(db, 'teamMessages', id), payload);
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `teamMessages/${id}`);
+  }
+}
+
+export async function deleteTeamChannelMessage(messageId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'teamMessages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `teamMessages/${messageId}`);
+  }
+}
+
+export async function clearTeamChannelMessages(messageIds: string[]): Promise<number> {
+  const uniqueIds = Array.from(new Set(messageIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+  try {
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.delete(doc(db, 'teamMessages', id));
+      }
+      await batch.commit();
+    }
+    return uniqueIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'teamMessages');
   }
 }
 

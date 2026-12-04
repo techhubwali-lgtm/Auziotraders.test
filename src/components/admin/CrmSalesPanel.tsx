@@ -1,25 +1,53 @@
 import {
+  ArrowRightCircle,
   Bot,
   Calculator,
+  CalendarClock,
   CheckCircle2,
+  Clock,
   Download,
   FilePlus2,
   Mail,
+  MessageCircle,
+  Pencil,
   Phone,
   Plus,
+  RotateCcw,
   Search,
+  Table2,
   Target,
   Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { canExportCsv, isManagerPlusRole, isSuperAdminRole } from '../../data/permissions';
 import { formatMoney, getPortById, GLOBAL_PORTS } from '../../data/ports';
-import { reviewCustomerKyc } from '../../services/enterpriseService';
-import { canExportCsv, isManagerPlusRole } from '../../data/permissions';
+import {
+  assignInquirySalesRep,
+  permanentlyDeleteClientProfile,
+  permanentlyDeleteInquiry,
+  permanentlyDeleteKycSubmission,
+  permanentlyDeleteQuotation,
+  permanentlyDeleteSalesTarget,
+  reviewCustomerKyc,
+  updateInquiryFollowUp,
+  updateQuotationDetails,
+} from '../../services/enterpriseService';
 import { formatDateTime } from '../../utils/formatters';
+import { ConfirmModal, SlideDrawer } from '../ui/DesignSystem';
+import { AddClientDrawer, QuickAddClientsModal } from './ClientOnboardingModals';
+import {
+  AddOrEditLeadDrawer,
+  ConvertLeadDrawer,
+  EditClientDrawer,
+  EditKycDrawer,
+} from './CrmLeadModals';
 import type {
+  CompanySettings,
   CurrencyCode,
   ExportOrder,
+  FinanceRecord,
   Inquiry,
   KycSubmission,
   OrderMilestone,
@@ -36,6 +64,8 @@ interface CrmSalesPanelProps {
   currentRole?: UserRole;
   currentUser?: UserProfile | null;
   kycSubmissions?: KycSubmission[];
+  financeRecords?: FinanceRecord[];
+  companySettings?: CompanySettings;
   onToast?: (msg: string) => void;
   currency: CurrencyCode;
   fxRates: Record<string, number>;
@@ -83,21 +113,84 @@ interface CrmSalesPanelProps {
   onOpenAiFollowup: (prompt: string) => void;
 }
 
+const STAFF_REP_ROLES = new Set([
+  'owner',
+  'admin',
+  'sub_admin',
+  'manager',
+  'management',
+  'sales_manager',
+  'team_lead',
+  'sales',
+  'operations',
+]);
+
 const INQUIRY_STATUSES: Array<{ value: OrderMilestone; label: string }> = [
   { value: 'received', label: 'New Lead' },
+  { value: 'contacted', label: 'Contacted' },
   { value: 'proforma_issued', label: 'Proforma Sent' },
-  { value: 'deposit_confirmed', label: 'Deposit Confirmed' },
+  { value: 'deposit_confirmed', label: 'Reservation' },
   { value: 'inspection_passed', label: 'Inspection Passed' },
   { value: 'vessel_booked', label: 'Vessel Booked' },
-  { value: 'shipped', label: 'Shipped' },
+  { value: 'shipped', label: 'Shipped / Converted' },
   { value: 'cancelled', label: 'Closed / Lost' },
 ];
+
+function getLeadStatusBadgeStyle(status: OrderMilestone): string {
+  switch (status) {
+    case 'received':
+      return 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]';
+    case 'contacted':
+      return 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]';
+    case 'proforma_issued':
+      return 'bg-[#FAF5FF] text-[#7E22CE] border-[#E9D5FF]';
+    case 'deposit_confirmed':
+      return 'bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]';
+    case 'inspection_passed':
+    case 'vessel_booked':
+      return 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]';
+    case 'shipped':
+      return 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]';
+    case 'cancelled':
+      return 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]';
+    default:
+      return 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]';
+  }
+}
+
+function getKycStatusBadgeStyle(status: KycSubmission['status']): string {
+  switch (status) {
+    case 'approved':
+      return 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]';
+    case 'under_review':
+      return 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]';
+    case 'rejected':
+      return 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]';
+    default:
+      return 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]';
+  }
+}
+
+function buildWhatsAppHref(inq: Inquiry): string {
+  const digits = (inq.buyerPhone || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  const greeting = `Hello ${inq.buyerName || 'there'}, this is Auzio Traders Japan following up on your inquiry ${inq.trackingCode} for ${inq.vehicleTitle} (${inq.destinationPortName}). How can we assist you with the quotation or booking?`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(greeting)}`;
+}
+
+type PendingDeleteTarget =
+  | { kind: 'inquiry'; item: Inquiry }
+  | { kind: 'client'; item: UserProfile }
+  | { kind: 'kyc'; item: KycSubmission }
+  | null;
 
 export function CrmSalesPanel({
   mode,
   currentRole = 'sales',
   currentUser = null,
   kycSubmissions = [],
+  financeRecords = [],
+  companySettings,
   onToast,
   currency,
   fxRates,
@@ -112,7 +205,6 @@ export function CrmSalesPanel({
   canEdit,
   canDelete,
   canExport,
-  onUpdateInquiry,
   onCreateQuotation,
   onConvertQuoteToOrder,
   onSaveSalesTarget,
@@ -120,10 +212,41 @@ export function CrmSalesPanel({
   onOpenAiFollowup,
 }: CrmSalesPanelProps) {
   const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const isSalesRepOnly = currentRole === 'sales';
   const showCommissionCalc = !isSalesRepOnly && isManagerPlusRole(currentRole);
   const allowCsvExport = canExport && canExportCsv(currentRole);
   const canReviewKyc = isManagerPlusRole(currentRole) || currentRole === 'accounts';
+
+  // Super Admin Edit & Delete state for Sales mode (Quotations & Targets)
+  const [editingQuotation, setEditingQuotation] = useState<Quotation | null>(null);
+  const [quoteEditForm, setQuoteEditForm] = useState({
+    customerName: '',
+    customerCompany: '',
+    vehicleTitle: '',
+    destinationPortName: '',
+    fobVehicleUsd: 0,
+    auctionFeeUsd: 0,
+    exportDocsUsd: 0,
+    jevicInspectionUsd: 0,
+    seaFreightUsd: 0,
+    marineInsuranceUsd: 0,
+    status: 'sent' as Quotation['status'],
+    validUntil: '',
+    notes: '',
+  });
+  const [savingQuoteEdit, setSavingQuoteEdit] = useState(false);
+  const [deletingQuotation, setDeletingQuotation] = useState<Quotation | null>(null);
+  const [deletingTarget, setDeletingTarget] = useState<SalesTarget | null>(null);
+  const [editingTargetId, setEditingTargetId] = useState<string | undefined>(undefined);
+
+  const staffRepOptions = useMemo(() => {
+    const list = users.filter((u) => !u.archived && STAFF_REP_ROLES.has(u.role));
+    if (currentUser && !list.some((u) => u.uid === currentUser.uid)) {
+      return [currentUser, ...list];
+    }
+    return list;
+  }, [users, currentUser]);
 
   // Role-scoped records (Sales Reps only see their own leads/customers/quotes/orders/targets)
   const scopedInquiries = useMemo(() => {
@@ -151,19 +274,33 @@ export function CrmSalesPanel({
     );
   }, [salesTargets, isSalesRepOnly, currentUser]);
 
-  const scopedOrders = useMemo(() => {
-    const active = orders.filter((o) => !o.archived);
-    if (!isSalesRepOnly || !currentUser) return active;
-    return active.filter((o) => o.assignedRepUid === currentUser.uid);
-  }, [orders, isSalesRepOnly, currentUser]);
-
   // CRM State
   const [crmSubTab, setCrmSubTab] = useState<'leads' | 'customers' | 'kyc'>('leads');
   const [crmSearch, setCrmSearch] = useState('');
-  const [editingInquiryId, setEditingInquiryId] = useState<string | null>(null);
+  const [stageFilter, setStageFilter] = useState<string>('all');
+  const [repFilter, setRepFilter] = useState<string>('all');
+  const [countryFilter, setCountryFilter] = useState<string>('all');
+
+  // Modals & Drawers
+  const [showAddClient, setShowAddClient] = useState(false);
+  const [showQuickAddClients, setShowQuickAddClients] = useState(false);
+  const [showAddLead, setShowAddLead] = useState(false);
+  const [editingLeadModal, setEditingLeadModal] = useState<Inquiry | null>(null);
+  const [editingClientModal, setEditingClientModal] = useState<UserProfile | null>(null);
+  const [editingKycModal, setEditingKycModal] = useState<KycSubmission | null>(null);
+  const [convertingInquiry, setConvertingInquiry] = useState<Inquiry | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget>(null);
+  const [deletingCrmItem, setDeletingCrmItem] = useState(false);
+
+  // Follow-up Inline Drawer State
+  const [followUpInquiryId, setFollowUpInquiryId] = useState<string | null>(null);
   const [inqStatusDraft, setInqStatusDraft] = useState<OrderMilestone>('received');
   const [inqNotesDraft, setInqNotesDraft] = useState('');
+  const [inqNextDateDraft, setInqNextDateDraft] = useState('');
   const [savingInq, setSavingInq] = useState(false);
+  const [assigningRepId, setAssigningRepId] = useState<string | null>(null);
+
+  const jpyRate = fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152;
 
   // Sales State
   const [salesSubTab, setSalesSubTab] = useState<'quotations' | 'targets' | 'commission'>(
@@ -201,6 +338,7 @@ export function CrmSalesPanel({
         u.assignedRepEmail.toLowerCase() === currentUser.email.toLowerCase()
     );
   }, [users, isSalesRepOnly, currentUser]);
+
   const [qCustomerId, setQCustomerId] = useState(customerUsers[0]?.uid || '');
   const [qSourcingId, setQSourcingId] = useState('');
   const [qVehicleId, setQVehicleId] = useState(vehicles[0]?.id || '');
@@ -221,30 +359,141 @@ export function CrmSalesPanel({
   );
   const [savingQuote, setSavingQuote] = useState(false);
 
+  // Distinct Destination Countries across inquiries & customers
+  const destinationCountries = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of scopedInquiries) {
+      if (i.buyerCountry?.trim()) set.add(i.buyerCountry.trim());
+    }
+    for (const c of customerUsers) {
+      if (c.country?.trim()) set.add(c.country.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [scopedInquiries, customerUsers]);
+
   const filteredCustomers = useMemo(() => {
     const q = crmSearch.trim().toLowerCase();
-    if (!q) return customerUsers;
-    return customerUsers.filter(
-      (c) =>
+    return customerUsers.filter((c) => {
+      if (repFilter !== 'all') {
+        if (repFilter === 'unassigned') {
+          if (c.assignedRepUid || c.assignedRepName) return false;
+        } else if (c.assignedRepUid !== repFilter) {
+          return false;
+        }
+      }
+      if (countryFilter !== 'all') {
+        if ((c.country || '').trim().toLowerCase() !== countryFilter.toLowerCase()) return false;
+      }
+      if (!q) return true;
+      return (
         c.displayName.toLowerCase().includes(q) ||
         c.companyName.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
         c.country.toLowerCase().includes(q)
-    );
-  }, [customerUsers, crmSearch]);
+      );
+    });
+  }, [customerUsers, crmSearch, repFilter, countryFilter]);
 
   const filteredInquiries = useMemo(() => {
     const q = crmSearch.trim().toLowerCase();
-    if (!q) return scopedInquiries;
-    return scopedInquiries.filter(
-      (i) =>
+    return scopedInquiries.filter((i) => {
+      if (stageFilter !== 'all') {
+        if (stageFilter === 'reservation') {
+          if (i.type !== 'reservation' && i.status !== 'deposit_confirmed') return false;
+        } else if (i.status !== stageFilter) {
+          return false;
+        }
+      }
+      if (repFilter !== 'all') {
+        if (repFilter === 'unassigned') {
+          if (i.assignedRepUid || i.assignedRepName) return false;
+        } else if (i.assignedRepUid !== repFilter) {
+          return false;
+        }
+      }
+      if (countryFilter !== 'all') {
+        if ((i.buyerCountry || '').trim().toLowerCase() !== countryFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
         i.buyerName.toLowerCase().includes(q) ||
         i.buyerEmail.toLowerCase().includes(q) ||
+        (i.buyerPhone || '').toLowerCase().includes(q) ||
         i.buyerCountry.toLowerCase().includes(q) ||
+        i.destinationPortName.toLowerCase().includes(q) ||
         i.vehicleTitle.toLowerCase().includes(q) ||
+        i.vehicleStockCode.toLowerCase().includes(q) ||
         i.trackingCode.toLowerCase().includes(q)
+      );
+    });
+  }, [scopedInquiries, crmSearch, stageFilter, repFilter, countryFilter]);
+
+  const filteredKyc = useMemo(() => {
+    const q = crmSearch.trim().toLowerCase();
+    if (!q) return kycSubmissions;
+    return kycSubmissions.filter(
+      (k) =>
+        k.customerName.toLowerCase().includes(q) ||
+        (k.companyName || '').toLowerCase().includes(q) ||
+        (k.customerEmail || '').toLowerCase().includes(q) ||
+        (k.docCategory || '').toLowerCase().includes(q)
     );
-  }, [scopedInquiries, crmSearch]);
+  }, [kycSubmissions, crmSearch]);
+
+  const hasActiveFilters =
+    crmSearch.trim() !== '' ||
+    stageFilter !== 'all' ||
+    repFilter !== 'all' ||
+    countryFilter !== 'all';
+
+  const resetCrmFilters = () => {
+    setCrmSearch('');
+    setStageFilter('all');
+    setRepFilter('all');
+    setCountryFilter('all');
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete || !isSuperAdmin) return;
+    setDeletingCrmItem(true);
+    try {
+      const actorName = currentUser?.displayName || currentUser?.email || 'Super Admin';
+      if (pendingDelete.kind === 'inquiry') {
+        await permanentlyDeleteInquiry({
+          inquiry: pendingDelete.item,
+          actorRole: currentRole,
+          actorName,
+        });
+        onToast?.(
+          `Permanently deleted inquiry ${pendingDelete.item.trackingCode} (${pendingDelete.item.buyerName}).`
+        );
+      } else if (pendingDelete.kind === 'client') {
+        await permanentlyDeleteClientProfile({
+          client: pendingDelete.item,
+          actorRole: currentRole,
+          actorName,
+        });
+        onToast?.(
+          `Permanently deleted client "${pendingDelete.item.companyName || pendingDelete.item.displayName}".`
+        );
+      } else if (pendingDelete.kind === 'kyc') {
+        await permanentlyDeleteKycSubmission({
+          kyc: pendingDelete.item,
+          actorRole: currentRole,
+          actorName,
+        });
+        onToast?.(`Permanently deleted KYC record for ${pendingDelete.item.customerName}.`);
+      }
+      setPendingDelete(null);
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Failed to delete record.');
+    } finally {
+      setDeletingCrmItem(false);
+    }
+  };
 
   const exportSalesCsv = () => {
     const rows = [
@@ -276,242 +525,579 @@ export function CrmSalesPanel({
   const projectedMonthlyCommissionUsd = singleDealCommissionUsd * calcDealsCount + calcBonusUsd;
 
   // =========================================================================
-  // CRM & LEADS MODE
+  // CRM & LEADS MODE (Clean Enterprise Light Mode)
   // =========================================================================
   if (mode === 'crm') {
     const dealerCount = customerUsers.filter((u) => u.role === 'dealer').length;
     const verifiedCount = customerUsers.filter((u) => u.verified).length;
-    const newLeadsCount = inquiries.filter((i) => i.status === 'received').length;
+    const newLeadsCount = scopedInquiries.filter((i) => i.status === 'received').length;
+    const activeOrders = orders.filter((o) => !o.archived);
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="w-full max-w-[1600px] mx-auto space-y-5">
+        {/* Crisp Light-Mode Enterprise Header */}
+        <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
+            <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">
               CRM &amp; Customer Management
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Manage buyer inquiries, registered dealers, follow-up notes, and account assignments.
+            <p className="text-sm text-[#64748B] mt-1">
+              Manage buyer inquiries, registered dealers, follow-up logs, sales rep assignments,
+              and direct quote/order conversion.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCrmSubTab('leads')}
-              className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
-                crmSubTab === 'leads'
-                  ? 'bg-[#0B1B33] text-white'
-                  : 'bg-white text-slate-700 border border-slate-200'
-              }`}
-            >
-              Leads &amp; Inquiries ({scopedInquiries.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setCrmSubTab('customers')}
-              className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
-                crmSubTab === 'customers'
-                  ? 'bg-[#0B1B33] text-white'
-                  : 'bg-white text-slate-700 border border-slate-200'
-              }`}
-            >
-              Customers &amp; Dealers ({customerUsers.length})
-            </button>
-            {canReviewKyc && (
-              <button
-                type="button"
-                onClick={() => setCrmSubTab('kyc')}
-                className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
-                  crmSubTab === 'kyc'
-                    ? 'bg-[#0B1B33] text-white'
-                    : 'bg-white text-slate-700 border border-slate-200'
-                }`}
-              >
-                KYC Review ({kycSubmissions.filter((k) => k.status !== 'approved').length})
-              </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canCreate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingLeadModal(null);
+                    setShowAddLead(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Lead
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCrmSubTab('customers');
+                    setShowQuickAddClients(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
+                >
+                  <Table2 className="w-4 h-4 text-[#475569]" />
+                  Quick Add Multiple Clients
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCrmSubTab('customers');
+                    setShowAddClient(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-lg transition-colors cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Add Client / Dealer
+                </button>
+              </>
             )}
           </div>
         </div>
 
-        {/* CRM Summary Row */}
+        {/* 4 Crisp White KPI Summary Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5">
+            <div className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
               Total Buyer Accounts
             </div>
-            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1 tabular-nums">
+            <div className="text-2xl font-bold text-[#0F172A] mt-1.5 tabular-nums">
               {customerUsers.length}
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {dealerCount} dealer partners · {verifiedCount} verified
+            <div className="text-xs text-[#64748B] mt-1">
+              {dealerCount} dealer partner{dealerCount === 1 ? '' : 's'} · {verifiedCount} verified
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5">
+            <div className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
               New Unworked Leads
             </div>
-            <div className="text-2xl font-bold text-[#c8102e] dark:text-red-400 mt-1 tabular-nums">
+            <div className="text-2xl font-bold text-[#DC2626] mt-1.5 tabular-nums">
               {newLeadsCount}
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Of {inquiries.length} total public inquiries
+            <div className="text-xs text-[#64748B] mt-1">
+              Of {scopedInquiries.length} active pipeline inquir
+              {scopedInquiries.length === 1 ? 'y' : 'ies'}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5">
+            <div className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
               Active Sourcing Requests
             </div>
-            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1 tabular-nums">
+            <div className="text-2xl font-bold text-[#0F172A] mt-1.5 tabular-nums">
               {sourcingRequests.filter((r) => r.status !== 'closed').length}
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            <div className="text-xs text-[#64748B] mt-1">
               {sourcingRequests.filter((r) => r.status === 'new').length} awaiting auction options
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5">
+            <div className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
               Active Export Orders
             </div>
-            <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-              {orders.length}
+            <div className="text-2xl font-bold text-[#059669] mt-1.5 tabular-nums">
+              {activeOrders.length}
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {fmt(orders.reduce((s, o) => s + (o.totalCifUsd || 0), 0))} total CIF value
+            <div className="text-xs text-[#64748B] mt-1">
+              {fmt(activeOrders.reduce((s, o) => s + (o.totalCifUsd || 0), 0))} total CIF value
             </div>
           </div>
         </div>
 
-        {/* Search Input */}
-        <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={crmSearch}
-            onChange={(e) => setCrmSearch(e.target.value)}
-            placeholder={
-              crmSubTab === 'leads'
-                ? 'Filter inquiries by buyer, country, stock code...'
-                : 'Filter customers by name, company, country, email...'
-            }
-            className="w-full pl-10 pr-4 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
-          />
+        {/* Sub-Navigation Tabs + Full-Width Filter Bar */}
+        <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCrmSubTab('leads')}
+                className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+                  crmSubTab === 'leads'
+                    ? 'bg-[#DC2626] text-white shadow-sm'
+                    : 'bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                }`}
+              >
+                Leads &amp; Inquiries ({scopedInquiries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCrmSubTab('customers')}
+                className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+                  crmSubTab === 'customers'
+                    ? 'bg-[#DC2626] text-white shadow-sm'
+                    : 'bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                }`}
+              >
+                Customers &amp; Dealers ({customerUsers.length})
+              </button>
+              {canReviewKyc && (
+                <button
+                  type="button"
+                  onClick={() => setCrmSubTab('kyc')}
+                  className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+                    crmSubTab === 'kyc'
+                      ? 'bg-[#DC2626] text-white shadow-sm'
+                      : 'bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                  }`}
+                >
+                  KYC Review ({kycSubmissions.filter((k) => k.status !== 'approved').length})
+                </button>
+              )}
+            </div>
+
+            {isSuperAdmin && (
+              <span className="text-xs font-medium text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-md">
+                Super Admin Mode · Full Edit &amp; Delete Enabled
+              </span>
+            )}
+          </div>
+
+          {/* Expanded Full-Width Filter Row */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <div className="relative md:col-span-5">
+              <Search className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={crmSearch}
+                onChange={(e) => setCrmSearch(e.target.value)}
+                placeholder={
+                  crmSubTab === 'leads'
+                    ? 'Search inquiries by buyer, AUZ code, phone, port, or vehicle...'
+                    : crmSubTab === 'customers'
+                      ? 'Search clients by name, company, email, phone, or country...'
+                      : 'Search KYC queue by buyer name, company, or document...'
+                }
+                className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0F172A]"
+              />
+            </div>
+
+            {crmSubTab === 'leads' && (
+              <div className="md:col-span-2">
+                <select
+                  aria-label="Filter by Lead Stage"
+                  value={stageFilter}
+                  onChange={(e) => setStageFilter(e.target.value)}
+                  className="w-full px-3 py-2.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#0F172A]"
+                >
+                  <option value="all">All Stages</option>
+                  <option value="received">New Lead</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="proforma_issued">Proforma Sent</option>
+                  <option value="reservation">Reservation</option>
+                  <option value="inspection_passed">Inspection Passed</option>
+                  <option value="vessel_booked">Vessel Booked</option>
+                  <option value="shipped">Shipped / Converted</option>
+                  <option value="cancelled">Closed / Lost</option>
+                </select>
+              </div>
+            )}
+
+            {crmSubTab !== 'kyc' && (
+              <>
+                <div className={crmSubTab === 'leads' ? 'md:col-span-2' : 'md:col-span-3'}>
+                  <select
+                    aria-label="Filter by Assigned Sales Rep"
+                    value={repFilter}
+                    onChange={(e) => setRepFilter(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#0F172A]"
+                  >
+                    <option value="all">All Sales Reps</option>
+                    <option value="unassigned">Unassigned</option>
+                    {staffRepOptions.map((rep) => (
+                      <option key={rep.uid} value={rep.uid}>
+                        {rep.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={crmSubTab === 'leads' ? 'md:col-span-2' : 'md:col-span-3'}>
+                  <select
+                    aria-label="Filter by Destination Country"
+                    value={countryFilter}
+                    onChange={(e) => setCountryFilter(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#0F172A]"
+                  >
+                    <option value="all">All Countries</option>
+                    {destinationCountries.map((country) => (
+                      <option key={country} value={country}>
+                        {country}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+
+            {hasActiveFilters && (
+              <div className="md:col-span-1 flex justify-end">
+                <button
+                  type="button"
+                  onClick={resetCrmFilters}
+                  className="inline-flex items-center gap-1 px-3 py-2.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        {crmSubTab === 'leads' ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        {/* ================================================================= */}
+        {/* TAB 1: LEADS & INQUIRIES                                          */}
+        {/* ================================================================= */}
+        {crmSubTab === 'leads' && (
+          <div className="space-y-3">
             {filteredInquiries.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                No buyer inquiries match your filter. Incoming public quote requests and 48-hour
-                vehicle holds appear here in real time.
+              <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-12 text-center space-y-3">
+                <p className="text-sm font-medium text-[#475569]">
+                  No buyer inquiries match your current filter.
+                </p>
+                <p className="text-xs text-[#64748B]">
+                  Incoming public quote requests, 48-hour vehicle holds, and manual leads appear
+                  here in real time.
+                </p>
+                {canCreate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingLeadModal(null);
+                      setShowAddLead(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Manual Lead
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredInquiries.map((inq) => {
-                  const isEditing = editingInquiryId === inq.id;
-                  return (
-                    <div key={inq.id} className="p-5 space-y-3">
-                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="tabular-nums text-xs font-bold text-[#c8102e] dark:text-red-400">
-                              {inq.trackingCode}
+              filteredInquiries.map((inq) => {
+                const isFollowUpOpen = followUpInquiryId === inq.id;
+                const waHref = buildWhatsAppHref(inq);
+                const statusLabel =
+                  INQUIRY_STATUSES.find((s) => s.value === inq.status)?.label || inq.status;
+                const historyList = Array.isArray(inq.followUpHistory) ? inq.followUpHistory : [];
+
+                return (
+                  <div
+                    key={inq.id}
+                    className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 space-y-4 hover:border-[#CBD5E1] transition-colors"
+                  >
+                    {/* Card Top Row: Badges + Title + Super Admin Edit/Delete */}
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="tabular-nums text-xs font-bold text-[#DC2626] tracking-wide">
+                            {inq.trackingCode}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 text-[11px] font-semibold uppercase rounded-md border ${
+                              inq.type === 'reservation'
+                                ? 'bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]'
+                                : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                            }`}
+                          >
+                            {inq.type === 'reservation' ? 'Reservation' : 'Inquiry'}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-md border ${getLeadStatusBadgeStyle(
+                              inq.status
+                            )}`}
+                          >
+                            {statusLabel}
+                          </span>
+                          {inq.nextFollowUpDate && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A] tabular-nums">
+                              <CalendarClock className="w-3 h-3" />
+                              Follow-up: {inq.nextFollowUpDate}
                             </span>
-                            <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                              {inq.type}
-                            </span>
-                            <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300">
-                              {INQUIRY_STATUSES.find((s) => s.value === inq.status)?.label ||
-                                inq.status}
-                            </span>
-                          </div>
-                          <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                            {inq.buyerName} — {inq.vehicleTitle}
-                          </h3>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                            <span className="inline-flex items-center gap-1">
-                              <Mail className="w-3.5 h-3.5" />
-                              {inq.buyerEmail}
-                            </span>
-                            {inq.buyerPhone && (
-                              <span className="inline-flex items-center gap-1 tabular-nums">
-                                <Phone className="w-3.5 h-3.5" />
-                                {inq.buyerPhone}
-                              </span>
-                            )}
-                            <span>
-                              Destination: {inq.destinationPortName} ({inq.buyerCountry})
-                            </span>
-                            {inq.quotedCifUsd > 0 && (
-                              <span className="tabular-nums font-semibold text-slate-900 dark:text-slate-200">
-                                Quoted CIF: {fmt(inq.quotedCifUsd)}
-                              </span>
-                            )}
-                          </div>
-                          {inq.message && (
-                            <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-lg p-2.5 mt-2">
-                              Buyer Message: &ldquo;{inq.message}&rdquo;
-                            </p>
-                          )}
-                          {inq.adminNotes && !isEditing && (
-                            <p className="text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 rounded-lg p-2.5">
-                              Follow-up Notes: {inq.adminNotes}
-                            </p>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenAiFollowup(
-                                `Draft a professional, concise follow-up email and WhatsApp message to ${inq.buyerName} (${inq.buyerCountry}) regarding their inquiry ${inq.trackingCode} for ${inq.vehicleTitle} shipping to ${inq.destinationPortName}. Quoted CIF: $${inq.quotedCifUsd.toLocaleString()} USD. Buyer notes: "${inq.message || 'Interested in export quotation'}".`
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 cursor-pointer"
-                          >
-                            <Bot className="w-3.5 h-3.5" />
-                            AI Follow-up
-                          </button>
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isEditing) {
-                                  setEditingInquiryId(null);
-                                } else {
-                                  setEditingInquiryId(inq.id);
-                                  setInqStatusDraft(inq.status);
-                                  setInqNotesDraft(inq.adminNotes || '');
-                                }
-                              }}
-                              className="px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+                        <h3 className="text-base font-bold text-[#0F172A] leading-snug">
+                          {inq.buyerName}{' '}
+                          <span className="font-normal text-[#94A3B8]">—</span>{' '}
+                          <span className="text-[#1E293B]">{inq.vehicleTitle}</span>
+                          {inq.vehicleStockCode && (
+                            <span className="ml-2 text-xs font-semibold text-[#64748B] tabular-nums">
+                              [{inq.vehicleStockCode}]
+                            </span>
+                          )}
+                        </h3>
+
+                        {/* Contact & Port Details with Clickable WhatsApp & Email */}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#475569]">
+                          {inq.buyerEmail && (
+                            <a
+                              href={`mailto:${inq.buyerEmail}?subject=${encodeURIComponent(
+                                `Auzio Traders Inquiry ${inq.trackingCode} — ${inq.vehicleTitle}`
+                              )}`}
+                              className="inline-flex items-center gap-1.5 text-[#334155] hover:text-[#0F172A] hover:underline"
                             >
-                              {isEditing ? 'Cancel' : 'Update Follow-up'}
-                            </button>
+                              <Mail className="w-3.5 h-3.5 text-[#64748B]" />
+                              {inq.buyerEmail}
+                            </a>
+                          )}
+
+                          {inq.buyerPhone && (
+                            <a
+                              href={waHref || `tel:${inq.buyerPhone}`}
+                              target={waHref ? '_blank' : undefined}
+                              rel={waHref ? 'noopener noreferrer' : undefined}
+                              title="Open WhatsApp chat with pre-filled inquiry greeting"
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] hover:bg-[#D1FAE5] font-semibold tabular-nums transition-colors"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              {inq.buyerPhone}
+                            </a>
+                          )}
+
+                          <span className="text-[#475569]">
+                            Destination:{' '}
+                            <strong className="font-semibold text-[#0F172A]">
+                              {inq.destinationPortName}
+                            </strong>{' '}
+                            ({inq.buyerCountry || '—'})
+                          </span>
+
+                          {inq.quotedCifUsd > 0 && (
+                            <span className="tabular-nums font-bold text-[#0F172A]">
+                              Quoted CIF: {fmt(inq.quotedCifUsd)}
+                            </span>
                           )}
                         </div>
                       </div>
 
-                      {isEditing && (
+                      {/* Top-Right Controls: Assigned Rep Selector + STRICT Super Admin-Only Edit & Delete */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5">
+                          <label
+                            htmlFor={`rep-select-${inq.id}`}
+                            className="text-[11px] font-semibold text-[#64748B]"
+                          >
+                            Rep:
+                          </label>
+                          <select
+                            id={`rep-select-${inq.id}`}
+                            disabled={assigningRepId === inq.id}
+                            value={inq.assignedRepUid || ''}
+                            onChange={async (e) => {
+                              const nextUid = e.target.value;
+                              const rep = staffRepOptions.find((r) => r.uid === nextUid) || null;
+                              setAssigningRepId(inq.id);
+                              try {
+                                await assignInquirySalesRep({
+                                  inquiry: inq,
+                                  repUid: rep?.uid || '',
+                                  repName: rep?.displayName || '',
+                                  repEmail: rep?.email || '',
+                                  actorRole: currentRole,
+                                  actorName:
+                                    currentUser?.displayName || currentUser?.email || 'Staff',
+                                });
+                                onToast?.(
+                                  rep
+                                    ? `Assigned ${inq.trackingCode} to ${rep.displayName}.`
+                                    : `Cleared sales rep assignment on ${inq.trackingCode}.`
+                                );
+                              } catch (err) {
+                                onToast?.(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to update sales rep.'
+                                );
+                              } finally {
+                                setAssigningRepId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-medium bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#0F172A] max-w-[165px]"
+                          >
+                            <option value="">Unassigned</option>
+                            {staffRepOptions.map((rep) => (
+                              <option key={rep.uid} value={rep.uid}>
+                                {rep.displayName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {isSuperAdmin && (
+                          <div className="flex items-center gap-1 pl-1 border-l border-[#E2E8F0]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingLeadModal(inq);
+                                setShowAddLead(true);
+                              }}
+                              title="Edit Inquiry (Super Admin Only)"
+                              aria-label={`Edit inquiry ${inq.trackingCode}`}
+                              className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg border border-transparent hover:border-[#E2E8F0] transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDelete({ kind: 'inquiry', item: inq })}
+                              title="Permanently Delete Inquiry (Super Admin Only)"
+                              aria-label={`Delete inquiry ${inq.trackingCode}`}
+                              className="p-1.5 text-[#DC2626] hover:text-[#B91C1C] hover:bg-[#FEF2F2] rounded-lg border border-transparent hover:border-[#FECACA] transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Buyer Message & Latest Follow-up Notes */}
+                    {(inq.message || (inq.adminNotes && !isFollowUpOpen)) && (
+                      <div className="space-y-2">
+                        {inq.message && (
+                          <p className="text-xs text-[#334155] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
+                            <span className="font-semibold text-[#0F172A]">Buyer Message:</span>{' '}
+                            &ldquo;{inq.message}&rdquo;
+                          </p>
+                        )}
+                        {inq.adminNotes && !isFollowUpOpen && (
+                          <p className="text-xs text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] rounded-lg px-3 py-2">
+                            <span className="font-semibold">Latest Follow-up Note:</span>{' '}
+                            {inq.adminNotes}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Bar: AI Follow-up, Update Follow-up, Crimson Create Quote / Order */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#F1F5F9]">
+                      <div className="text-[11px] text-[#64748B] flex items-center gap-2">
+                        <Clock className="w-3.5 h-3.5 text-[#94A3B8]" />
+                        <span>Received {formatDateTime(inq.createdAt)}</span>
+                        {historyList.length > 0 && (
+                          <span>
+                            · {historyList.length} follow-up log
+                            {historyList.length === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAiFollowup(
+                              `Draft a professional, concise follow-up email and WhatsApp message to ${inq.buyerName} (${inq.buyerCountry}) regarding their inquiry ${inq.trackingCode} for ${inq.vehicleTitle} shipping to ${inq.destinationPortName}. Quoted CIF: $${inq.quotedCifUsd.toLocaleString()} USD. Buyer notes: "${inq.message || 'Interested in export quotation'}".`
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Bot className="w-3.5 h-3.5 text-[#DC2626]" />
+                          AI Follow-up
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isFollowUpOpen) {
+                              setFollowUpInquiryId(null);
+                            } else {
+                              setFollowUpInquiryId(inq.id);
+                              setInqStatusDraft(inq.status);
+                              setInqNotesDraft(inq.adminNotes || '');
+                              setInqNextDateDraft(inq.nextFollowUpDate || '');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-[#F1F5F9] hover:bg-[#E2E8F0] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[#475569]" />
+                          {isFollowUpOpen ? 'Close Follow-up' : 'Update Follow-up'}
+                        </button>
+
+                        {canCreate && (
+                          <button
+                            type="button"
+                            onClick={() => setConvertingInquiry(inq)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg shadow-sm transition-colors cursor-pointer"
+                          >
+                            <ArrowRightCircle className="w-3.5 h-3.5" />
+                            Create Quote / Order
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Inline Follow-up Update Form + Timestamped History */}
+                    {isFollowUpOpen && (
+                      <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-4">
                         <form
                           onSubmit={async (e) => {
                             e.preventDefault();
                             setSavingInq(true);
                             try {
-                              await onUpdateInquiry(inq.id, {
+                              await updateInquiryFollowUp({
+                                inquiry: inq,
                                 status: inqStatusDraft,
                                 adminNotes: inqNotesDraft,
+                                nextFollowUpDate: inqNextDateDraft,
+                                actorRole: currentRole,
+                                actorName:
+                                  currentUser?.displayName || currentUser?.email || 'Sales Rep',
+                                actorUid: currentUser?.uid || '',
                               });
-                              setEditingInquiryId(null);
+                              onToast?.(
+                                `Logged follow-up for ${inq.trackingCode} (${inq.buyerName}).`
+                              );
+                              setFollowUpInquiryId(null);
+                            } catch (err) {
+                              onToast?.(
+                                err instanceof Error ? err.message : 'Failed to save follow-up.'
+                              );
                             } finally {
                               setSavingInq(false);
                             }
                           }}
-                          className="p-4 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg space-y-3"
+                          className="space-y-3"
                         >
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs font-semibold text-[#334155] mb-1">
                                 Pipeline Stage
                               </label>
                               <select
@@ -519,7 +1105,7 @@ export function CrmSalesPanel({
                                 onChange={(e) =>
                                   setInqStatusDraft(e.target.value as OrderMilestone)
                                 }
-                                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                                className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                               >
                                 {INQUIRY_STATUSES.map((s) => (
                                   <option key={s.value} value={s.value}>
@@ -528,99 +1114,247 @@ export function CrmSalesPanel({
                                 ))}
                               </select>
                             </div>
-                            <div className="sm:col-span-2">
-                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                                Follow-up &amp; Call Log Notes
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs font-semibold text-[#334155] mb-1">
+                                Next Follow-up Date
+                              </label>
+                              <input
+                                type="date"
+                                value={inqNextDateDraft}
+                                onChange={(e) => setInqNextDateDraft(e.target.value)}
+                                className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
+                              />
+                            </div>
+                            <div className="sm:col-span-6">
+                              <label className="block text-xs font-semibold text-[#334155] mb-1">
+                                Follow-up &amp; Call Log Note
                               </label>
                               <input
                                 type="text"
                                 value={inqNotesDraft}
                                 onChange={(e) => setInqNotesDraft(e.target.value)}
                                 placeholder="e.g., Called via WhatsApp, sent proforma invoice, awaiting deposit..."
-                                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                                className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                               />
                             </div>
                           </div>
-                          <button
-                            type="submit"
-                            disabled={savingInq}
-                            className="px-4 py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer disabled:opacity-60"
-                          >
-                            {savingInq ? 'Saving...' : 'Save CRM Update'}
-                          </button>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="submit"
+                              disabled={savingInq}
+                              className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer disabled:opacity-60"
+                            >
+                              {savingInq ? 'Saving...' : 'Save Follow-up Update'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFollowUpInquiryId(null)}
+                              className="px-3 py-2 text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         </form>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+
+                        {historyList.length > 0 && (
+                          <div className="pt-3 border-t border-[#E2E8F0] space-y-2">
+                            <div className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
+                              Follow-up History ({historyList.length})
+                            </div>
+                            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                              {historyList.map((entry, idx) => (
+                                <div
+                                  key={`${entry.timestamp}-${idx}`}
+                                  className="text-xs bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                                >
+                                  <div className="text-[#0F172A]">
+                                    <span className="font-semibold">{entry.actorName}</span>:{' '}
+                                    {entry.note}
+                                    {entry.nextFollowUpDate && (
+                                      <span className="ml-2 text-[#B45309] font-medium">
+                                        (Next: {entry.nextFollowUpDate})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-[#64748B] tabular-nums shrink-0">
+                                    {INQUIRY_STATUSES.find((s) => s.value === entry.stage)?.label ||
+                                      entry.stage}{' '}
+                                    · {formatDateTime(entry.timestamp)}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
-        ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 2: CUSTOMERS & DEALERS                                        */}
+        {/* ================================================================= */}
+        {crmSubTab === 'customers' && (
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm overflow-x-auto">
             {filteredCustomers.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                No registered customers or dealers found.
+              <div className="p-10 text-center space-y-3">
+                <p className="text-sm text-[#64748B]">
+                  No registered customers or dealers match your filter.
+                </p>
+                {canCreate && (
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddClient(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4" /> Add First Client / Dealer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAddClients(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+                    >
+                      <Table2 className="w-4 h-4" /> Quick Add Multiple
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500 dark:text-slate-400">
+                <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs uppercase text-[#64748B]">
                   <tr>
                     <th className="px-4 py-3">Customer / Company</th>
-                    <th className="px-4 py-3">Type</th>
+                    <th className="px-4 py-3">Contact</th>
+                    <th className="px-4 py-3">Type &amp; Status</th>
                     <th className="px-4 py-3">Country &amp; Port</th>
                     <th className="px-4 py-3">Assigned Rep</th>
+                    <th className="px-4 py-3 text-right">Advance Credit (JPY)</th>
                     <th className="px-4 py-3 text-right">Orders / Value</th>
+                    {isSuperAdmin && <th className="px-4 py-3 text-right">Actions</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                <tbody className="divide-y divide-[#E2E8F0]">
                   {filteredCustomers.map((c) => {
-                    const custOrders = orders.filter((o) => o.customerId === c.uid);
+                    const custOrders = orders.filter((o) => !o.archived && o.customerId === c.uid);
                     const totalSpend = custOrders.reduce((s, o) => s + (o.totalCifUsd || 0), 0);
+                    const creditJpy = Number(c.openingBalanceJpy) || 0;
+                    const phoneDigits = (c.phone || '').replace(/[^0-9]/g, '');
                     return (
-                      <tr
-                        key={c.uid}
-                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                      >
+                      <tr key={c.uid} className="hover:bg-[#F8FAFC] transition-colors">
                         <td className="px-4 py-3.5">
-                          <div className="font-semibold text-slate-950 dark:text-white flex items-center gap-1.5">
+                          <div className="font-semibold text-[#0F172A] flex items-center gap-1.5">
                             <span>{c.companyName || c.displayName}</span>
                             {c.verified && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0" />
                             )}
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
-                            {c.displayName} · {c.email}
+                          <div className="text-xs text-[#64748B]">{c.displayName}</div>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-[#475569] space-y-0.5">
+                          <div>
+                            {c.email ? (
+                              <a
+                                href={`mailto:${c.email}`}
+                                className="hover:text-[#0F172A] hover:underline"
+                              >
+                                {c.email}
+                              </a>
+                            ) : (
+                              '—'
+                            )}
+                          </div>
+                          <div className="tabular-nums">
+                            {phoneDigits ? (
+                              <a
+                                href={`https://wa.me/${phoneDigits}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#047857] hover:underline font-medium"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                {c.phone}
+                              </a>
+                            ) : (
+                              <span className="text-[#64748B]">{c.phone || '—'}</span>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3.5">
-                          <span
-                            className={`px-2 py-0.5 text-xs font-semibold uppercase rounded ${
-                              c.role === 'dealer'
-                                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            {c.role}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold uppercase border ${
+                                c.role === 'dealer'
+                                  ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
+                                  : 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0]'
+                              }`}
+                            >
+                              {c.role === 'dealer' ? 'Dealer Partner' : 'Individual Buyer'}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                c.verified
+                                  ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                                  : 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
+                              }`}
+                            >
+                              {c.verified ? 'Verified' : 'Pending KYC'}
+                            </span>
+                          </div>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300">
-                          <div>{c.country || 'Not set'}</div>
-                          <div className="text-slate-400">
+                        <td className="px-4 py-3.5 text-xs text-[#334155]">
+                          <div className="font-medium text-[#0F172A]">{c.country || 'Not set'}</div>
+                          <div className="text-[#64748B]">
                             {c.defaultPortId ? getPortById(c.defaultPortId).name : '—'}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300">
+                        <td className="px-4 py-3.5 text-xs text-[#334155]">
                           {c.assignedRepName || 'Unassigned'}
                         </td>
                         <td className="px-4 py-3.5 text-right tabular-nums text-xs">
-                          <div className="font-bold text-slate-950 dark:text-white">
-                            {fmt(totalSpend)}
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400">
+                          {creditJpy > 0 ? (
+                            <span className="font-semibold text-[#047857]">
+                              ¥{creditJpy.toLocaleString()}
+                            </span>
+                          ) : (
+                            <span className="text-[#94A3B8]">¥0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-right tabular-nums text-xs">
+                          <div className="font-bold text-[#0F172A]">{fmt(totalSpend)}</div>
+                          <div className="text-[#64748B]">
                             {custOrders.length} order{custOrders.length === 1 ? '' : 's'}
                           </div>
                         </td>
+                        {isSuperAdmin && (
+                          <td className="px-4 py-3.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setEditingClientModal(c)}
+                                title="Edit Client (Super Admin Only)"
+                                aria-label={`Edit client ${c.displayName}`}
+                                className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingDelete({ kind: 'client', item: c })}
+                                title="Permanently Delete Client (Super Admin Only)"
+                                aria-label={`Delete client ${c.displayName}`}
+                                className="p-1.5 text-[#DC2626] hover:text-[#B91C1C] hover:bg-[#FEF2F2] rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -630,50 +1364,66 @@ export function CrmSalesPanel({
           </div>
         )}
 
+        {/* ================================================================= */}
+        {/* TAB 3: KYC REVIEW QUEUE                                           */}
+        {/* ================================================================= */}
         {crmSubTab === 'kyc' && canReviewKyc && (
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-slate-950">Customer KYC Verification Queue</h3>
-                <p className="text-xs text-slate-500">
-                  Review uploaded UK dealer IDs and trade registrations (Pending → Under review → Approved / Rejected).
+                <h3 className="text-base font-bold text-[#0F172A]">
+                  Customer KYC Verification Queue
+                </h3>
+                <p className="text-xs text-[#64748B]">
+                  Review uploaded buyer IDs and dealer trade registrations (Pending → Under Review →
+                  Approved / Rejected).
                 </p>
               </div>
             </div>
-            {kycSubmissions.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
-                No customer KYC documents submitted yet.
+            {filteredKyc.length === 0 ? (
+              <div className="p-10 text-center text-sm text-[#64748B]">
+                No customer KYC documents match your filter.
               </div>
             ) : (
-              <div className="divide-y divide-slate-200">
-                {kycSubmissions.map((kyc) => (
-                  <div key={kyc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+              <div className="divide-y divide-[#E2E8F0]">
+                {filteredKyc.map((kyc) => (
+                  <div
+                    key={kyc.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs hover:bg-[#F8FAFC] transition-colors"
+                  >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-950 text-sm">{kyc.customerName}</span>
-                        <span className="px-2 py-0.5 rounded font-semibold uppercase text-[11px] bg-slate-100 text-slate-700">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[#0F172A] text-sm">{kyc.customerName}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-semibold uppercase text-[11px] border ${getKycStatusBadgeStyle(
+                            kyc.status
+                          )}`}
+                        >
                           {kyc.status.replace('_', ' ')}
                         </span>
                       </div>
-                      <div className="text-slate-600">
+                      <div className="text-[#475569]">
                         {kyc.companyName || kyc.customerEmail || 'Dealer Account'} · Document:{' '}
-                        <strong>{(kyc.docCategory || 'ID / Business KYC').replace(/_/g, ' ')}</strong> (
-                        {kyc.idDocumentName || kyc.fileName || 'Document'})
+                        <strong className="text-[#0F172A]">
+                          {(kyc.docCategory || 'ID / Business KYC').replace(/_/g, ' ')}
+                        </strong>{' '}
+                        ({kyc.idDocumentName || kyc.fileName || 'Document'})
                       </div>
-                      <div className="text-slate-500">
+                      <div className="text-[#64748B]">
                         Submitted {formatDateTime(kyc.createdAt)}
                         {kyc.reviewNote || kyc.reviewerNote
                           ? ` · Note: ${kyc.reviewNote || kyc.reviewerNote}`
                           : ''}
                       </div>
                     </div>
+
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {(kyc.idDocumentUrl || kyc.fileUrl) && (
                         <a
                           href={kyc.idDocumentUrl || kyc.fileUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+                          className="px-3 py-1.5 rounded-lg border border-[#CBD5E1] text-[#0F172A] font-semibold bg-white hover:bg-[#F8FAFC]"
                         >
                           View File
                         </a>
@@ -691,7 +1441,7 @@ export function CrmSalesPanel({
                             });
                             onToast?.(`KYC for ${kyc.customerName} marked Under Review.`);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-semibold cursor-pointer hover:bg-[#FEF3C7]"
                         >
                           Under Review
                         </button>
@@ -709,7 +1459,7 @@ export function CrmSalesPanel({
                             });
                             onToast?.(`KYC approved for ${kyc.customerName}.`);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white font-semibold cursor-pointer"
                         >
                           Approve KYC
                         </button>
@@ -727,10 +1477,33 @@ export function CrmSalesPanel({
                             });
                             onToast?.(`KYC rejected for ${kyc.customerName}.`);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] font-semibold cursor-pointer hover:bg-[#FEE2E2]"
                         >
                           Reject
                         </button>
+                      )}
+
+                      {isSuperAdmin && (
+                        <div className="flex items-center gap-1 pl-1 border-l border-[#E2E8F0]">
+                          <button
+                            type="button"
+                            onClick={() => setEditingKycModal(kyc)}
+                            title="Edit KYC Record (Super Admin Only)"
+                            aria-label={`Edit KYC for ${kyc.customerName}`}
+                            className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDelete({ kind: 'kyc', item: kyc })}
+                            title="Permanently Delete KYC Record (Super Admin Only)"
+                            aria-label={`Delete KYC for ${kyc.customerName}`}
+                            className="p-1.5 text-[#DC2626] hover:text-[#B91C1C] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -739,21 +1512,108 @@ export function CrmSalesPanel({
             )}
           </div>
         )}
+
+        {/* Modals & Drawers */}
+        <AddClientDrawer
+          open={showAddClient}
+          onClose={() => setShowAddClient(false)}
+          users={users}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          jpyRate={jpyRate}
+          onToast={onToast}
+        />
+        <QuickAddClientsModal
+          open={showQuickAddClients}
+          onClose={() => setShowQuickAddClients(false)}
+          users={users}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          jpyRate={jpyRate}
+          onToast={onToast}
+        />
+        <AddOrEditLeadDrawer
+          open={showAddLead}
+          onClose={() => {
+            setShowAddLead(false);
+            setEditingLeadModal(null);
+          }}
+          editingInquiry={editingLeadModal}
+          vehicles={vehicles}
+          users={users}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          currency={currency}
+          onToast={onToast}
+        />
+        <EditClientDrawer
+          open={Boolean(editingClientModal)}
+          onClose={() => setEditingClientModal(null)}
+          client={editingClientModal}
+          users={users}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          jpyRate={jpyRate}
+          onToast={onToast}
+        />
+        <EditKycDrawer
+          open={Boolean(editingKycModal)}
+          onClose={() => setEditingKycModal(null)}
+          kyc={editingKycModal}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          onToast={onToast}
+        />
+        <ConvertLeadDrawer
+          open={Boolean(convertingInquiry)}
+          onClose={() => setConvertingInquiry(null)}
+          inquiry={convertingInquiry}
+          users={users}
+          orders={orders}
+          financeRecords={financeRecords}
+          companySettings={companySettings}
+          currentUser={currentUser}
+          currentRole={currentRole}
+          currency={currency}
+          fxRates={fxRates}
+          onCreateQuotation={onCreateQuotation}
+          onToast={onToast}
+        />
+        <ConfirmModal
+          open={Boolean(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={handleConfirmDelete}
+          danger
+          loading={deletingCrmItem}
+          confirmLabel="Delete Permanently"
+          title={
+            pendingDelete?.kind === 'inquiry'
+              ? `Delete Inquiry ${pendingDelete.item.trackingCode}?`
+              : pendingDelete?.kind === 'client'
+                ? `Delete Client "${pendingDelete.item.companyName || pendingDelete.item.displayName}"?`
+                : `Delete KYC Submission for ${pendingDelete?.item.customerName || ''}?`
+          }
+          description={
+            pendingDelete?.kind === 'inquiry'
+              ? `This will permanently remove the inquiry from ${pendingDelete.item.buyerName} (${pendingDelete.item.vehicleTitle}) from Cloud Firestore. This action cannot be undone.`
+              : pendingDelete?.kind === 'client'
+                ? `This will permanently remove ${pendingDelete.item.displayName} (${pendingDelete.item.email}) from the customer directory in Cloud Firestore. This action cannot be undone.`
+                : 'This will permanently delete this KYC verification submission from Cloud Firestore. This action cannot be undone.'
+          }
+        />
       </div>
     );
   }
 
   // =========================================================================
-  // SALES DEPARTMENT MODE
+  // SALES DEPARTMENT MODE (Clean Enterprise Light Mode)
   // =========================================================================
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="w-full max-w-[1600px] mx-auto space-y-6">
+      <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-            Sales Department
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+          <h2 className="text-2xl font-bold text-[#0F172A] tracking-tight">Sales Department</h2>
+          <p className="text-sm text-[#64748B] mt-1">
             Issue itemized CIF quotations, track team revenue targets, and calculate sales
             commissions.
           </p>
@@ -762,10 +1622,10 @@ export function CrmSalesPanel({
           <button
             type="button"
             onClick={() => setSalesSubTab('quotations')}
-            className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+            className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer transition-colors ${
               salesSubTab === 'quotations'
-                ? 'bg-[#0B1B33] text-white'
-                : 'bg-white text-slate-700 border border-slate-200'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:bg-[#F1F5F9]'
             }`}
           >
             Quotations ({scopedQuotations.length})
@@ -773,10 +1633,10 @@ export function CrmSalesPanel({
           <button
             type="button"
             onClick={() => setSalesSubTab('targets')}
-            className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+            className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer transition-colors ${
               salesSubTab === 'targets'
-                ? 'bg-[#0B1B33] text-white'
-                : 'bg-white text-slate-700 border border-slate-200'
+                ? 'bg-[#DC2626] text-white shadow-sm'
+                : 'bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:bg-[#F1F5F9]'
             }`}
           >
             Targets &amp; Performance ({scopedTargets.length})
@@ -785,10 +1645,10 @@ export function CrmSalesPanel({
             <button
               type="button"
               onClick={() => setSalesSubTab('commission')}
-              className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer ${
+              className={`px-3.5 py-2 text-sm font-semibold rounded-lg cursor-pointer transition-colors ${
                 salesSubTab === 'commission'
-                  ? 'bg-[#0B1B33] text-white'
-                  : 'bg-white text-slate-700 border border-slate-200'
+                  ? 'bg-[#DC2626] text-white shadow-sm'
+                  : 'bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:bg-[#F1F5F9]'
               }`}
             >
               Commission Calculator
@@ -798,7 +1658,7 @@ export function CrmSalesPanel({
             <button
               type="button"
               onClick={exportSalesCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
             >
               <Download className="w-4 h-4" />
               Export CSV
@@ -811,12 +1671,12 @@ export function CrmSalesPanel({
       {salesSubTab === 'quotations' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Issued Quotations */}
-          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-            <h3 className="text-base font-bold text-slate-950 dark:text-white">
+          <div className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 space-y-4">
+            <h3 className="text-base font-bold text-[#0F172A]">
               Issued Quotations ({scopedQuotations.length})
             </h3>
             {scopedQuotations.length === 0 ? (
-              <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
+              <p className="text-sm text-[#64748B] py-6 text-center">
                 No quotations issued yet. Create one using the CIF builder.
               </p>
             ) : (
@@ -824,37 +1684,76 @@ export function CrmSalesPanel({
                 {scopedQuotations.map((q) => (
                   <div
                     key={q.id}
-                    className="p-4 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5 bg-slate-50/50 dark:bg-slate-800/30"
+                    className="p-4 border border-[#E2E8F0] rounded-xl space-y-2.5 bg-[#F8FAFC]"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="tabular-nums text-xs font-bold text-[#c8102e] dark:text-red-400">
+                        <div className="tabular-nums text-xs font-bold text-[#DC2626]">
                           {q.quoteNumber} · {q.customerCompany}
                         </div>
-                        <div className="font-bold text-sm text-slate-950 dark:text-white mt-0.5">
+                        <div className="font-bold text-sm text-[#0F172A] mt-0.5">
                           {q.vehicleTitle}
                         </div>
-                        <div className="tabular-nums text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        <div className="tabular-nums text-xs text-[#64748B] mt-0.5">
                           CIF {fmt(q.totalCifUsd)} · Ceiling {fmt(q.authorizedMaxBidUsd)}
                         </div>
                       </div>
-                      <span
-                        className={`px-2 py-0.5 text-[11px] font-semibold uppercase rounded ${
-                          q.status === 'approved'
-                            ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
-                            : q.status === 'declined'
-                              ? 'bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-300'
-                              : 'bg-red-100 dark:bg-red-950 text-red-900 dark:text-red-300'
-                        }`}
-                      >
-                        {q.status}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 text-[11px] font-semibold uppercase rounded-md border ${
+                            q.status === 'approved'
+                              ? 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]'
+                              : q.status === 'declined'
+                                ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
+                                : 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
+                          }`}
+                        >
+                          {q.status}
+                        </span>
+                        {isSuperAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              title="Edit quotation (Super Admin)"
+                              onClick={() => {
+                                setEditingQuotation(q);
+                                setQuoteEditForm({
+                                  customerName: q.customerName || '',
+                                  customerCompany: q.customerCompany || '',
+                                  vehicleTitle: q.vehicleTitle || '',
+                                  destinationPortName: q.destinationPortName || '',
+                                  fobVehicleUsd: q.fobVehicleUsd || 0,
+                                  auctionFeeUsd: q.auctionFeeUsd || 0,
+                                  exportDocsUsd: q.exportDocsUsd || 0,
+                                  jevicInspectionUsd: q.jevicInspectionUsd || 0,
+                                  seaFreightUsd: q.seaFreightUsd || 0,
+                                  marineInsuranceUsd: q.marineInsuranceUsd || 0,
+                                  status: q.status,
+                                  validUntil: q.validUntil || '',
+                                  notes: q.notes || '',
+                                });
+                              }}
+                              className="p-1 text-[#475569] hover:text-[#0F172A] hover:bg-white rounded-md cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete quotation permanently (Super Admin)"
+                              onClick={() => setDeletingQuotation(q)}
+                              className="p-1 text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                     {q.status === 'approved' && canEdit && (
                       <button
                         type="button"
                         onClick={() => void onConvertQuoteToOrder(q)}
-                        className="w-full py-2 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white hover:bg-slate-800 rounded-lg cursor-pointer"
+                        className="w-full py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
                       >
                         Convert Approved Quote → Export Order
                       </button>
@@ -899,11 +1798,11 @@ export function CrmSalesPanel({
                   setSavingQuote(false);
                 }
               }}
-              className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
+              className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-6 space-y-4"
             >
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-                <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                  <FilePlus2 className="w-4 h-4 text-[#c8102e]" />
+              <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                <h3 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
+                  <FilePlus2 className="w-4 h-4 text-[#DC2626]" />
                   Issue Itemized CIF Quotation
                 </h3>
                 {sourcingRequests.length > 0 && (
@@ -920,7 +1819,7 @@ export function CrmSalesPanel({
                         setQMaxBid(Math.round(req.maxBudgetUsd * 0.88));
                       }
                     }}
-                    className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200"
+                    className="px-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   >
                     <option value="">Prefill from Sourcing Request...</option>
                     {sourcingRequests.map((r) => (
@@ -934,13 +1833,13 @@ export function CrmSalesPanel({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Customer / Dealer
                   </label>
                   <select
                     value={qCustomerId}
                     onChange={(e) => setQCustomerId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   >
                     {customerUsers.map((c) => (
                       <option key={c.uid} value={c.uid}>
@@ -950,13 +1849,13 @@ export function CrmSalesPanel({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Destination Port
                   </label>
                   <select
                     value={qPortId}
                     onChange={(e) => setQPortId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   >
                     {GLOBAL_PORTS.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -966,7 +1865,7 @@ export function CrmSalesPanel({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Vehicle Title *
                   </label>
                   <input
@@ -975,11 +1874,11 @@ export function CrmSalesPanel({
                     value={qTitle}
                     onChange={(e) => setQTitle(e.target.value)}
                     placeholder="e.g. 2022 Toyota Land Cruiser Prado TX-L"
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Stock / Lot Code *
                   </label>
                   <input
@@ -988,7 +1887,7 @@ export function CrmSalesPanel({
                     value={qStockCode}
                     onChange={(e) => setQStockCode(e.target.value.toUpperCase())}
                     placeholder="AUZ-2026-001"
-                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
               </div>
@@ -1003,7 +1902,7 @@ export function CrmSalesPanel({
                   { label: 'Insurance (USD)', val: qInsurance, set: setQInsurance },
                 ].map((f) => (
                   <div key={f.label}>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">
                       {f.label}
                     </label>
                     <input
@@ -1011,15 +1910,15 @@ export function CrmSalesPanel({
                       min={0}
                       value={f.val}
                       onChange={(e) => f.set(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      className="w-full px-3 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                     />
                   </div>
                 ))}
               </div>
 
-              <div className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <div className="p-4 bg-[#FEF2F2] border border-[#FECACA] rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                 <div>
-                  <label className="block text-xs font-bold text-red-950 dark:text-red-300 mb-1">
+                  <label className="block text-xs font-bold text-[#991B1B] mb-1">
                     Authorized Max Bid Ceiling (USD) *
                   </label>
                   <input
@@ -1028,43 +1927,41 @@ export function CrmSalesPanel({
                     min={0}
                     value={qMaxBid}
                     onChange={(e) => setQMaxBid(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm tabular-nums font-bold bg-white dark:bg-slate-950 border border-red-400 dark:border-red-700 rounded-lg text-slate-950 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums font-bold bg-white border border-[#F87171] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-slate-600 dark:text-slate-400">
-                    Calculated Total CIF
-                  </div>
-                  <div className="text-2xl font-extrabold tabular-nums text-slate-950 dark:text-white">
+                  <div className="text-xs text-[#64748B]">Calculated Total CIF</div>
+                  <div className="text-2xl font-extrabold tabular-nums text-[#0F172A]">
                     {fmt(qFob + qAuctionFee + qExportDocs + qJevic + qFreight + qInsurance)}
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Quotation Terms &amp; Notes
                 </label>
                 <textarea
                   rows={2}
                   value={qNotes}
                   onChange={(e) => setQNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={savingQuote}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer disabled:opacity-60"
+                className="px-5 py-2.5 text-sm font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer disabled:opacity-60"
               >
                 {savingQuote ? 'Issuing...' : 'Issue Quotation to Buyer Portal'}
               </button>
             </form>
           ) : (
-            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-              You have view-only access to Sales Quotations. Request Sales Create permission from
-              an administrator to issue new quotes.
+            <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-8 text-center text-sm text-[#64748B]">
+              You have view-only access to Sales Quotations. Request Sales Create permission from an
+              administrator to issue new quotes.
             </div>
           )}
         </div>
@@ -1078,7 +1975,7 @@ export function CrmSalesPanel({
               <button
                 type="button"
                 onClick={() => setShowTargetForm((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 {showTargetForm ? 'Close Form' : 'Assign Sales Target'}
@@ -1092,18 +1989,22 @@ export function CrmSalesPanel({
                 e.preventDefault();
                 setSavingTarget(true);
                 try {
-                  await onSaveSalesTarget({
-                    staffName: targetStaffName,
-                    staffEmail: targetStaffEmail,
-                    period: targetPeriod,
-                    targetRevenueUsd,
-                    achievedRevenueUsd,
-                    targetUnits,
-                    soldUnits,
-                    commissionRatePct: targetCommPct,
-                    notes: targetNotes,
-                  });
+                  await onSaveSalesTarget(
+                    {
+                      staffName: targetStaffName,
+                      staffEmail: targetStaffEmail,
+                      period: targetPeriod,
+                      targetRevenueUsd,
+                      achievedRevenueUsd,
+                      targetUnits,
+                      soldUnits,
+                      commissionRatePct: targetCommPct,
+                      notes: targetNotes,
+                    },
+                    editingTargetId
+                  );
                   setShowTargetForm(false);
+                  setEditingTargetId(undefined);
                   setTargetStaffName('');
                   setTargetStaffEmail('');
                   setTargetNotes('');
@@ -1111,15 +2012,15 @@ export function CrmSalesPanel({
                   setSavingTarget(false);
                 }
               }}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+              className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 space-y-4"
             >
-              <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                <Target className="w-4 h-4 text-[#c8102e]" />
-                New Sales Target Plan
+              <h3 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
+                <Target className="w-4 h-4 text-[#DC2626]" />
+                {editingTargetId ? 'Edit Sales Target Plan' : 'New Sales Target Plan'}
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Sales Executive Name *
                   </label>
                   <input
@@ -1128,11 +2029,11 @@ export function CrmSalesPanel({
                     value={targetStaffName}
                     onChange={(e) => setTargetStaffName(e.target.value)}
                     placeholder="Sales executive full name"
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Staff Email
                   </label>
                   <input
@@ -1140,11 +2041,11 @@ export function CrmSalesPanel({
                     value={targetStaffEmail}
                     onChange={(e) => setTargetStaffEmail(e.target.value)}
                     placeholder="sales@auziotraders.com"
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Period (Month / Quarter) *
                   </label>
                   <input
@@ -1152,11 +2053,11 @@ export function CrmSalesPanel({
                     required
                     value={targetPeriod}
                     onChange={(e) => setTargetPeriod(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Revenue Target (USD)
                   </label>
                   <input
@@ -1164,11 +2065,11 @@ export function CrmSalesPanel({
                     min={0}
                     value={targetRevenueUsd}
                     onChange={(e) => setTargetRevenueUsd(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Achieved Revenue (USD)
                   </label>
                   <input
@@ -1176,11 +2077,11 @@ export function CrmSalesPanel({
                     min={0}
                     value={achievedRevenueUsd}
                     onChange={(e) => setAchievedRevenueUsd(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Units Target / Sold
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -1190,7 +2091,7 @@ export function CrmSalesPanel({
                       value={targetUnits}
                       onChange={(e) => setTargetUnits(Number(e.target.value))}
                       placeholder="Target"
-                      className="px-2.5 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      className="px-2.5 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                     />
                     <input
                       type="number"
@@ -1198,12 +2099,12 @@ export function CrmSalesPanel({
                       value={soldUnits}
                       onChange={(e) => setSoldUnits(Number(e.target.value))}
                       placeholder="Sold"
-                      className="px-2.5 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      className="px-2.5 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Commission Rate (%)
                   </label>
                   <input
@@ -1213,26 +2114,24 @@ export function CrmSalesPanel({
                     max={35}
                     value={targetCommPct}
                     onChange={(e) => setTargetCommPct(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Notes
-                  </label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">Notes</label>
                   <input
                     type="text"
                     value={targetNotes}
                     onChange={(e) => setTargetNotes(e.target.value)}
                     placeholder="Market focus or bonus tier criteria..."
-                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                   />
                 </div>
               </div>
               <button
                 type="submit"
                 disabled={savingTarget}
-                className="px-5 py-2 text-sm font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
+                className="px-5 py-2 text-sm font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
               >
                 {savingTarget ? 'Saving...' : 'Save Sales Target'}
               </button>
@@ -1240,12 +2139,12 @@ export function CrmSalesPanel({
           )}
 
           {salesTargets.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-2">
-              <Users className="w-8 h-8 text-slate-400 mx-auto" />
-              <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-10 text-center space-y-2">
+              <Users className="w-8 h-8 text-[#94A3B8] mx-auto" />
+              <div className="text-sm font-semibold text-[#0F172A]">
                 No sales targets configured yet
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#64748B]">
                 Assign quarterly or monthly revenue and unit goals to track real team performance
                 and earned commissions.
               </p>
@@ -1263,67 +2162,85 @@ export function CrmSalesPanel({
                 return (
                   <div
                     key={t.id}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3"
+                    className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs tabular-nums font-semibold text-[#c8102e] dark:text-red-400">
+                        <div className="text-xs tabular-nums font-semibold text-[#DC2626]">
                           {t.period}
                         </div>
-                        <div className="text-base font-bold text-slate-950 dark:text-white">
-                          {t.staffName}
-                        </div>
+                        <div className="text-base font-bold text-[#0F172A]">{t.staffName}</div>
                         {t.staffEmail && (
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
-                            {t.staffEmail}
-                          </div>
+                          <div className="text-xs text-[#64748B]">{t.staffEmail}</div>
                         )}
                       </div>
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteSalesTarget(t.id)}
-                          aria-label={`Delete target for ${t.staffName}`}
-                          className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                      {isSuperAdmin && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTargetId(t.id);
+                              setTargetStaffName(t.staffName);
+                              setTargetStaffEmail(t.staffEmail || '');
+                              setTargetPeriod(t.period);
+                              setTargetRevenueUsd(t.targetRevenueUsd);
+                              setAchievedRevenueUsd(t.achievedRevenueUsd);
+                              setTargetUnits(t.targetUnits);
+                              setSoldUnits(t.soldUnits);
+                              setTargetCommPct(t.commissionRatePct || 0);
+                              setTargetNotes(t.notes || '');
+                              setShowTargetForm(true);
+                            }}
+                            title={`Edit target for ${t.staffName}`}
+                            aria-label={`Edit target for ${t.staffName}`}
+                            className="p-1.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-md cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingTarget(t)}
+                            title={`Delete target for ${t.staffName}`}
+                            aria-label={`Delete target for ${t.staffName}`}
+                            className="p-1.5 text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
                     </div>
 
                     <div>
                       <div className="flex justify-between text-xs mb-1.5">
-                        <span className="text-slate-600 dark:text-slate-400">
-                          Revenue Attainment
-                        </span>
-                        <span className="tabular-nums font-bold text-slate-950 dark:text-white">
+                        <span className="text-[#64748B]">Revenue Attainment</span>
+                        <span className="tabular-nums font-bold text-[#0F172A]">
                           {fmt(t.achievedRevenueUsd)} / {fmt(t.targetRevenueUsd)} ({pct}%)
                         </span>
                       </div>
-                      <div className="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-2.5 bg-[#F1F5F9] rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-[#c8102e] rounded-full transition-all"
+                          className="h-full bg-[#DC2626] rounded-full transition-all"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#F1F5F9] text-xs">
                       <div>
-                        <div className="text-slate-500 dark:text-slate-400">Units Sold</div>
-                        <div className="tabular-nums font-bold text-slate-950 dark:text-white">
+                        <div className="text-[#64748B]">Units Sold</div>
+                        <div className="tabular-nums font-bold text-[#0F172A]">
                           {t.soldUnits} / {t.targetUnits}
                         </div>
                       </div>
                       <div>
-                        <div className="text-slate-500 dark:text-slate-400">Comm. Rate</div>
-                        <div className="tabular-nums font-bold text-slate-950 dark:text-white">
+                        <div className="text-[#64748B]">Comm. Rate</div>
+                        <div className="tabular-nums font-bold text-[#0F172A]">
                           {t.commissionRatePct}%
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="text-slate-500 dark:text-slate-400">Est. Payout</div>
-                        <div className="tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                        <div className="text-[#64748B]">Est. Payout</div>
+                        <div className="tabular-nums font-bold text-[#059669]">
                           {fmt(earnedCommission)}
                         </div>
                       </div>
@@ -1339,30 +2256,28 @@ export function CrmSalesPanel({
       {/* SUBTAB 3: SALES COMMISSION CALCULATOR (MANAGERS / OWNER ONLY) */}
       {salesSubTab === 'commission' && showCommissionCalc && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <Calculator className="w-5 h-5 text-[#c8102e]" />
-              <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                Sales Commission Calculator
-              </h3>
+          <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-6 space-y-5">
+            <div className="flex items-center gap-2 border-b border-[#E2E8F0] pb-3">
+              <Calculator className="w-5 h-5 text-[#DC2626]" />
+              <h3 className="text-base font-bold text-[#0F172A]">Sales Commission Calculator</h3>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Calculation Basis
                 </label>
                 <select
                   value={calcBasis}
                   onChange={(e) => setCalcBasis(e.target.value as 'cif' | 'margin')}
-                  className="w-full px-3 py-2.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 >
                   <option value="margin">Percentage of Net Deal Margin</option>
                   <option value="cif">Percentage of Total CIF Value</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Commission Rate (%)
                 </label>
                 <input
@@ -1372,11 +2287,11 @@ export function CrmSalesPanel({
                   max={50}
                   value={calcRatePct}
                   onChange={(e) => setCalcRatePct(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Average Deal CIF Value (USD)
                 </label>
                 <input
@@ -1385,11 +2300,11 @@ export function CrmSalesPanel({
                   step={500}
                   value={calcDealCifUsd}
                   onChange={(e) => setCalcDealCifUsd(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Average Net Margin per Vehicle (USD)
                 </label>
                 <input
@@ -1398,11 +2313,11 @@ export function CrmSalesPanel({
                   step={100}
                   value={calcMarginUsd}
                   onChange={(e) => setCalcMarginUsd(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Closed Vehicles in Period
                 </label>
                 <input
@@ -1410,11 +2325,11 @@ export function CrmSalesPanel({
                   min={1}
                   value={calcDealsCount}
                   onChange={(e) => setCalcDealsCount(Math.max(0, Number(e.target.value)))}
-                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   Volume Milestone Bonus (USD)
                 </label>
                 <input
@@ -1423,48 +2338,266 @@ export function CrmSalesPanel({
                   step={50}
                   value={calcBonusUsd}
                   onChange={(e) => setCalcBonusUsd(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
                 />
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-slate-950 text-white rounded-xl p-6 flex flex-col justify-between space-y-6">
+          <div className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-6 flex flex-col justify-between space-y-6">
             <div className="space-y-4">
-              <div className="text-xs tabular-nums uppercase tracking-wider text-red-400">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#DC2626]">
                 Projected Payout Breakdown
               </div>
               <div>
-                <div className="text-xs text-slate-400">Commission per Vehicle</div>
-                <div className="text-2xl font-extrabold tabular-nums text-white mt-0.5">
+                <div className="text-xs text-[#64748B]">Commission per Vehicle</div>
+                <div className="text-2xl font-extrabold tabular-nums text-[#0F172A] mt-0.5">
                   {fmt(Math.round(singleDealCommissionUsd))}
                 </div>
               </div>
-              <div className="border-t border-slate-800 pt-4 space-y-2 text-sm">
+              <div className="border-t border-[#E2E8F0] pt-4 space-y-2 text-sm">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">
+                  <span className="text-[#64748B]">
                     {calcDealsCount} closed vehicle{calcDealsCount === 1 ? '' : 's'}
                   </span>
-                  <span className="tabular-nums font-semibold">
+                  <span className="tabular-nums font-semibold text-[#0F172A]">
                     {fmt(Math.round(singleDealCommissionUsd * calcDealsCount))}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Volume Bonus</span>
-                  <span className="tabular-nums font-semibold">{fmt(calcBonusUsd)}</span>
+                  <span className="text-[#64748B]">Volume Bonus</span>
+                  <span className="tabular-nums font-semibold text-[#0F172A]">
+                    {fmt(calcBonusUsd)}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-              <div className="text-xs text-slate-400">Total Estimated Commission Payout</div>
-              <div className="text-3xl font-extrabold tabular-nums text-emerald-400 mt-1">
+            <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0]">
+              <div className="text-xs font-medium text-[#065F46]">
+                Total Estimated Commission Payout
+              </div>
+              <div className="text-3xl font-extrabold tabular-nums text-[#047857] mt-1">
                 {fmt(Math.round(projectedMonthlyCommissionUsd))}
               </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* Super Admin Edit Quotation Drawer */}
+      <SlideDrawer
+        open={Boolean(editingQuotation)}
+        onClose={() => setEditingQuotation(null)}
+        title={
+          editingQuotation
+            ? `Edit Quotation · ${editingQuotation.quoteNumber}`
+            : 'Edit Quotation'
+        }
+        subtitle="Super Admin full edit access"
+        widthClass="max-w-lg"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingQuotation(null)}
+              className="auzio-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={savingQuoteEdit}
+              onClick={async () => {
+                if (!editingQuotation) return;
+                setSavingQuoteEdit(true);
+                try {
+                  await updateQuotationDetails({
+                    quotation: editingQuotation,
+                    updates: quoteEditForm,
+                    actorRole: currentRole,
+                    actorName: currentUser?.displayName || 'Super Admin',
+                  });
+                  onToast?.(`Updated quotation ${editingQuotation.quoteNumber}.`);
+                  setEditingQuotation(null);
+                } catch (err) {
+                  onToast?.(err instanceof Error ? err.message : 'Failed to update quotation.');
+                } finally {
+                  setSavingQuoteEdit(false);
+                }
+              }}
+              className="auzio-btn-primary"
+            >
+              {savingQuoteEdit ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                Customer Name
+              </label>
+              <input
+                type="text"
+                value={quoteEditForm.customerName}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({ ...f, customerName: e.target.value }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">Company</label>
+              <input
+                type="text"
+                value={quoteEditForm.customerCompany}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({ ...f, customerCompany: e.target.value }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">Vehicle</label>
+              <input
+                type="text"
+                value={quoteEditForm.vehicleTitle}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({ ...f, vehicleTitle: e.target.value }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                FOB Vehicle (USD)
+              </label>
+              <input
+                type="number"
+                value={quoteEditForm.fobVehicleUsd}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({ ...f, fobVehicleUsd: Number(e.target.value) }))
+                }
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                Sea Freight (USD)
+              </label>
+              <input
+                type="number"
+                value={quoteEditForm.seaFreightUsd}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({ ...f, seaFreightUsd: Number(e.target.value) }))
+                }
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">Status</label>
+              <select
+                value={quoteEditForm.status}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({
+                    ...f,
+                    status: e.target.value as Quotation['status'],
+                  }))
+                }
+                className="auzio-input w-full"
+              >
+                <option value="draft">Draft</option>
+                <option value="sent">Sent</option>
+                <option value="approved">Approved</option>
+                <option value="declined">Declined</option>
+                <option value="expired">Expired</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                Destination Port
+              </label>
+              <input
+                type="text"
+                value={quoteEditForm.destinationPortName}
+                onChange={(e) =>
+                  setQuoteEditForm((f) => ({ ...f, destinationPortName: e.target.value }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#0F172A] mb-1">Notes</label>
+            <textarea
+              rows={3}
+              value={quoteEditForm.notes}
+              onChange={(e) => setQuoteEditForm((f) => ({ ...f, notes: e.target.value }))}
+              className="auzio-input w-full"
+            />
+          </div>
+        </div>
+      </SlideDrawer>
+
+      {/* Super Admin Delete Quotation Confirm */}
+      <ConfirmModal
+        open={Boolean(deletingQuotation)}
+        title="Delete Quotation Permanently?"
+        description={
+          deletingQuotation
+            ? `Permanently delete quotation ${deletingQuotation.quoteNumber} (${deletingQuotation.vehicleTitle} for ${deletingQuotation.customerName})? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Quotation"
+        danger
+        onCancel={() => setDeletingQuotation(null)}
+        onConfirm={async () => {
+          if (!deletingQuotation) return;
+          try {
+            await permanentlyDeleteQuotation({
+              quotation: deletingQuotation,
+              actorRole: currentRole,
+              actorName: currentUser?.displayName || 'Super Admin',
+            });
+            onToast?.(`Deleted quotation ${deletingQuotation.quoteNumber}.`);
+            setDeletingQuotation(null);
+          } catch (err) {
+            onToast?.(err instanceof Error ? err.message : 'Failed to delete quotation.');
+          }
+        }}
+      />
+
+      {/* Super Admin Delete Sales Target Confirm */}
+      <ConfirmModal
+        open={Boolean(deletingTarget)}
+        title="Delete Sales Target?"
+        description={
+          deletingTarget
+            ? `Permanently remove the ${deletingTarget.period} sales target for ${deletingTarget.staffName}?`
+            : ''
+        }
+        confirmLabel="Delete Target"
+        danger
+        onCancel={() => setDeletingTarget(null)}
+        onConfirm={async () => {
+          if (!deletingTarget) return;
+          try {
+            await permanentlyDeleteSalesTarget({
+              targetId: deletingTarget.id,
+              staffName: deletingTarget.staffName,
+              actorRole: currentRole,
+              actorName: currentUser?.displayName || 'Super Admin',
+            });
+            await onDeleteSalesTarget(deletingTarget.id).catch(() => undefined);
+            onToast?.(`Deleted sales target for ${deletingTarget.staffName}.`);
+            setDeletingTarget(null);
+          } catch (err) {
+            onToast?.(err instanceof Error ? err.message : 'Failed to delete target.');
+          }
+        }}
+      />
     </div>
   );
 }

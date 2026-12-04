@@ -221,6 +221,13 @@ function formatFirebaseAuthError(err: unknown): string {
   }
 }
 
+function isExcludedTestVessel(v: { name?: string; imo?: string; mmsi?: string }): boolean {
+  const name = (v.name || '').trim().toLowerCase();
+  const imo = (v.imo || '').replace(/\D/g, '');
+  const mmsi = (v.mmsi || '').replace(/\D/g, '');
+  return name === 'motor gb' || imo === '1256789' || mmsi === '123456789';
+}
+
 export default function App() {
   // Navigation & Global Trade Preferences (persisted in localStorage, UK/GBP defaults)
   const [activeView, setActiveView] = useState<AppView>('home');
@@ -321,7 +328,7 @@ export default function App() {
     setToast(msg);
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 4500);
+    }, 4000);
   }, []);
 
   // Persist Currency, Country, Port & Wishlist preferences
@@ -339,6 +346,9 @@ export default function App() {
       setSelectedPortIdState(portId);
       const matchedCountry = getWorldCountryByPortId(portId);
       setSelectedCountryCode(matchedCountry.code);
+      if (matchedCountry.code === 'GB') {
+        handleCurrencyChange('GBP');
+      }
       try {
         localStorage.setItem(STORAGE_PORT_KEY, portId);
         localStorage.setItem(STORAGE_COUNTRY_KEY, matchedCountry.code);
@@ -349,7 +359,7 @@ export default function App() {
         notify(`Destination updated to ${matchedCountry.name}`);
       }
     },
-    [notify]
+    [handleCurrencyChange, notify]
   );
 
   const handleCountryChange = useCallback(
@@ -358,6 +368,9 @@ export default function App() {
       setSelectedCountryCode(country.code);
       const defaultPort = country.ports[0]?.id || 'southampton-uk';
       setSelectedPortIdState(defaultPort);
+      if (country.code === 'GB') {
+        handleCurrencyChange('GBP');
+      }
       try {
         localStorage.setItem(STORAGE_COUNTRY_KEY, country.code);
         localStorage.setItem(STORAGE_PORT_KEY, defaultPort);
@@ -370,7 +383,7 @@ export default function App() {
           : `Destination set to ${country.name} — Custom shipping quote available`
       );
     },
-    [notify]
+    [handleCurrencyChange, notify]
   );
 
   // Fetch live exchange rates only when Firestore 24h cache is absent/stale or on manual refresh
@@ -804,10 +817,32 @@ export default function App() {
     notify,
   ]);
 
+  // Filter out test vessel "Motor gb" (IMO 1256789 / MMSI 123456789) from logistics & tracking
+  const sanitizedCloudVessels = useMemo(
+    () => cloudVessels.filter((v) => !isExcludedTestVessel(v)),
+    [cloudVessels]
+  );
+
+  const sanitizedLiveAisPositions = useMemo(() => {
+    const next: Record<string, LiveVesselTelemetry> = {};
+    for (const [mmsi, pos] of Object.entries(liveAisPositions)) {
+      if (
+        !isExcludedTestVessel({
+          name: pos.vesselName,
+          imo: pos.imo,
+          mmsi: pos.mmsi || mmsi,
+        })
+      ) {
+        next[mmsi] = pos;
+      }
+    }
+    return next;
+  }, [liveAisPositions]);
+
   // AISStream Vessel Tracking: merge Firestore vessels with live server-side AIS telemetry
   const mergedVessels = useMemo(
-    () => mergeVesselsWithLiveAis(cloudVessels, liveAisPositions),
-    [cloudVessels, liveAisPositions]
+    () => mergeVesselsWithLiveAis(sanitizedCloudVessels, sanitizedLiveAisPositions),
+    [sanitizedCloudVessels, sanitizedLiveAisPositions]
   );
 
   const refreshAisTracking = useCallback(async () => {
@@ -827,31 +862,31 @@ export default function App() {
       activeView === 'track' ||
       activeView === 'customer_portal' ||
       activeView === 'staff_console' ||
-      cloudVessels.length > 0;
+      sanitizedCloudVessels.length > 0;
     if (!needsAisPoll) return;
     void refreshAisTracking();
     const timer = setInterval(() => {
       void refreshAisTracking();
     }, 30000);
     return () => clearInterval(timer);
-  }, [activeView, cloudVessels.length, refreshAisTracking]);
+  }, [activeView, sanitizedCloudVessels.length, refreshAisTracking]);
 
   // Bootstrap public registered fleet MMSIs if backend restarted before any staff user logged in
   useEffect(() => {
-    if (realStaff || cloudVessels.length === 0) return;
-    const activeMmsis = cloudVessels
+    if (realStaff || sanitizedCloudVessels.length === 0) return;
+    const activeMmsis = sanitizedCloudVessels
       .filter((v) => v.trackingEnabled && /^\d{9}$/.test(v.mmsi))
       .map((v) => v.mmsi);
     if (activeMmsis.length === 0) return;
     void bootstrapAisFleet(activeMmsis).then((status) => {
       if (status) setAisStatus(status);
     });
-  }, [realStaff, cloudVessels]);
+  }, [realStaff, sanitizedCloudVessels]);
 
   // Sync registered active 9-digit MMSIs to backend AISStream manager whenever staff & vessels are ready
   useEffect(() => {
     if (!realStaff || !firebaseUser) return;
-    const activeMmsis = cloudVessels
+    const activeMmsis = sanitizedCloudVessels
       .filter((v) => v.trackingEnabled && /^\d{9}$/.test(v.mmsi))
       .map((v) => v.mmsi);
     let cancelled = false;
@@ -1366,7 +1401,7 @@ export default function App() {
             </span>
           </div>
         )}
-        {activeView !== 'staff_console' && (
+        {activeView !== 'staff_console' && activeView !== 'customer_portal' && (
           <Navbar
             activeView={activeView}
             currency={currency}
@@ -1388,7 +1423,7 @@ export default function App() {
         )}
 
         {/* Floating Compare Tray when buyer selects vehicles to compare */}
-        {activeView !== 'staff_console' && compareIds.length > 0 && (
+        {activeView !== 'staff_console' && activeView !== 'customer_portal' && compareIds.length > 0 && (
           <div className="bg-[#0B1B33] text-white border-b border-white/15 no-print">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
@@ -1511,7 +1546,7 @@ export default function App() {
               initialCode={trackerInitialCode}
               settings={effectiveSettings}
               vessels={mergedVessels}
-              liveAisPositions={liveAisPositions}
+              liveAisPositions={sanitizedLiveAisPositions}
               aisStatus={aisStatus}
               orders={orders}
               canRegisterVessels={canPersistVessels}
@@ -1545,6 +1580,8 @@ export default function App() {
               onToggleSavedVehicle={(vid) => void handleToggleSavedVehicle(vid)}
               onSelectVehicle={(v) => setSelectedVehicle(v)}
               onNotify={notify}
+              onNavigateHome={() => setActiveView('home')}
+              onSignOut={() => void handleSignOut()}
               onOpenVesselTracking={() => handleNavigateView('track')}
               onOpenCustomerLogin={() => {
                 setAuthError('');
@@ -1979,7 +2016,7 @@ export default function App() {
           )}
         </main>
 
-        {activeView !== 'staff_console' && (
+        {activeView !== 'staff_console' && activeView !== 'customer_portal' && (
           <>
             <Footer
               settings={effectiveSettings}
@@ -2161,16 +2198,16 @@ export default function App() {
 
         {/* Non-blocking Toast */}
         {toast && (
-          <div className="no-print fixed bottom-20 right-5 z-50 max-w-md bg-[#0B1B33] text-white border border-slate-700 rounded-xl shadow-xl px-4 py-3 flex items-center gap-3 text-xs">
-            <CheckCircle2 className="w-4 h-4 text-red-400 shrink-0" />
+          <div className="no-print auzio-toast-in fixed top-5 right-5 z-50 max-w-md bg-[#0B1B33] text-white border border-white/15 rounded-xl shadow-xl px-4 py-3 flex items-center gap-3 text-[13px]">
+            <CheckCircle2 className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
             <span className="leading-snug">{toast}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
-              className="text-slate-300 hover:text-white cursor-pointer"
+              className="text-[#CBD5E1] hover:text-white cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         )}

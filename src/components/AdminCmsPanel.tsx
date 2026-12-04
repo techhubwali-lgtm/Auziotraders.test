@@ -2,6 +2,7 @@ import {
   CheckCircle2,
   Eye,
   History,
+  Pencil,
   Plus,
   RotateCcw,
   Save,
@@ -10,8 +11,13 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { isSuperAdminRole } from '../data/permissions';
 import { uploadFileAsset } from '../lib/firebase';
-import { saveCmsVersionAndOptionalPublish } from '../services/enterpriseService';
+import {
+  permanentlyDeleteTestimonial,
+  saveCmsVersionAndOptionalPublish,
+} from '../services/enterpriseService';
+import { ConfirmModal } from './ui/DesignSystem';
 import { formatDateTime } from '../utils/formatters';
 import type {
   CmsVersionRecord,
@@ -57,8 +63,13 @@ export function AdminCmsPanel({
   const [savingDraft, setSavingDraft] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [uploadingHero, setUploadingHero] = useState(false);
+  const [cmsError, setCmsError] = useState('');
+
+  const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
 
   // Testimonial composer
+  const [editingRevId, setEditingRevId] = useState<string | undefined>(undefined);
+  const [deletingRev, setDeletingRev] = useState<CustomerTestimonial | null>(null);
   const [revName, setRevName] = useState('');
   const [revCountry, setRevCountry] = useState('');
   const [revVehicle, setRevVehicle] = useState('');
@@ -78,6 +89,7 @@ export function AdminCmsPanel({
 
   const handlePublishCms = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCmsError('');
     setSavingCms(true);
     try {
       await saveCmsVersionAndOptionalPublish({
@@ -88,14 +100,19 @@ export function AdminCmsPanel({
         actorName: currentUser?.displayName || 'Marketing',
         actorRole: currentRole,
       });
-      await onSaveLandingContent(draft);
       onToast?.('Website changes published live and saved to version history.');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to publish website content. Please try again.';
+      setCmsError(msg);
+      onToast?.(msg);
     } finally {
       setSavingCms(false);
     }
   };
 
   const handleSaveDraft = async () => {
+    setCmsError('');
     setSavingDraft(true);
     try {
       await saveCmsVersionAndOptionalPublish({
@@ -107,34 +124,48 @@ export function AdminCmsPanel({
         actorRole: currentRole,
       });
       onToast?.('Draft saved to CMS version history without modifying live website.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save CMS draft.';
+      setCmsError(msg);
+      onToast?.(msg);
     } finally {
       setSavingDraft(false);
     }
   };
 
   const handleRestoreVersion = async (v: CmsVersionRecord) => {
+    setCmsError('');
     setDraft(v.content);
-    await saveCmsVersionAndOptionalPublish({
-      content: v.content,
-      publish: true,
-      summary: `Restored v${v.versionNumber}`,
-      existingVersions: cmsVersions,
-      actorName: currentUser?.displayName || 'Marketing',
-      actorRole: currentRole,
-    });
-    await onSaveLandingContent(v.content);
-    onToast?.(`Restored & published version from ${formatDateTime(v.createdAt)}.`);
+    try {
+      await saveCmsVersionAndOptionalPublish({
+        content: v.content,
+        publish: true,
+        summary: `Restored v${v.versionNumber}`,
+        existingVersions: cmsVersions,
+        actorName: currentUser?.displayName || 'Marketing',
+        actorRole: currentRole,
+      });
+      await onSaveLandingContent(v.content);
+      onToast?.(`Restored & published version from ${formatDateTime(v.createdAt)}.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to restore CMS version.';
+      setCmsError(msg);
+      onToast?.(msg);
+    }
   };
 
   const handleUploadHeroImage = async (file: File | null) => {
     if (!file) return;
+    setCmsError('');
     setUploadingHero(true);
     try {
       const uploaded = await uploadFileAsset('cms/hero', file);
       setDraft((prev) => ({ ...prev, heroImageUrl: uploaded.url }));
-      onToast?.('Hero image uploaded.');
+      onToast?.('Hero image uploaded — click Publish Live to update the website.');
     } catch (err) {
-      onToast?.(err instanceof Error ? err.message : 'Upload failed.');
+      const msg = err instanceof Error ? err.message : 'Hero image upload failed.';
+      setCmsError(msg);
+      onToast?.(msg);
     } finally {
       setUploadingHero(false);
     }
@@ -145,16 +176,20 @@ export function AdminCmsPanel({
     if (!revName.trim() || !revCountry.trim() || !revVehicle.trim() || !revText.trim()) return;
     setSavingRev(true);
     try {
-      await onSaveTestimonial({
-        customerName: revName.trim(),
-        country: revCountry.trim(),
-        vehiclePurchased: revVehicle.trim(),
-        photoUrl: revPhotoUrl.trim(),
-        rating: revRating,
-        reviewText: revText.trim(),
-        verified: true,
-        approved: revApproved,
-      });
+      await onSaveTestimonial(
+        {
+          customerName: revName.trim(),
+          country: revCountry.trim(),
+          vehiclePurchased: revVehicle.trim(),
+          photoUrl: revPhotoUrl.trim(),
+          rating: revRating,
+          reviewText: revText.trim(),
+          verified: true,
+          approved: revApproved,
+        },
+        editingRevId
+      );
+      setEditingRevId(undefined);
       setRevName('');
       setRevCountry('');
       setRevVehicle('');
@@ -236,7 +271,7 @@ export function AdminCmsPanel({
             <strong>Contact Details &amp; Real Statistics:</strong> Phone, email, WhatsApp, and office address come automatically from <strong>Settings → Company Profile</strong> ({companySettings?.supportEmail || 'Not set yet'}). Cars Exported and Countries Served compute automatically from completed Orders — zero manual fake counts.
           </div>
           {onOpenSettings && (
-            <button type="button" onClick={onOpenSettings} className="auzio-btn-secondary !h-8 !px-3 !text-[12px]">
+            <button type="button" onClick={onOpenSettings} className="auzio-btn-secondary h-8 px-3 text-[12px]">
               Open Settings
             </button>
           )}
@@ -307,7 +342,21 @@ export function AdminCmsPanel({
               className="auzio-input w-full"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          {cmsError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] font-medium text-red-700">
+              {cmsError}
+            </div>
+          )}
+          <div className="flex flex-wrap items-end gap-3">
+            {draft.heroImageUrl && (
+              <div className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[#E5E7EB] bg-[#0B1B33]">
+                <img
+                  src={draft.heroImageUrl}
+                  alt="Hero banner preview"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
             <div className="flex-1 min-w-[240px]">
               <label className="block text-[12px] font-semibold text-[#6B7280] mb-1">
                 Hero Image URL or Upload
@@ -320,13 +369,18 @@ export function AdminCmsPanel({
                 className="auzio-input w-full"
               />
             </div>
-            <label className="auzio-btn-secondary mt-5 cursor-pointer">
+            <label className="auzio-btn-secondary cursor-pointer">
               <Upload className="w-4 h-4" />
               <span>{uploadingHero ? 'Uploading...' : 'Upload Hero Photo'}</span>
               <input
                 type="file"
                 accept="image/*"
-                onChange={(e) => void handleUploadHeroImage(e.target.files?.[0] || null)}
+                disabled={uploadingHero}
+                onChange={(e) => {
+                  const selected = e.target.files?.[0] || null;
+                  e.target.value = '';
+                  void handleUploadHeroImage(selected);
+                }}
                 className="hidden"
               />
             </label>
@@ -414,7 +468,7 @@ export function AdminCmsPanel({
                       next[idx] = { ...faq, question: e.target.value };
                       setDraft({ ...draft, faqs: next });
                     }}
-                    className="auzio-input w-full !h-9"
+                    className="auzio-input w-full h-9"
                   />
                   <textarea
                     rows={2}
@@ -427,19 +481,22 @@ export function AdminCmsPanel({
                     className="auzio-input w-full"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      faqs: draft.faqs.filter((f) => f.id !== faq.id),
-                    })
-                  }
-                  aria-label="Remove FAQ"
-                  className="p-1.5 text-[#6B7280] hover:text-[#DC2626] cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        faqs: draft.faqs.filter((f) => f.id !== faq.id),
+                      })
+                    }
+                    aria-label="Remove FAQ"
+                    title="Delete FAQ (Super Admin)"
+                    className="p-1.5 text-[#DC2626] hover:bg-red-50 rounded-md cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -495,7 +552,7 @@ export function AdminCmsPanel({
                 <button
                   type="button"
                   onClick={() => void handleRestoreVersion(ver)}
-                  className="auzio-btn-secondary !h-8 !px-3 !text-[12px]"
+                  className="auzio-btn-secondary h-8 px-3 text-[12px]"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Restore
@@ -641,20 +698,72 @@ export function AdminCmsPanel({
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>{t.approved ? 'Published' : 'Hidden'}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteTestimonial(t.id)}
-                    aria-label="Archive review"
-                    className="p-1.5 rounded-lg text-[#6B7280] hover:text-[#DC2626] hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {isSuperAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRevId(t.id);
+                          setRevName(t.customerName);
+                          setRevCountry(t.country);
+                          setRevVehicle(t.vehiclePurchased);
+                          setRevPhotoUrl(t.photoUrl || '');
+                          setRevRating(t.rating);
+                          setRevText(t.reviewText);
+                          setRevApproved(t.approved);
+                        }}
+                        title="Edit review (Super Admin)"
+                        aria-label="Edit review"
+                        className="p-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingRev(t)}
+                        title="Delete review permanently (Super Admin)"
+                        aria-label="Delete review"
+                        className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={Boolean(deletingRev)}
+        title="Delete Customer Review Permanently?"
+        description={
+          deletingRev
+            ? `Permanently delete the review from ${deletingRev.customerName} (${deletingRev.vehiclePurchased})? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Review"
+        danger
+        onCancel={() => setDeletingRev(null)}
+        onConfirm={async () => {
+          if (!deletingRev) return;
+          try {
+            await permanentlyDeleteTestimonial({
+              id: deletingRev.id,
+              authorName: deletingRev.customerName,
+              actorRole: currentRole,
+              actorName: currentUser?.displayName || 'Super Admin',
+            });
+            await onDeleteTestimonial(deletingRev.id).catch(() => undefined);
+            onToast?.(`Deleted review from ${deletingRev.customerName}.`);
+            setDeletingRev(null);
+          } catch (err) {
+            onToast?.(err instanceof Error ? err.message : 'Failed to delete review.');
+          }
+        }}
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDocs,
   onSnapshot,
@@ -25,6 +26,7 @@ import {
   generateTrackingCode,
   recordAuditLog,
 } from './firestoreService';
+import { isSuperAdminRole } from '../data/permissions';
 import type {
   BankingSettingsDoc,
   CmsVersionRecord,
@@ -32,19 +34,28 @@ import type {
   ContainerShipment,
   ContainerStage,
   CurrencyCode,
+  DocumentLinkType,
   ExportDocType,
   ExportDocument,
   ExportOrder,
   FinanceRecord,
+  FinanceRecordStatus,
+  FinanceRecordType,
   HrAttendanceRecord,
   HrEmployee,
   HrLeaveRequest,
   HrPayrollRun,
   HrPrivateRecord,
+  Inquiry,
   KycSubmission,
   LandingPageContent,
+  OrderMilestone,
   PersistedUserRole,
+  Quotation,
   SalesPreviousWork,
+  ShippingMethod,
+  SourcingRequest,
+  TeamTask,
   TradeOrderMilestone,
   UserProfile,
   UserRole,
@@ -89,15 +100,19 @@ export function generateNextOrderNumber(orders: ExportOrder[]): string {
 }
 
 export function generateNextEmployeeCode(employees: HrEmployee[]): string {
-  let maxNum = 0;
+  const used = new Set<number>();
   for (const e of employees) {
-    const m = /^AUZ-EMP-(\d+)$/i.exec(e.employeeCode || '');
+    const m = /^(?:AUZ-)?EMP-(\d+)$/i.exec((e.employeeCode || '').trim());
     if (m) {
       const n = parseInt(m[1], 10);
-      if (n > maxNum) maxNum = n;
+      if (Number.isFinite(n) && n > 0) used.add(n);
     }
   }
-  return `AUZ-EMP-${String(maxNum + 1).padStart(3, '0')}`;
+  let next = 1;
+  while (used.has(next)) {
+    next++;
+  }
+  return `EMP-${String(next).padStart(3, '0')}`;
 }
 
 export function generateNextInvoiceNumber(
@@ -277,6 +292,147 @@ export async function decideVehicleReservation(params: {
 // Connected Order Creation & Auction Win/Loss Pipeline
 // =============================================================================
 
+export interface ManualClientInput {
+  fullName: string;
+  companyName?: string;
+  accountType: 'customer' | 'dealer';
+  email: string;
+  phone: string;
+  country: string;
+  defaultPortId: string;
+  assignedRepUid?: string;
+  assignedRepName: string;
+  assignedRepEmail: string;
+  verified: boolean;
+  openingBalanceJpy?: number;
+  jpyRate?: number;
+}
+
+export async function createManualClientProfile(params: {
+  input: ManualClientInput;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<UserProfile> {
+  const res = await bulkCreateManualClients({
+    clients: [params.input],
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+  });
+  return res.clients[0];
+}
+
+export async function bulkCreateManualClients(params: {
+  clients: ManualClientInput[];
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<{ createdCount: number; clients: UserProfile[] }> {
+  if (params.clients.length === 0) return { createdCount: 0, clients: [] };
+
+  const nowIso = new Date().toISOString();
+  const createdProfiles: UserProfile[] = [];
+  const CHUNK_SIZE = 100;
+
+  for (let start = 0; start < params.clients.length; start += CHUNK_SIZE) {
+    const chunk = params.clients.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+
+    for (const c of chunk) {
+      const uid = generateDocumentId('cli');
+      const fullName = c.fullName.trim().slice(0, 120);
+      const companyName = (c.companyName || '').trim().slice(0, 120) || fullName;
+      const email = c.email.trim().toLowerCase().slice(0, 160);
+      const phone = c.phone.trim().slice(0, 40);
+      const country = (c.country || 'United Kingdom').trim().slice(0, 80);
+      const defaultPortId = (c.defaultPortId || 'southampton-uk').trim().slice(0, 64);
+      const openingBalanceJpy = Math.max(0, Math.round(Number(c.openingBalanceJpy) || 0));
+      const jpyRate = c.jpyRate && c.jpyRate > 0 ? c.jpyRate : 152;
+      const advanceCreditUsd = openingBalanceJpy > 0 ? Math.round(openingBalanceJpy / jpyRate) : 0;
+      const assignedRepUid = c.assignedRepUid || auth.currentUser?.uid || '';
+      const assignedRepName = (c.assignedRepName || params.actorName || 'Sales Desk').trim().slice(0, 100);
+      const assignedRepEmail = (c.assignedRepEmail || auth.currentUser?.email || '').trim().slice(0, 160);
+      const role: 'customer' | 'dealer' = c.accountType === 'dealer' ? 'dealer' : 'customer';
+
+      const profileDoc: Omit<UserProfile, 'createdAt' | 'updatedAt'> = {
+        uid,
+        email,
+        displayName: fullName,
+        role,
+        accountStatus: 'active',
+        companyName,
+        country,
+        defaultPortId,
+        phone,
+        consigneeName: companyName,
+        consigneeAddress: country,
+        kycStatus: c.verified ? 'approved' : 'pending',
+        assignedRepUid,
+        assignedRepName,
+        assignedRepEmail,
+        openingBalanceJpy,
+        advanceCreditUsd,
+        verified: Boolean(c.verified),
+        archived: false,
+      };
+
+      batch.set(doc(db, 'users', uid), {
+        ...profileDoc,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (openingBalanceJpy > 0 && advanceCreditUsd > 0) {
+        const finId = generateDocumentId('fin');
+        batch.set(doc(db, 'financeRecords', finId), {
+          type: 'payment',
+          referenceCode: `ADV-${uid.slice(-6).toUpperCase()}`,
+          orderId: '',
+          orderNumber: 'ADVANCE-CREDIT',
+          counterpartyName: companyName,
+          category: 'Client Opening Advance Credit',
+          amountUsd: advanceCreditUsd,
+          nativeAmount: openingBalanceJpy,
+          lockedExchangeRate: jpyRate,
+          currency: 'JPY',
+          status: 'reconciled',
+          reconciled: true,
+          verifiedByName: params.actorName,
+          verifiedAt: nowIso,
+          transactionDate: nowIso.slice(0, 10),
+          notes: `Opening advance credit for ${companyName} (${fullName}) · ¥${openingBalanceJpy.toLocaleString()}`,
+          archived: false,
+          createdByUid: auth.currentUser?.uid || assignedRepUid,
+          createdByName: params.actorName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      createdProfiles.push(profileDoc);
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'users');
+    }
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: createdProfiles.length === 1 ? 'client_onboarded' : 'clients_bulk_onboarded',
+    targetType: 'user',
+    targetId: createdProfiles[0]?.uid || 'bulk_clients',
+    summary:
+      createdProfiles.length === 1
+        ? `Manually onboarded ${createdProfiles[0].role} "${createdProfiles[0].companyName}" (${createdProfiles[0].verified ? 'Verified' : 'Pending'}).`
+        : `Manually onboarded ${createdProfiles.length} client/dealer accounts via quick-add grid.`,
+    after: { count: createdProfiles.length },
+  });
+
+  return { createdCount: createdProfiles.length, clients: createdProfiles };
+}
+
 export async function createConnectedExportOrder(params: {
   existingOrders: ExportOrder[];
   existingFinance: FinanceRecord[];
@@ -286,6 +442,7 @@ export async function createConnectedExportOrder(params: {
   customerCompany: string;
   vehicleId?: string;
   vehicleStockCode: string;
+  chassisCode?: string;
   vehicleTitle: string;
   listingType: 'auzio_stock' | 'auction_listing' | 'partner_stock';
   destinationCountry: string;
@@ -296,6 +453,8 @@ export async function createConnectedExportOrder(params: {
   freightUsd: number;
   inspectionUsd: number;
   insuranceUsd: number;
+  paidUsd?: number;
+  paidNativeAmount?: number;
   currency: CurrencyCode;
   lockedExchangeRate?: number;
   authorizedMaxBidUsd?: number;
@@ -307,6 +466,11 @@ export async function createConnectedExportOrder(params: {
   actorName: string;
   initialMilestone?: TradeOrderMilestone;
   quotationId?: string;
+  dealDate?: string;
+  containerId?: string;
+  containerNumber?: string;
+  vesselName?: string;
+  etaDate?: string;
 }): Promise<{ orderId: string; orderNumber: string; trackingCode: string }> {
   const orderId = generateDocumentId('ord');
   const orderNumber = generateNextOrderNumber(params.existingOrders);
@@ -317,8 +481,15 @@ export async function createConnectedExportOrder(params: {
       (params.inspectionUsd || 0) +
       (params.insuranceUsd || 0)
   );
+  const paidUsd = Math.max(0, Math.round(params.paidUsd || 0));
+  const balanceUsd = Math.max(0, totalCifUsd - paidUsd);
   const milestone: TradeOrderMilestone = params.initialMilestone || 'vehicle_purchased';
   const nowIso = new Date().toISOString();
+  const cleanDealDate = (params.dealDate || '').trim().slice(0, 24) || nowIso.slice(0, 10);
+  const cleanContainerNo = (params.containerNumber || '').trim().toUpperCase().slice(0, 32);
+  const cleanVessel = (params.vesselName || '').trim().slice(0, 100);
+  const cleanEta = (params.etaDate || '').trim().slice(0, 24);
+  const safeRate = params.lockedExchangeRate && params.lockedExchangeRate > 0 ? params.lockedExchangeRate : 1;
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'orders', orderId), {
@@ -330,6 +501,7 @@ export async function createConnectedExportOrder(params: {
     customerCompany: params.customerCompany.trim().slice(0, 120),
     vehicleId: params.vehicleId || '',
     vehicleStockCode: params.vehicleStockCode.trim().slice(0, 32),
+    chassisCode: (params.chassisCode || '').trim().toUpperCase().slice(0, 40),
     vehicleTitle: params.vehicleTitle.trim().slice(0, 140),
     listingType: params.listingType,
     destinationCountry: params.destinationCountry.trim().slice(0, 80),
@@ -341,12 +513,13 @@ export async function createConnectedExportOrder(params: {
     inspectionUsd: Math.round(params.inspectionUsd || 0),
     insuranceUsd: Math.round(params.insuranceUsd || 0),
     totalCifUsd,
-    paidUsd: 0,
-    balanceUsd: totalCifUsd,
-    currency: params.currency || 'GBP',
-    lockedExchangeRate: params.lockedExchangeRate || 1,
-    lockedCurrency: params.currency || 'GBP',
-    lockedRateDate: nowIso.slice(0, 10),
+    paidUsd,
+    balanceUsd,
+    currency: params.currency || 'JPY',
+    lockedExchangeRate: safeRate,
+    lockedCurrency: params.currency || 'JPY',
+    lockedRateDate: cleanDealDate,
+    dealDate: cleanDealDate,
     authorizedMaxBidUsd: Math.round(params.authorizedMaxBidUsd || 0),
     placedBidUsd: Math.round(params.placedBidUsd || 0),
     milestone,
@@ -356,17 +529,19 @@ export async function createConnectedExportOrder(params: {
         actorName: params.actorName,
         actorUid: auth.currentUser?.uid || params.assignedRepUid,
         timestamp: nowIso,
-        note: 'Order created',
+        note: `Order created (Deal date: ${cleanDealDate})`,
       },
     ],
     assignedRepUid: params.assignedRepUid,
     assignedRepName: params.assignedRepName,
     teamLeadUid: params.teamLeadUid || '',
-    vesselName: '',
+    containerId: params.containerId || '',
+    containerNumber: cleanContainerNo,
+    vesselName: cleanVessel,
     voyageNumber: '',
     blNumber: '',
     etdDate: '',
-    etaDate: '',
+    etaDate: cleanEta,
     scheduleIsEstimate: true,
     archived: false,
     createdAt: serverTimestamp(),
@@ -381,10 +556,10 @@ export async function createConnectedExportOrder(params: {
     destinationPortName: params.destinationPortName,
     shippingMethod: params.shippingMethod,
     quotedCifUsd: totalCifUsd,
-    currency: params.currency || 'GBP',
+    currency: params.currency || 'JPY',
     milestone,
-    vesselName: '',
-    etaDate: '',
+    vesselName: cleanVessel,
+    etaDate: cleanEta,
     publicNote: `Order ${orderNumber} created and active.`,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -393,7 +568,10 @@ export async function createConnectedExportOrder(params: {
   // Auto-update physical vehicle status to reserved/sold if linked
   if (params.vehicleId && !params.vehicleId.startsWith('live-')) {
     batch.update(doc(db, 'vehicles', params.vehicleId), {
-      status: 'reserved',
+      status:
+        milestone === 'completed' || milestone === 'shipped' || milestone === 'arrived_port'
+          ? 'sold'
+          : 'reserved',
       updatedAt: serverTimestamp(),
     });
   }
@@ -410,15 +588,16 @@ export async function createConnectedExportOrder(params: {
     referenceCode: invCode,
     orderId,
     orderNumber,
+    containerId: params.containerId || '',
     counterpartyName: params.customerCompany || params.customerName,
     category: 'Vehicle Export Proforma',
     amountUsd: totalCifUsd,
-    nativeAmount: Math.round(totalCifUsd * (params.lockedExchangeRate || 1)),
-    lockedExchangeRate: params.lockedExchangeRate || 1,
-    currency: params.currency || 'GBP',
-    status: 'pending',
-    reconciled: false,
-    transactionDate: nowIso.slice(0, 10),
+    nativeAmount: Math.round(totalCifUsd * safeRate),
+    lockedExchangeRate: safeRate,
+    currency: params.currency || 'JPY',
+    status: balanceUsd === 0 && totalCifUsd > 0 ? 'paid' : 'pending',
+    reconciled: balanceUsd === 0 && totalCifUsd > 0,
+    transactionDate: cleanDealDate,
     dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
     notes: `Auto-generated from ${orderNumber} (${params.vehicleTitle})`,
     archived: false,
@@ -428,7 +607,41 @@ export async function createConnectedExportOrder(params: {
     updatedAt: serverTimestamp(),
   });
 
-  await batch.commit();
+  // If Amount Already Paid was entered, sync a reconciled payment record into Accounts
+  if (paidUsd > 0) {
+    const payId = generateDocumentId('fin');
+    batch.set(doc(db, 'financeRecords', payId), {
+      type: 'payment',
+      referenceCode: `PAY-${orderNumber}`.slice(0, 32),
+      orderId,
+      orderNumber,
+      containerId: params.containerId || '',
+      counterpartyName: params.customerCompany || params.customerName,
+      category: 'Customer Vehicle Payment',
+      amountUsd: paidUsd,
+      nativeAmount: Math.round(params.paidNativeAmount || paidUsd * safeRate),
+      lockedExchangeRate: safeRate,
+      currency: params.currency || 'JPY',
+      status: 'reconciled',
+      reconciled: true,
+      verifiedByName: params.actorName,
+      verifiedAt: nowIso,
+      transactionDate: cleanDealDate,
+      notes: `Initial / historical payment recorded on ${orderNumber}`,
+      archived: false,
+      createdByUid: auth.currentUser?.uid || params.assignedRepUid,
+      createdByName: params.actorName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `orders/${orderId}`);
+  }
+
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
@@ -436,7 +649,7 @@ export async function createConnectedExportOrder(params: {
     targetType: 'order',
     targetId: orderId,
     summary: `Created connected order ${orderNumber} (${params.vehicleTitle}) and auto-issued Proforma ${invCode}.`,
-    after: { orderNumber, totalCifUsd, invoiceCode: invCode },
+    after: { orderNumber, totalCifUsd, paidUsd, milestone, invoiceCode: invCode },
   });
 
   return { orderId, orderNumber, trackingCode };
@@ -517,6 +730,470 @@ export async function advanceOrderMilestoneWithHistory(params: {
   });
 }
 
+export async function assignOrderLogistics(params: {
+  order: ExportOrder;
+  container?: ContainerShipment | null;
+  containerNumber: string;
+  vesselName: string;
+  voyageNumber: string;
+  blNumber: string;
+  etdDate: string;
+  etaDate: string;
+  shippingMethod: 'roro' | 'container_20ft' | 'container_40ft';
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const cleanContainerNo = params.containerNumber.trim().toUpperCase().slice(0, 32);
+  const cleanVessel = params.vesselName.trim().slice(0, 100);
+  const cleanVoyage = params.voyageNumber.trim().slice(0, 40);
+  const cleanBl = params.blNumber.trim().toUpperCase().slice(0, 60);
+  const cleanEtd = params.etdDate.trim().slice(0, 24);
+  const cleanEta = params.etaDate.trim().slice(0, 24);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'orders', params.order.id), {
+    containerId: params.container?.id || params.order.containerId || '',
+    containerNumber: cleanContainerNo,
+    vesselName: cleanVessel,
+    voyageNumber: cleanVoyage,
+    blNumber: cleanBl,
+    etdDate: cleanEtd,
+    etaDate: cleanEta,
+    shippingMethod: params.shippingMethod,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (params.container) {
+    const nextOrderIds = Array.from(new Set([...(params.container.orderIds || []), params.order.id]));
+    const nextVehicleIds = params.order.vehicleId
+      ? Array.from(new Set([...(params.container.vehicleIds || []), params.order.vehicleId]))
+      : params.container.vehicleIds || [];
+    batch.update(doc(db, 'containers', params.container.id), {
+      orderIds: nextOrderIds,
+      vehicleIds: nextVehicleIds,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (params.order.trackingCode) {
+    batch.set(
+      doc(db, 'orderStatus', params.order.trackingCode),
+      {
+        trackingCode: params.order.trackingCode,
+        inquiryId: params.order.id,
+        vehicleStockCode: params.order.vehicleStockCode,
+        vehicleTitle: params.order.vehicleTitle,
+        destinationPortName: params.order.destinationPortName,
+        shippingMethod: params.shippingMethod,
+        quotedCifUsd: params.order.totalCifUsd,
+        currency: params.order.currency,
+        milestone: params.order.milestone,
+        vesselName: cleanVessel,
+        etaDate: cleanEta,
+        publicNote: `Logistics updated${cleanContainerNo ? ` · Container ${cleanContainerNo}` : ''}${cleanVessel ? ` · Vessel ${cleanVessel}` : ''}.`,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${params.order.id}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'order_logistics_assigned',
+    targetType: 'order',
+    targetId: params.order.id,
+    summary: `Assigned shipping logistics on ${params.order.orderNumber}: ${cleanContainerNo || 'Ro-Ro'} / ${cleanVessel || 'Vessel TBD'}.`,
+    after: { containerNumber: cleanContainerNo, vesselName: cleanVessel, blNumber: cleanBl, shippingMethod: params.shippingMethod },
+  });
+}
+
+export async function logOrderPaymentAndSyncAccounts(params: {
+  order: ExportOrder;
+  existingFinance: FinanceRecord[];
+  amountNative: number;
+  currency: CurrencyCode;
+  fxRateToUsd: number; // units of currency per 1 USD (e.g. 152 for JPY, 1 for USD)
+  referenceCode: string;
+  transactionDate: string;
+  notes?: string;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<{ paymentId: string; amountUsd: number; nextPaidUsd: number; nextBalanceUsd: number }> {
+  const safeRate = params.fxRateToUsd > 0 ? params.fxRateToUsd : 1;
+  const amountUsd = Math.max(1, Math.round(params.amountNative / safeRate));
+  const paymentId = generateDocumentId('fin');
+  const nowIso = new Date().toISOString();
+
+  const existingVerifiedPaid = params.existingFinance
+    .filter(
+      (f) =>
+        f.orderId === params.order.id &&
+        f.type === 'payment' &&
+        f.reconciled &&
+        f.status !== 'reversed'
+    )
+    .reduce((sum, f) => sum + (Number(f.amountUsd) || 0), 0);
+
+  const baselinePaid = Math.max(existingVerifiedPaid, Number(params.order.paidUsd) || 0);
+  const nextPaidUsd = baselinePaid + amountUsd;
+  const nextBalanceUsd = Math.max(0, Math.round((params.order.totalCifUsd || 0) - nextPaidUsd));
+  const refCode =
+    params.referenceCode.trim().slice(0, 48) ||
+    generateNextInvoiceNumber('AUZ-PAY', params.existingFinance);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'financeRecords', paymentId), {
+    type: 'payment',
+    referenceCode: refCode,
+    orderId: params.order.id,
+    orderNumber: params.order.orderNumber,
+    containerId: params.order.containerId || '',
+    counterpartyName: params.order.customerCompany || params.order.customerName,
+    category: 'Customer Vehicle Payment',
+    amountUsd,
+    nativeAmount: Math.round(params.amountNative),
+    lockedExchangeRate: safeRate,
+    currency: params.currency,
+    status: 'reconciled',
+    reconciled: true,
+    verifiedByName: params.actorName,
+    verifiedAt: nowIso,
+    transactionDate: params.transactionDate || nowIso.slice(0, 10),
+    notes: (params.notes || `Payment logged from Order ${params.order.orderNumber}`).trim().slice(0, 400),
+    archived: false,
+    createdByUid: auth.currentUser?.uid || '',
+    createdByName: params.actorName,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(db, 'orders', params.order.id), {
+    paidUsd: nextPaidUsd,
+    balanceUsd: nextBalanceUsd,
+    ...(nextBalanceUsd === 0 && params.order.milestone === 'payment_pending'
+      ? { milestone: 'payment_received' }
+      : {}),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `financeRecords/${paymentId}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'order_payment_logged',
+    targetType: 'financeRecord',
+    targetId: paymentId,
+    summary: `Logged payment ${refCode} ($${amountUsd.toLocaleString()} / ${params.currency} ${Math.round(params.amountNative).toLocaleString()}) on ${params.order.orderNumber} and synced to Accounts.`,
+    after: { orderNumber: params.order.orderNumber, amountUsd, nextPaidUsd, nextBalanceUsd },
+  });
+
+  return { paymentId, amountUsd, nextPaidUsd, nextBalanceUsd };
+}
+
+export interface HistoricalOrderCsvInput {
+  orderNumber?: string;
+  customerName: string;
+  customerCompany?: string;
+  customerId?: string;
+  vehicleTitle: string;
+  stockCode?: string;
+  chassisCode?: string;
+  destinationPortName: string;
+  destinationCountry?: string;
+  destinationPortId?: string;
+  totalUsd: number;
+  paidUsd: number;
+  containerNumber?: string;
+  vesselName?: string;
+  dealDate?: string;
+  etaDate?: string;
+  shippingMethod: 'roro' | 'container_20ft' | 'container_40ft';
+  milestone: TradeOrderMilestone;
+  currency: CurrencyCode;
+  lockedExchangeRate: number;
+  assignedRepUid: string;
+  assignedRepName: string;
+}
+
+export async function bulkImportHistoricalOrders(params: {
+  rows: HistoricalOrderCsvInput[];
+  existingOrders: ExportOrder[];
+  actorRole: UserRole;
+  actorName: string;
+  sourceLabel?: string;
+}): Promise<{ importedCount: number }> {
+  if (params.rows.length === 0) return { importedCount: 0 };
+
+  const nowIso = new Date().toISOString();
+  const runningOrders = [...params.existingOrders];
+  const sourceLabel = params.sourceLabel || 'Historical Orders CSV';
+  let importedCount = 0;
+
+  // Commit in batches of 80 rows (each row uses up to 4 writes = 320 ops < 500 Firestore limit)
+  const CHUNK_SIZE = 80;
+  for (let start = 0; start < params.rows.length; start += CHUNK_SIZE) {
+    const chunk = params.rows.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+
+    for (const row of chunk) {
+      const orderId = generateDocumentId('ord');
+      const orderNumber =
+        (row.orderNumber || '').trim().toUpperCase() || generateNextOrderNumber(runningOrders);
+      const trackingCode = generateTrackingCode();
+      const totalCifUsd = Math.max(0, Math.round(row.totalUsd || 0));
+      const paidUsd = Math.max(0, Math.min(totalCifUsd || Number.MAX_SAFE_INTEGER, Math.round(row.paidUsd || 0)));
+      const balanceUsd = Math.max(0, totalCifUsd - paidUsd);
+      const cleanContainer = (row.containerNumber || '').trim().toUpperCase().slice(0, 32);
+      const cleanChassis = (row.chassisCode || '').trim().toUpperCase().slice(0, 40);
+      const cleanStockCode = (row.stockCode || '').trim().toUpperCase().slice(0, 32) || cleanChassis || 'MAN';
+      const cleanDealDate = (row.dealDate || '').trim().slice(0, 24) || nowIso.slice(0, 10);
+      const cleanEta = (row.etaDate || '').trim().slice(0, 24);
+      const cleanVessel = (row.vesselName || '').trim().slice(0, 100);
+      const safeRate = row.lockedExchangeRate && row.lockedExchangeRate > 0 ? row.lockedExchangeRate : 1;
+
+      batch.set(doc(db, 'orders', orderId), {
+        orderNumber,
+        trackingCode,
+        quotationId: '',
+        customerId: row.customerId || '',
+        customerName: row.customerName.trim().slice(0, 100),
+        customerCompany: (row.customerCompany || row.customerName).trim().slice(0, 120),
+        vehicleId: '',
+        vehicleStockCode: cleanStockCode,
+        chassisCode: cleanChassis,
+        vehicleTitle: row.vehicleTitle.trim().slice(0, 140),
+        listingType: 'auzio_stock',
+        destinationCountry: (row.destinationCountry || 'United Kingdom').trim().slice(0, 80),
+        destinationPortId: (row.destinationPortId || 'southampton-uk').trim().slice(0, 64),
+        destinationPortName: row.destinationPortName.trim().slice(0, 100),
+        shippingMethod: row.shippingMethod,
+        fobUsd: totalCifUsd,
+        freightUsd: 0,
+        inspectionUsd: 0,
+        insuranceUsd: 0,
+        totalCifUsd,
+        paidUsd,
+        balanceUsd,
+        currency: row.currency || 'JPY',
+        lockedExchangeRate: safeRate,
+        lockedCurrency: row.currency || 'JPY',
+        lockedRateDate: cleanDealDate,
+        dealDate: cleanDealDate,
+        authorizedMaxBidUsd: 0,
+        placedBidUsd: 0,
+        milestone: row.milestone,
+        milestoneHistory: [
+          {
+            milestone: row.milestone,
+            actorName: params.actorName,
+            actorUid: auth.currentUser?.uid || row.assignedRepUid,
+            timestamp: nowIso,
+            note: `Entered via ${sourceLabel} (Deal date: ${cleanDealDate})`,
+          },
+        ],
+        assignedRepUid: row.assignedRepUid,
+        assignedRepName: row.assignedRepName,
+        teamLeadUid: '',
+        containerNumber: cleanContainer,
+        vesselName: cleanVessel,
+        voyageNumber: '',
+        blNumber: '',
+        etdDate: '',
+        etaDate: cleanEta,
+        scheduleIsEstimate: true,
+        archived: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'orderStatus', trackingCode), {
+        trackingCode,
+        inquiryId: orderId,
+        vehicleStockCode: cleanStockCode,
+        vehicleTitle: row.vehicleTitle.trim().slice(0, 140),
+        destinationPortName: row.destinationPortName.trim().slice(0, 100),
+        shippingMethod: row.shippingMethod,
+        quotedCifUsd: totalCifUsd,
+        currency: row.currency || 'JPY',
+        milestone: row.milestone,
+        vesselName: cleanVessel,
+        etaDate: cleanEta,
+        publicNote: `Export order ${orderNumber} recorded.`,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (totalCifUsd > 0) {
+        const invId = generateDocumentId('fin');
+        batch.set(doc(db, 'financeRecords', invId), {
+          type: 'invoice',
+          invoiceKind: 'proforma',
+          referenceCode: `INV-${orderNumber}`.slice(0, 32),
+          orderId,
+          orderNumber,
+          counterpartyName: (row.customerCompany || row.customerName).trim().slice(0, 120),
+          category: 'Vehicle Export Proforma',
+          amountUsd: totalCifUsd,
+          nativeAmount: Math.round(totalCifUsd * safeRate),
+          lockedExchangeRate: safeRate,
+          currency: row.currency || 'JPY',
+          status: balanceUsd === 0 ? 'paid' : 'pending',
+          reconciled: balanceUsd === 0,
+          transactionDate: cleanDealDate,
+          dueDate: cleanDealDate,
+          notes: `Synced from ${sourceLabel} (${orderNumber})`,
+          archived: false,
+          createdByUid: auth.currentUser?.uid || row.assignedRepUid,
+          createdByName: params.actorName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (paidUsd > 0) {
+        const payId = generateDocumentId('fin');
+        batch.set(doc(db, 'financeRecords', payId), {
+          type: 'payment',
+          referenceCode: `PAY-${orderNumber}`.slice(0, 32),
+          orderId,
+          orderNumber,
+          counterpartyName: (row.customerCompany || row.customerName).trim().slice(0, 120),
+          category: 'Customer Vehicle Payment',
+          amountUsd: paidUsd,
+          nativeAmount: Math.round(paidUsd * safeRate),
+          lockedExchangeRate: safeRate,
+          currency: row.currency || 'JPY',
+          status: 'reconciled',
+          reconciled: true,
+          verifiedByName: params.actorName,
+          verifiedAt: nowIso,
+          transactionDate: cleanDealDate,
+          notes: `Recorded paid amount for ${orderNumber} (${sourceLabel})`,
+          archived: false,
+          createdByUid: auth.currentUser?.uid || row.assignedRepUid,
+          createdByName: params.actorName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      runningOrders.push({
+        id: orderId,
+        orderNumber,
+        trackingCode,
+        quotationId: '',
+        customerId: row.customerId || '',
+        customerName: row.customerName,
+        customerCompany: row.customerCompany || row.customerName,
+        vehicleId: '',
+        vehicleStockCode: cleanStockCode,
+        chassisCode: cleanChassis,
+        vehicleTitle: row.vehicleTitle,
+        listingType: 'auzio_stock',
+        destinationCountry: row.destinationCountry || 'United Kingdom',
+        destinationPortId: row.destinationPortId || 'southampton-uk',
+        destinationPortName: row.destinationPortName,
+        shippingMethod: row.shippingMethod,
+        fobUsd: totalCifUsd,
+        freightUsd: 0,
+        inspectionUsd: 0,
+        insuranceUsd: 0,
+        totalCifUsd,
+        paidUsd,
+        balanceUsd,
+        currency: row.currency || 'JPY',
+        dealDate: cleanDealDate,
+        authorizedMaxBidUsd: 0,
+        placedBidUsd: 0,
+        milestone: row.milestone,
+        vesselName: cleanVessel,
+        voyageNumber: '',
+        blNumber: '',
+        etdDate: '',
+        etaDate: cleanEta,
+        scheduleIsEstimate: true,
+      });
+      importedCount++;
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'orders');
+    }
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'orders_bulk_created',
+    targetType: 'order',
+    targetId: 'bulk_import',
+    summary: `Recorded ${importedCount} export order(s) via ${sourceLabel}.`,
+    after: { importedCount, sourceLabel },
+  });
+
+  return { importedCount };
+}
+
+export async function permanentlyDeleteOrder(params: {
+  order: ExportOrder;
+  containers?: ContainerShipment[];
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'orders', params.order.id));
+  if (params.order.trackingCode) {
+    batch.delete(doc(db, 'orderStatus', params.order.trackingCode));
+  }
+
+  // Unlink order from any assigned container cleanly
+  if (params.containers && params.containers.length > 0) {
+    for (const cnt of params.containers) {
+      if (cnt.orderIds?.includes(params.order.id)) {
+        batch.update(doc(db, 'containers', cnt.id), {
+          orderIds: cnt.orderIds.filter((oid) => oid !== params.order.id),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `orders/${params.order.id}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'order_permanently_deleted',
+    targetType: 'order',
+    targetId: params.order.id,
+    summary: `Permanently deleted order ${params.order.orderNumber} (${params.order.vehicleTitle}) for ${params.order.customerName}.`,
+    before: {
+      orderNumber: params.order.orderNumber,
+      totalCifUsd: params.order.totalCifUsd,
+      milestone: params.order.milestone,
+    },
+    after: { deleted: true },
+  });
+}
+
 // =============================================================================
 // Container-Based Logistics (containers collection)
 // =============================================================================
@@ -560,8 +1237,10 @@ export async function saveContainerShipment(params: {
 }): Promise<string> {
   const id = params.existing?.id || generateDocumentId('cnt');
   const nowIso = new Date().toISOString();
+  const shipmentType = params.input.shipmentType || 'container_40ft';
   const payload = {
     containerNumber: params.input.containerNumber.trim().toUpperCase().slice(0, 32),
+    shipmentType,
     sealNumber: params.input.sealNumber.trim().toUpperCase().slice(0, 32),
     shippingLine: params.input.shippingLine.trim().slice(0, 80),
     vesselName: params.input.vesselName.trim().slice(0, 100),
@@ -596,13 +1275,29 @@ export async function saveContainerShipment(params: {
     batch.set(doc(db, 'containers', id), { ...payload, createdAt: serverTimestamp() });
   }
 
-  // Cascade container stage, vessel, B/L, ETD, ETA to every linked order!
+  // Cascade container stage, shipment type, vessel, B/L, ETD, ETA to every linked order!
   const targetMilestone = CONTAINER_STAGE_TO_ORDER_MILESTONE[payload.stage];
   for (const order of params.linkedOrders) {
     if (!payload.orderIds.includes(order.id)) continue;
+    const prevHistory = Array.isArray(order.milestoneHistory) ? order.milestoneHistory : [];
+    const nextHistory =
+      order.milestone !== targetMilestone
+        ? [
+            ...prevHistory,
+            {
+              milestone: targetMilestone,
+              actorName: params.actorName,
+              actorUid: auth.currentUser?.uid || '',
+              timestamp: nowIso,
+              note: `Auto-synced from container ${payload.containerNumber} (${payload.stage.replace(/_/g, ' ')})`,
+            },
+          ]
+        : prevHistory;
+
     batch.update(doc(db, 'orders', order.id), {
       containerId: id,
       containerNumber: payload.containerNumber,
+      shippingMethod: shipmentType,
       vesselName: payload.vesselName,
       vesselMmsi: payload.mmsiNumber,
       voyageNumber: payload.voyageNumber,
@@ -610,6 +1305,7 @@ export async function saveContainerShipment(params: {
       etdDate: payload.etdDate,
       etaDate: payload.etaDate,
       milestone: targetMilestone,
+      milestoneHistory: nextHistory,
       courierName: payload.courierName,
       courierTrackingNumber: payload.courierTrackingNumber,
       updatedAt: serverTimestamp(),
@@ -622,7 +1318,7 @@ export async function saveContainerShipment(params: {
         vehicleStockCode: order.vehicleStockCode,
         vehicleTitle: order.vehicleTitle,
         destinationPortName: payload.dischargePort || order.destinationPortName,
-        shippingMethod: order.shippingMethod,
+        shippingMethod: shipmentType,
         quotedCifUsd: order.totalCifUsd,
         currency: order.currency,
         milestone: targetMilestone,
@@ -634,6 +1330,22 @@ export async function saveContainerShipment(params: {
       },
       { merge: true }
     );
+  }
+
+  // Unlink any orders removed from this container during edit
+  if (params.existing?.orderIds?.length) {
+    for (const prevId of params.existing.orderIds) {
+      if (!payload.orderIds.includes(prevId)) {
+        const removedOrder = params.linkedOrders.find((o) => o.id === prevId);
+        if (removedOrder) {
+          batch.update(doc(db, 'orders', prevId), {
+            containerId: '',
+            containerNumber: '',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
   }
 
   // Auto-split container shipping cost across linked orders into Accounts
@@ -669,16 +1381,21 @@ export async function saveContainerShipment(params: {
     }
   }
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `containers/${id}`);
+  }
+
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
     action: params.existing ? 'container_updated' : 'container_created',
     targetType: 'container',
     targetId: id,
-    summary: `${params.existing ? 'Updated' : 'Created'} container ${payload.containerNumber} (${payload.stage}, ${payload.orderIds.length} linked cars, discharge ${payload.dischargePort}).`,
+    summary: `${params.existing ? 'Updated' : 'Created'} shipment ${payload.containerNumber} (${shipmentType}, ${payload.stage}, ${payload.orderIds.length} linked cars, discharge ${payload.dischargePort}).`,
     before: params.existing ? { stage: params.existing.stage, etaDate: params.existing.etaDate } : null,
-    after: { stage: payload.stage, etaDate: payload.etaDate, orderCount: payload.orderIds.length },
+    after: { stage: payload.stage, shipmentType, etaDate: payload.etaDate, orderCount: payload.orderIds.length },
   });
 
   return id;
@@ -718,34 +1435,57 @@ export const BALANCE_LOCKED_DOC_TYPES: ExportDocType[] = [
 ];
 
 export async function createVaultDocument(input: {
-  orderId: string;
-  orderNumber: string;
-  customerId: string;
+  linkType?: 'order' | 'container' | 'client' | 'company';
+  orderId?: string;
+  orderNumber?: string;
+  customerId?: string;
+  clientName?: string;
   chassisCode?: string;
   containerId?: string;
+  containerNumber?: string;
   title: string;
   docType: ExportDocType;
   fileName: string;
   fileUrl: string;
+  fileSizeBytes?: number;
+  mimeType?: string;
   uploadedByName: string;
   notes: string;
   actorRole: UserRole;
 }): Promise<string> {
   const id = generateDocumentId('doc');
+  const resolvedLinkType =
+    input.linkType ||
+    (input.orderId
+      ? 'order'
+      : input.containerId
+      ? 'container'
+      : input.customerId
+      ? 'client'
+      : 'company');
+  const cleanOrderNumber = (input.orderNumber || '').trim().slice(0, 32);
+  const cleanContainerNumber = (input.containerNumber || '').trim().toUpperCase().slice(0, 32);
+  const cleanClientName = (input.clientName || '').trim().slice(0, 120);
+
   // Rule: Every uploaded document defaults to Internal only (isCustomerVisible: false)
   await setDoc(doc(db, 'documents', id), {
-    orderId: input.orderId,
-    orderNumber: input.orderNumber.trim().slice(0, 32),
-    customerId: input.customerId,
-    chassisCode: (input.chassisCode || '').trim().toUpperCase().slice(0, 40),
-    containerId: (input.containerId || '').trim().slice(0, 60),
-    title: input.title.trim().slice(0, 120),
+    linkType: resolvedLinkType,
+    orderId: (input.orderId || '').trim().slice(0, 128),
+    orderNumber: cleanOrderNumber,
+    customerId: (input.customerId || '').trim().slice(0, 128),
+    clientName: cleanClientName,
+    chassisCode: (input.chassisCode || '').trim().toUpperCase().slice(0, 60),
+    containerId: (input.containerId || '').trim().slice(0, 64),
+    containerNumber: cleanContainerNumber,
+    title: input.title.trim().slice(0, 140),
     docType: input.docType,
-    fileName: input.fileName.trim().slice(0, 120),
+    fileName: input.fileName.trim().slice(0, 160),
     fileUrl: input.fileUrl,
+    fileSizeBytes: Math.max(0, Math.round(Number(input.fileSizeBytes) || 0)),
+    mimeType: (input.mimeType || '').trim().slice(0, 120),
     isCustomerVisible: false,
     uploadedByName: input.uploadedByName.trim().slice(0, 100),
-    notes: input.notes.trim().slice(0, 400),
+    notes: input.notes.trim().slice(0, 500),
     version: 1,
     previousVersions: [],
     viewLogs: [],
@@ -753,15 +1493,36 @@ export async function createVaultDocument(input: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  const targetLabel =
+    cleanOrderNumber || cleanContainerNumber || cleanClientName || 'General / Company';
   await recordDetailedAuditLog({
     actorRole: input.actorRole,
     actorName: input.uploadedByName,
     action: 'document_uploaded',
     targetType: 'document',
     targetId: id,
-    summary: `Uploaded "${input.title}" (${input.docType}) for ${input.orderNumber} — Default: Internal Only.`,
+    summary: `Uploaded "${input.title}" (${input.docType}) linked to ${targetLabel} — Default: Internal Only.`,
   });
   return id;
+}
+
+export async function permanentlyDeleteVaultDocument(params: {
+  docRecord: ExportDocument;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (params.actorRole !== 'owner' && params.actorRole !== 'admin') {
+    throw new Error('Only Super Admin can permanently delete vault documents.');
+  }
+  await deleteDoc(doc(db, 'documents', params.docRecord.id));
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'document_deleted',
+    targetType: 'document',
+    targetId: params.docRecord.id,
+    summary: `Permanently deleted document "${params.docRecord.title}" (${params.docRecord.fileName}).`,
+  });
 }
 
 export async function replaceDocumentVersion(params: {
@@ -1025,6 +1786,7 @@ export function subscribeHrPrivate(
 
 export async function createEmployeeWithRealLogin(params: {
   existingEmployees: HrEmployee[];
+  employeeCode?: string;
   fullName: string;
   email: string;
   phone: string;
@@ -1038,9 +1800,14 @@ export async function createEmployeeWithRealLogin(params: {
   teamLeadName?: string;
   baseSalaryPkr: number;
   fxPkrPerUsd: number;
-  commissionRatePct: number;
+  commissionRatePct?: number;
+  perVehicleCommissionPkr: number;
   bankName?: string;
   bankAccountNumber?: string;
+  iban?: string;
+  cnicDocStatus?: HrEmployee['cnicDocStatus'];
+  offerLetterStatus?: HrEmployee['offerLetterStatus'];
+  contractStatus?: HrEmployee['contractStatus'];
   notes?: string;
   actorRole: UserRole;
   actorName: string;
@@ -1049,8 +1816,9 @@ export async function createEmployeeWithRealLogin(params: {
   const { uid: authUid, resetEmailSent } = await provisionEmployeeAuthAccount(params.email);
 
   const employeeId = authUid;
-  const employeeCode = generateNextEmployeeCode(params.existingEmployees);
+  const employeeCode = (params.employeeCode || '').trim() || generateNextEmployeeCode(params.existingEmployees);
   const baseSalaryUsd = Math.round((params.baseSalaryPkr || 0) / Math.max(1, params.fxPkrPerUsd || 278));
+  const perVehicleCommPkr = Math.max(0, Math.round(Number(params.perVehicleCommissionPkr) || 0));
 
   const batch = writeBatch(db);
   // 2. Write Users & Roles document
@@ -1093,6 +1861,10 @@ export async function createEmployeeWithRealLogin(params: {
     baseSalaryUsd,
     baseSalaryPkr: Math.round(params.baseSalaryPkr || 0),
     commissionRatePct: Number(params.commissionRatePct) || 0,
+    perVehicleCommissionPkr: perVehicleCommPkr,
+    cnicDocStatus: params.cnicDocStatus || (params.cnic.trim() ? 'uploaded' : 'missing'),
+    offerLetterStatus: params.offerLetterStatus || 'pending',
+    contractStatus: params.contractStatus || 'pending',
     attendanceDaysThisMonth: 0,
     leaveDaysRemaining: 24,
     annualLeaveBalance: 14,
@@ -1106,25 +1878,30 @@ export async function createEmployeeWithRealLogin(params: {
     updatedAt: serverTimestamp(),
   });
 
-  // 4. Write Restricted HR Private doc (CNIC, address, PKR salary, bank)
+  // 4. Write Restricted HR Private doc (CNIC, address, PKR salary, bank/IBAN)
   batch.set(doc(db, 'hrPrivate', employeeId), {
     cnic: params.cnic.trim().slice(0, 32),
     homeAddress: params.homeAddress.trim().slice(0, 240),
     baseSalaryPkr: Math.round(params.baseSalaryPkr || 0),
     bankName: (params.bankName || '').trim().slice(0, 80),
     bankAccountNumber: (params.bankAccountNumber || '').trim().slice(0, 60),
+    iban: (params.iban || params.bankAccountNumber || '').trim().slice(0, 60),
     updatedAt: serverTimestamp(),
   });
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `hrEmployees/${employeeId}`);
+  }
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
     action: 'employee_created_with_login',
     targetType: 'hrEmployee',
     targetId: employeeId,
-    summary: `Created employee ${params.fullName} (${employeeCode}, role: ${params.role}) with Firebase Auth login. Password-set email sent: ${resetEmailSent}.`,
-    after: { employeeCode, role: params.role, department: params.department },
+    summary: `Created employee ${params.fullName} (${employeeCode}, role: ${params.role}, commission: PKR ${perVehicleCommPkr}/vehicle) with Firebase Auth login. Password-set email sent: ${resetEmailSent}.`,
+    after: { employeeCode, role: params.role, department: params.department, perVehicleCommissionPkr: perVehicleCommPkr },
   });
 
   return { employeeId, authUid, employeeCode, resetEmailSent };
@@ -1148,17 +1925,30 @@ export async function updateEmployeeAndSyncRole(params: {
   );
 
   const userUid = params.employee.authUid || params.employee.id;
-  if (params.updates.role || params.updates.fullName || params.updates.department || params.updates.status) {
+  if (
+    params.updates.role ||
+    params.updates.fullName ||
+    params.updates.department ||
+    params.updates.status ||
+    params.updates.employeeCode ||
+    params.updates.phone ||
+    params.updates.teamLeadUid !== undefined
+  ) {
     batch.set(
       doc(db, 'users', userUid),
       {
         ...(params.updates.role ? { role: params.updates.role } : {}),
         ...(params.updates.fullName ? { displayName: params.updates.fullName } : {}),
         ...(params.updates.department ? { department: params.updates.department } : {}),
+        ...(params.updates.employeeCode ? { employeeCode: params.updates.employeeCode } : {}),
+        ...(params.updates.phone ? { phone: params.updates.phone } : {}),
         ...(params.updates.teamLeadUid !== undefined ? { teamLeadUid: params.updates.teamLeadUid } : {}),
         ...(params.updates.teamLeadName !== undefined ? { reportingManagerName: params.updates.teamLeadName } : {}),
         ...(params.updates.status
-          ? { accountStatus: params.updates.status === 'inactive' ? 'suspended' : 'active' }
+          ? {
+              accountStatus: params.updates.status === 'inactive' ? 'suspended' : 'active',
+              archived: params.updates.status === 'inactive',
+            }
           : {}),
         updatedAt: serverTimestamp(),
       },
@@ -1177,16 +1967,26 @@ export async function updateEmployeeAndSyncRole(params: {
     );
   }
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `hrEmployees/${params.employee.id}`);
+  }
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
     action: 'employee_updated',
     targetType: 'hrEmployee',
     targetId: params.employee.id,
-    summary: `Updated employee ${params.employee.fullName} (${params.employee.employeeCode})${params.updates.role ? ` — role set to ${params.updates.role}` : ''}.`,
-    before: { role: params.employee.role, status: params.employee.status, department: params.employee.department },
+    summary: `Updated employee ${params.updates.fullName || params.employee.fullName} (${params.updates.employeeCode || params.employee.employeeCode})${params.updates.role ? ` — role set to ${params.updates.role}` : ''}.`,
+    before: {
+      employeeCode: params.employee.employeeCode,
+      role: params.employee.role,
+      status: params.employee.status,
+      department: params.employee.department,
+    },
     after: {
+      employeeCode: params.updates.employeeCode || params.employee.employeeCode,
       role: params.updates.role || params.employee.role,
       status: params.updates.status || params.employee.status,
       department: params.updates.department || params.employee.department,
@@ -1205,10 +2005,10 @@ export async function deactivateEmployeeAndReassign(params: {
   const empUid = params.employee.authUid || params.employee.id;
   const batch = writeBatch(db);
 
-  // 1. Deactivate HR record & suspend login immediately (never delete)
+  // 1. Deactivate HR record (kept visible under Deactivated filter) & suspend login immediately
   batch.set(
     doc(db, 'hrEmployees', params.employee.id),
-    { status: 'inactive', archived: true, updatedAt: serverTimestamp() },
+    { status: 'inactive', archived: false, updatedAt: serverTimestamp() },
     { merge: true }
   );
   batch.set(
@@ -1253,7 +2053,11 @@ export async function deactivateEmployeeAndReassign(params: {
     }
   }
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `hrEmployees/${params.employee.id}`);
+  }
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
@@ -1266,6 +2070,124 @@ export async function deactivateEmployeeAndReassign(params: {
   });
 
   return { reassignedCustomers, reassignedOrders };
+}
+
+export async function permanentlyDeleteEmployeeAndRevokeAccess(params: {
+  employee: HrEmployee;
+  users: UserProfile[];
+  orders: ExportOrder[];
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<{ preservedOrdersCount: number; removedUserDocs: number }> {
+  const empEmailLower = (params.employee.email || '').trim().toLowerCase();
+  const empUid = params.employee.authUid || params.employee.id;
+  const currentAuthUid = auth.currentUser?.uid || '';
+
+  if (empEmailLower === 'techhub.wali@gmail.com' || empUid === currentAuthUid) {
+    throw new Error('Cannot permanently delete the primary Super Admin owner account.');
+  }
+
+  const batch = writeBatch(db);
+
+  // 1. Permanently delete HR directory & private HR documents
+  batch.delete(doc(db, 'hrEmployees', params.employee.id));
+  batch.delete(doc(db, 'hrPrivate', params.employee.id));
+
+  // 2. Remove linked staff account(s) from Users & Roles so login access is revoked
+  const userIdsToDelete = new Set<string>();
+  for (const u of params.users) {
+    const isBuyer = u.role === 'customer' || u.role === 'dealer';
+    const isProtectedOwner =
+      u.uid === currentAuthUid || (u.email || '').trim().toLowerCase() === 'techhub.wali@gmail.com';
+    if (isBuyer || isProtectedOwner) continue;
+    if (
+      u.uid === empUid ||
+      u.uid === params.employee.id ||
+      (empEmailLower && (u.email || '').trim().toLowerCase() === empEmailLower)
+    ) {
+      userIdsToDelete.add(u.uid);
+    }
+  }
+  if (empUid && empUid !== currentAuthUid && !userIdsToDelete.has(empUid)) {
+    userIdsToDelete.add(empUid);
+  }
+  for (const uid of userIdsToDelete) {
+    batch.delete(doc(db, 'users', uid));
+  }
+
+  // 3. Preserve historical order records intact, updating assignee label to 'Former Employee'
+  let preservedOrdersCount = 0;
+  for (const ord of params.orders) {
+    if (
+      ord.assignedRepUid === empUid ||
+      ord.assignedRepUid === params.employee.id ||
+      (ord.assignedRepName &&
+        ord.assignedRepName.trim().toLowerCase() === params.employee.fullName.trim().toLowerCase())
+    ) {
+      batch.update(doc(db, 'orders', ord.id), {
+        assignedRepUid: '',
+        assignedRepName: 'Former Employee',
+        updatedAt: serverTimestamp(),
+      });
+      preservedOrdersCount++;
+    }
+  }
+
+  // 4. Preserve customer accounts intact, marking former assignee cleanly
+  for (const u of params.users) {
+    if (
+      (u.role === 'customer' || u.role === 'dealer') &&
+      (u.assignedRepUid === empUid ||
+        (empEmailLower && (u.assignedRepEmail || '').trim().toLowerCase() === empEmailLower))
+    ) {
+      batch.update(doc(db, 'users', u.uid), {
+        assignedRepUid: '',
+        assignedRepName: 'Former Employee',
+        assignedRepEmail: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `hrEmployees/${params.employee.id}`);
+  }
+
+  // 5. Remove any pending staff invitations for this email (best effort)
+  if (empEmailLower) {
+    try {
+      const invSnap = await getDocs(
+        query(collection(db, 'staffInvitations'), where('officialEmail', '==', empEmailLower))
+      );
+      if (!invSnap.empty) {
+        const invBatch = writeBatch(db);
+        invSnap.docs.forEach((d) => invBatch.delete(d.ref));
+        await invBatch.commit();
+      }
+    } catch {
+      // Ignore if no invitations match
+    }
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'employee_permanently_deleted',
+    targetType: 'hrEmployee',
+    targetId: params.employee.id,
+    summary: `Permanently deleted employee ${params.employee.fullName} (${params.employee.employeeCode}) from HR directory and revoked Users & Roles access. Preserved ${preservedOrdersCount} historical order(s) under 'Former Employee'.`,
+    before: {
+      employeeCode: params.employee.employeeCode,
+      fullName: params.employee.fullName,
+      email: params.employee.email,
+      role: params.employee.role,
+    },
+    after: { deleted: true, preservedOrdersCount },
+  });
+
+  return { preservedOrdersCount, removedUserDocs: userIdsToDelete.size };
 }
 
 export function subscribeHrAttendance(
@@ -1603,19 +2525,20 @@ export async function saveCmsVersionAndOptionalPublish(params: {
   const nextVer =
     params.existingVersions.reduce((m, v) => Math.max(m, v.versionNumber || 0), 0) + 1;
   const verId = generateDocumentId('cmsv');
+  const { updatedAt: _ignoredUpdatedAt, ...cleanContent } = params.content;
   const batch = writeBatch(db);
   batch.set(doc(db, 'cmsVersions', verId), {
     versionNumber: nextVer,
     status: params.publish ? 'published' : 'draft',
     savedByName: params.actorName,
     summary: params.summary.trim().slice(0, 200) || (params.publish ? 'Published update' : 'Saved draft'),
-    content: params.content,
+    content: cleanContent,
     createdAt: serverTimestamp(),
   });
   if (params.publish) {
     batch.set(
-      doc(db, 'landingContent', 'default'),
-      { ...params.content, updatedAt: serverTimestamp() },
+      doc(db, 'landingContent', 'public'),
+      { ...cleanContent, updatedAt: serverTimestamp() },
       { merge: true }
     );
   }
@@ -1855,10 +2778,11 @@ export async function saveExtendedCompanyProfile(
   actorRole: UserRole,
   actorName: string
 ): Promise<void> {
+  const { updatedAt: _ignoredUpdatedAt, ...cleanSettings } = settings;
   await setDoc(
-    doc(db, 'companySettings', 'default'),
+    doc(db, 'companySettings', 'exportProfile'),
     {
-      ...settings,
+      ...cleanSettings,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -1868,7 +2792,7 @@ export async function saveExtendedCompanyProfile(
     actorName,
     action: 'company_settings_updated',
     targetType: 'companySettings',
-    targetId: 'default',
+    targetId: 'exportProfile',
     summary: `Updated company profile settings (${settings.companyName}).`,
     before: {
       companyName: previous.companyName,
@@ -2121,6 +3045,959 @@ export async function archiveSalesPreviousWork(params: {
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+// =============================================================================
+// CRM Leads, Customers & KYC — Create, Follow-Up, Assign, Edit & Super Admin Delete
+// =============================================================================
+
+export async function createManualLeadInquiry(params: {
+  input: {
+    type: 'inquiry' | 'reservation';
+    buyerName: string;
+    buyerEmail: string;
+    buyerPhone: string;
+    buyerCountry: string;
+    destinationPortId: string;
+    destinationPortName: string;
+    vehicleId?: string;
+    vehicleStockCode?: string;
+    vehicleTitle: string;
+    shippingMethod?: ShippingMethod;
+    quotedCifUsd: number;
+    currency: CurrencyCode;
+    status: OrderMilestone;
+    message?: string;
+    adminNotes?: string;
+    nextFollowUpDate?: string;
+    assignedRepUid?: string;
+    assignedRepName?: string;
+    assignedRepEmail?: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+  actorUid?: string;
+}): Promise<{ id: string; trackingCode: string }> {
+  const id = generateDocumentId('inq');
+  const trackingCode = generateTrackingCode();
+  const path = `inquiries/${id}`;
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.input.adminNotes || '').trim().slice(0, 1000);
+  const cleanFollowUpDate = (params.input.nextFollowUpDate || '').trim().slice(0, 24);
+  const cif = Math.max(0, Math.round(Number(params.input.quotedCifUsd) || 0));
+
+  const payload = {
+    trackingCode,
+    type: params.input.type,
+    vehicleId: (params.input.vehicleId || '').trim().slice(0, 80),
+    vehicleStockCode: (params.input.vehicleStockCode || 'MANUAL').trim().toUpperCase().slice(0, 40),
+    vehicleTitle: params.input.vehicleTitle.trim().slice(0, 160),
+    buyerName: params.input.buyerName.trim().slice(0, 120),
+    buyerEmail: params.input.buyerEmail.trim().toLowerCase().slice(0, 120),
+    buyerPhone: params.input.buyerPhone.trim().slice(0, 48),
+    buyerCountry: params.input.buyerCountry.trim().slice(0, 80),
+    destinationPortId: params.input.destinationPortId.trim().slice(0, 64),
+    destinationPortName: params.input.destinationPortName.trim().slice(0, 100),
+    shippingMethod: params.input.shippingMethod || 'roro',
+    includeInsurance: true,
+    fobPriceUsd: Math.round(cif * 0.85),
+    freightUsd: Math.round(cif * 0.12),
+    inspectionUsd: 285,
+    insuranceUsd: Math.round(cif * 0.015),
+    quotedCifUsd: cif,
+    currency: params.input.currency || 'USD',
+    message: (params.input.message || '').trim().slice(0, 1000),
+    status: params.input.status || 'received',
+    vesselName: '',
+    etaDate: '',
+    adminNotes: cleanNote,
+    ...(cleanFollowUpDate ? { nextFollowUpDate: cleanFollowUpDate } : {}),
+    followUpHistory: cleanNote
+      ? [
+          {
+            note: cleanNote,
+            stage: params.input.status || 'received',
+            ...(cleanFollowUpDate ? { nextFollowUpDate: cleanFollowUpDate } : {}),
+            actorName: params.actorName,
+            actorUid: params.actorUid || auth.currentUser?.uid || '',
+            timestamp: nowIso,
+          },
+        ]
+      : [],
+    assignedRepUid: (params.input.assignedRepUid || '').trim().slice(0, 128),
+    assignedRepName: (params.input.assignedRepName || '').trim().slice(0, 100),
+    assignedRepEmail: (params.input.assignedRepEmail || '').trim().toLowerCase().slice(0, 120),
+    archived: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'inquiries', id), payload);
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_lead_created',
+      targetType: 'inquiry',
+      targetId: id,
+      summary: `${params.actorName} manually added lead ${trackingCode} for ${payload.buyerName} (${payload.vehicleTitle}).`,
+      after: { trackingCode, buyerName: payload.buyerName, status: payload.status },
+    });
+    return { id, trackingCode };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateInquiryFollowUp(params: {
+  inquiry: Inquiry;
+  status: OrderMilestone;
+  adminNotes: string;
+  nextFollowUpDate?: string;
+  actorRole: UserRole;
+  actorName: string;
+  actorUid?: string;
+}): Promise<void> {
+  const path = `inquiries/${params.inquiry.id}`;
+  const nowIso = new Date().toISOString();
+  const cleanNote = params.adminNotes.trim().slice(0, 1000);
+  const cleanDate = (params.nextFollowUpDate || '').trim().slice(0, 24);
+  const prevHistory = Array.isArray(params.inquiry.followUpHistory)
+    ? params.inquiry.followUpHistory
+    : [];
+
+  const nextEntry = {
+    note: cleanNote || `Stage updated to ${params.status.replace(/_/g, ' ')}`,
+    stage: params.status,
+    ...(cleanDate ? { nextFollowUpDate: cleanDate } : {}),
+    actorName: params.actorName,
+    actorUid: params.actorUid || auth.currentUser?.uid || '',
+    timestamp: nowIso,
+  };
+
+  const nextHistory = [nextEntry, ...prevHistory].slice(0, 30);
+
+  try {
+    await updateDoc(doc(db, 'inquiries', params.inquiry.id), {
+      status: params.status,
+      adminNotes: cleanNote,
+      nextFollowUpDate: cleanDate,
+      followUpHistory: nextHistory,
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_lead_followup_logged',
+      targetType: 'inquiry',
+      targetId: params.inquiry.id,
+      summary: `${params.actorName} updated ${params.inquiry.trackingCode} (${params.inquiry.buyerName}) to "${params.status}".`,
+      before: { status: params.inquiry.status },
+      after: { status: params.status, nextFollowUpDate: cleanDate },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function assignInquirySalesRep(params: {
+  inquiry: Inquiry;
+  repUid: string;
+  repName: string;
+  repEmail: string;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const path = `inquiries/${params.inquiry.id}`;
+  try {
+    await updateDoc(doc(db, 'inquiries', params.inquiry.id), {
+      assignedRepUid: params.repUid.trim().slice(0, 128),
+      assignedRepName: params.repName.trim().slice(0, 100),
+      assignedRepEmail: params.repEmail.trim().toLowerCase().slice(0, 120),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_lead_rep_assigned',
+      targetType: 'inquiry',
+      targetId: params.inquiry.id,
+      summary: `${params.actorName} assigned ${params.inquiry.trackingCode} to ${params.repName || 'Unassigned'}.`,
+      after: { assignedRepName: params.repName },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateInquiryFullDetails(params: {
+  inquiry: Inquiry;
+  updates: {
+    type: 'inquiry' | 'reservation';
+    buyerName: string;
+    buyerEmail: string;
+    buyerPhone: string;
+    buyerCountry: string;
+    destinationPortId: string;
+    destinationPortName: string;
+    vehicleTitle: string;
+    vehicleStockCode: string;
+    quotedCifUsd: number;
+    status: OrderMilestone;
+    message: string;
+    adminNotes: string;
+    nextFollowUpDate: string;
+    assignedRepUid: string;
+    assignedRepName: string;
+    assignedRepEmail: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const path = `inquiries/${params.inquiry.id}`;
+  const cif = Math.max(0, Math.round(Number(params.updates.quotedCifUsd) || 0));
+  try {
+    await updateDoc(doc(db, 'inquiries', params.inquiry.id), {
+      type: params.updates.type,
+      buyerName: params.updates.buyerName.trim().slice(0, 120),
+      buyerEmail: params.updates.buyerEmail.trim().toLowerCase().slice(0, 120),
+      buyerPhone: params.updates.buyerPhone.trim().slice(0, 48),
+      buyerCountry: params.updates.buyerCountry.trim().slice(0, 80),
+      destinationPortId: params.updates.destinationPortId.trim().slice(0, 64),
+      destinationPortName: params.updates.destinationPortName.trim().slice(0, 100),
+      vehicleTitle: params.updates.vehicleTitle.trim().slice(0, 160),
+      vehicleStockCode: params.updates.vehicleStockCode.trim().toUpperCase().slice(0, 40),
+      quotedCifUsd: cif,
+      status: params.updates.status,
+      message: params.updates.message.trim().slice(0, 1000),
+      adminNotes: params.updates.adminNotes.trim().slice(0, 1000),
+      nextFollowUpDate: params.updates.nextFollowUpDate.trim().slice(0, 24),
+      assignedRepUid: params.updates.assignedRepUid.trim().slice(0, 128),
+      assignedRepName: params.updates.assignedRepName.trim().slice(0, 100),
+      assignedRepEmail: params.updates.assignedRepEmail.trim().toLowerCase().slice(0, 120),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_lead_edited_super_admin',
+      targetType: 'inquiry',
+      targetId: params.inquiry.id,
+      summary: `${params.actorName} edited inquiry ${params.inquiry.trackingCode} (${params.updates.buyerName}).`,
+      before: { buyerName: params.inquiry.buyerName, status: params.inquiry.status },
+      after: { buyerName: params.updates.buyerName, status: params.updates.status },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteInquiry(params: {
+  inquiry: Inquiry;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (params.actorRole !== 'owner' && params.actorRole !== 'admin') {
+    throw new Error('Only the Super Admin can permanently delete CRM leads and inquiries.');
+  }
+  const path = `inquiries/${params.inquiry.id}`;
+  try {
+    await deleteDoc(doc(db, 'inquiries', params.inquiry.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_lead_deleted_permanently',
+      targetType: 'inquiry',
+      targetId: params.inquiry.id,
+      summary: `${params.actorName} permanently deleted inquiry ${params.inquiry.trackingCode} (${params.inquiry.buyerName}).`,
+      before: { trackingCode: params.inquiry.trackingCode, buyerName: params.inquiry.buyerName },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function updateClientProfileFullDetails(params: {
+  client: UserProfile;
+  updates: {
+    displayName: string;
+    companyName: string;
+    role: 'customer' | 'dealer';
+    email: string;
+    phone: string;
+    country: string;
+    defaultPortId: string;
+    assignedRepUid: string;
+    assignedRepName: string;
+    assignedRepEmail: string;
+    verified: boolean;
+    openingBalanceJpy: number;
+    jpyRate: number;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (params.actorRole !== 'owner' && params.actorRole !== 'admin') {
+    throw new Error('Only the Super Admin can edit customer and dealer profiles.');
+  }
+  const path = `users/${params.client.uid}`;
+  const openingJpy = Math.max(0, Math.round(Number(params.updates.openingBalanceJpy) || 0));
+  const advanceUsd =
+    params.updates.jpyRate > 0 ? Math.round(openingJpy / params.updates.jpyRate) : 0;
+
+  try {
+    await updateDoc(doc(db, 'users', params.client.uid), {
+      displayName: params.updates.displayName.trim().slice(0, 120),
+      companyName: params.updates.companyName.trim().slice(0, 140),
+      role: params.updates.role,
+      email: params.updates.email.trim().toLowerCase().slice(0, 120),
+      phone: params.updates.phone.trim().slice(0, 48),
+      country: params.updates.country.trim().slice(0, 80),
+      defaultPortId: params.updates.defaultPortId.trim().slice(0, 64),
+      assignedRepUid: params.updates.assignedRepUid.trim().slice(0, 128),
+      assignedRepName: params.updates.assignedRepName.trim().slice(0, 100),
+      assignedRepEmail: params.updates.assignedRepEmail.trim().toLowerCase().slice(0, 120),
+      verified: params.updates.verified,
+      kycStatus: params.updates.verified ? 'approved' : 'pending',
+      openingBalanceJpy: openingJpy,
+      advanceCreditUsd: advanceUsd,
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_client_edited_super_admin',
+      targetType: 'user',
+      targetId: params.client.uid,
+      summary: `${params.actorName} updated client profile "${params.updates.companyName || params.updates.displayName}".`,
+      after: {
+        displayName: params.updates.displayName,
+        role: params.updates.role,
+        verified: params.updates.verified,
+      },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteClientProfile(params: {
+  client: UserProfile;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (params.actorRole !== 'owner' && params.actorRole !== 'admin') {
+    throw new Error('Only the Super Admin can permanently delete customer or dealer accounts.');
+  }
+  if (auth.currentUser && auth.currentUser.uid === params.client.uid) {
+    throw new Error('You cannot delete your own active Super Admin account.');
+  }
+  const path = `users/${params.client.uid}`;
+  try {
+    await deleteDoc(doc(db, 'users', params.client.uid));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_client_deleted_permanently',
+      targetType: 'user',
+      targetId: params.client.uid,
+      summary: `${params.actorName} permanently deleted client "${params.client.companyName || params.client.displayName}" (${params.client.email}).`,
+      before: { displayName: params.client.displayName, email: params.client.email },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function updateKycSubmissionDetails(params: {
+  kyc: KycSubmission;
+  updates: {
+    customerName: string;
+    companyName: string;
+    docCategory: string;
+    status: 'pending' | 'under_review' | 'approved' | 'rejected';
+    reviewNote: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (params.actorRole !== 'owner' && params.actorRole !== 'admin') {
+    throw new Error('Only the Super Admin can edit KYC verification records.');
+  }
+  const path = `kycDocuments/${params.kyc.id}`;
+  try {
+    await updateDoc(doc(db, 'kycDocuments', params.kyc.id), {
+      customerName: params.updates.customerName.trim().slice(0, 120),
+      companyName: params.updates.companyName.trim().slice(0, 140),
+      docCategory: params.updates.docCategory.trim().slice(0, 80),
+      status: params.updates.status,
+      reviewNote: params.updates.reviewNote.trim().slice(0, 500),
+      reviewerNote: params.updates.reviewNote.trim().slice(0, 500),
+      reviewedByName: params.actorName,
+      updatedAt: serverTimestamp(),
+    });
+    if (params.kyc.customerId) {
+      await setDoc(
+        doc(db, 'users', params.kyc.customerId),
+        {
+          verified: params.updates.status === 'approved',
+          kycStatus: params.updates.status,
+          kycNote: params.updates.reviewNote.trim().slice(0, 500),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_kyc_edited_super_admin',
+      targetType: 'kycDocument',
+      targetId: params.kyc.id,
+      summary: `${params.actorName} updated KYC record for ${params.updates.customerName} (${params.updates.status}).`,
+      after: { status: params.updates.status },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteKycSubmission(params: {
+  kyc: KycSubmission;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (params.actorRole !== 'owner' && params.actorRole !== 'admin') {
+    throw new Error('Only the Super Admin can permanently delete KYC submissions.');
+  }
+  const path = `kycDocuments/${params.kyc.id}`;
+  try {
+    await deleteDoc(doc(db, 'kycDocuments', params.kyc.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'crm_kyc_deleted_permanently',
+      targetType: 'kycDocument',
+      targetId: params.kyc.id,
+      summary: `${params.actorName} permanently deleted KYC submission for ${params.kyc.customerName}.`,
+      before: { customerName: params.kyc.customerName, status: params.kyc.status },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// =============================================================================
+// Global Super Admin Edit & Permanent Delete Operations (All Modules)
+// =============================================================================
+
+export async function permanentlyDeleteVehicle(params: {
+  vehicle: Vehicle;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete inventory vehicles.');
+  }
+  const path = `vehicles/${params.vehicle.id}`;
+  try {
+    await deleteDoc(doc(db, 'vehicles', params.vehicle.id));
+    try {
+      await deleteDoc(doc(db, 'vehicleInternal', params.vehicle.id));
+    } catch {
+      // Optional internal cost document may not exist
+    }
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'inventory_vehicle_deleted_permanently',
+      targetType: 'vehicle',
+      targetId: params.vehicle.id,
+      summary: `${params.actorName} permanently deleted vehicle ${params.vehicle.stockCode} (${params.vehicle.year} ${params.vehicle.make} ${params.vehicle.model}).`,
+      before: { stockCode: params.vehicle.stockCode, chassisCode: params.vehicle.chassisCode },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function updateSourcingRequestDetails(params: {
+  request: SourcingRequest;
+  updates: {
+    customerName: string;
+    customerCompany: string;
+    make: string;
+    model: string;
+    yearMin: number;
+    yearMax: number;
+    mileageMaxKm: number;
+    gradePref: string;
+    maxBudgetUsd: number;
+    destinationCountry: string;
+    destinationPortId: string;
+    status: SourcingRequest['status'];
+    notes: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can edit auction sourcing requests.');
+  }
+  const path = `sourcingRequests/${params.request.id}`;
+  try {
+    await updateDoc(doc(db, 'sourcingRequests', params.request.id), {
+      customerName: params.updates.customerName.trim().slice(0, 120),
+      customerCompany: params.updates.customerCompany.trim().slice(0, 140),
+      make: params.updates.make.trim().slice(0, 60),
+      model: params.updates.model.trim().slice(0, 80),
+      yearMin: Number(params.updates.yearMin) || params.request.yearMin,
+      yearMax: Number(params.updates.yearMax) || params.request.yearMax,
+      mileageMaxKm: Math.max(0, Number(params.updates.mileageMaxKm) || 0),
+      gradePref: params.updates.gradePref.trim().slice(0, 40),
+      maxBudgetUsd: Math.max(0, Number(params.updates.maxBudgetUsd) || 0),
+      destinationCountry: params.updates.destinationCountry.trim().slice(0, 80),
+      destinationPortId: params.updates.destinationPortId.trim().slice(0, 60),
+      status: params.updates.status,
+      notes: params.updates.notes.trim().slice(0, 1000),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sourcing_request_edited_super_admin',
+      targetType: 'sourcingRequest',
+      targetId: params.request.id,
+      summary: `${params.actorName} updated sourcing request ${params.request.requestCode} (${params.updates.make} ${params.updates.model}).`,
+      after: { status: params.updates.status, maxBudgetUsd: params.updates.maxBudgetUsd },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteSourcingRequest(params: {
+  request: SourcingRequest;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete auction sourcing requests.');
+  }
+  const path = `sourcingRequests/${params.request.id}`;
+  try {
+    await deleteDoc(doc(db, 'sourcingRequests', params.request.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sourcing_request_deleted_permanently',
+      targetType: 'sourcingRequest',
+      targetId: params.request.id,
+      summary: `${params.actorName} permanently deleted sourcing request ${params.request.requestCode} (${params.request.make} ${params.request.model}).`,
+      before: { requestCode: params.request.requestCode, customerName: params.request.customerName },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function updateQuotationDetails(params: {
+  quotation: Quotation;
+  updates: {
+    customerName: string;
+    customerCompany: string;
+    vehicleTitle: string;
+    destinationPortName: string;
+    fobVehicleUsd: number;
+    auctionFeeUsd: number;
+    exportDocsUsd: number;
+    jevicInspectionUsd: number;
+    seaFreightUsd: number;
+    marineInsuranceUsd: number;
+    status: Quotation['status'];
+    validUntil: string;
+    notes: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can edit quotations.');
+  }
+  const fob = Math.max(0, Number(params.updates.fobVehicleUsd) || 0);
+  const auction = Math.max(0, Number(params.updates.auctionFeeUsd) || 0);
+  const docs = Math.max(0, Number(params.updates.exportDocsUsd) || 0);
+  const insp = Math.max(0, Number(params.updates.jevicInspectionUsd) || 0);
+  const freight = Math.max(0, Number(params.updates.seaFreightUsd) || 0);
+  const ins = Math.max(0, Number(params.updates.marineInsuranceUsd) || 0);
+  const totalCifUsd = Math.round(fob + auction + docs + insp + freight + ins);
+  const path = `quotations/${params.quotation.id}`;
+  try {
+    await updateDoc(doc(db, 'quotations', params.quotation.id), {
+      customerName: params.updates.customerName.trim().slice(0, 120),
+      customerCompany: params.updates.customerCompany.trim().slice(0, 140),
+      vehicleTitle: params.updates.vehicleTitle.trim().slice(0, 180),
+      destinationPortName: params.updates.destinationPortName.trim().slice(0, 120),
+      fobVehicleUsd: fob,
+      auctionFeeUsd: auction,
+      exportDocsUsd: docs,
+      jevicInspectionUsd: insp,
+      seaFreightUsd: freight,
+      marineInsuranceUsd: ins,
+      totalCifUsd,
+      status: params.updates.status,
+      validUntil: params.updates.validUntil.trim().slice(0, 32),
+      notes: params.updates.notes.trim().slice(0, 1000),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'quotation_edited_super_admin',
+      targetType: 'quotation',
+      targetId: params.quotation.id,
+      summary: `${params.actorName} updated quotation ${params.quotation.quoteNumber} ($${totalCifUsd.toLocaleString()}).`,
+      after: { status: params.updates.status, totalCifUsd },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteQuotation(params: {
+  quotation: Quotation;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete quotations.');
+  }
+  const path = `quotations/${params.quotation.id}`;
+  try {
+    await deleteDoc(doc(db, 'quotations', params.quotation.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'quotation_deleted_permanently',
+      targetType: 'quotation',
+      targetId: params.quotation.id,
+      summary: `${params.actorName} permanently deleted quotation ${params.quotation.quoteNumber} (${params.quotation.customerName}).`,
+      before: { quoteNumber: params.quotation.quoteNumber, totalCifUsd: params.quotation.totalCifUsd },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function permanentlyDeleteSalesTarget(params: {
+  targetId: string;
+  staffName: string;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can delete sales targets.');
+  }
+  const path = `salesTargets/${params.targetId}`;
+  try {
+    await deleteDoc(doc(db, 'salesTargets', params.targetId));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sales_target_deleted_permanently',
+      targetType: 'salesTarget',
+      targetId: params.targetId,
+      summary: `${params.actorName} permanently deleted sales target for ${params.staffName}.`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function permanentlyDeleteContainerShipment(params: {
+  container: ContainerShipment;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete container shipments.');
+  }
+  const path = `containers/${params.container.id}`;
+  try {
+    await deleteDoc(doc(db, 'containers', params.container.id));
+    if (params.container.orderIds?.length) {
+      await Promise.all(
+        params.container.orderIds.map((orderId) =>
+          updateDoc(doc(db, 'orders', orderId), {
+            containerId: '',
+            containerNumber: '',
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined)
+        )
+      );
+    }
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'container_deleted_permanently',
+      targetType: 'container',
+      targetId: params.container.id,
+      summary: `${params.actorName} permanently deleted shipment ${params.container.containerNumber} (${params.container.vesselName}).`,
+      before: { containerNumber: params.container.containerNumber, stage: params.container.stage },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function updateVaultDocumentMetadata(params: {
+  docRecord: ExportDocument;
+  updates: {
+    title: string;
+    docType: ExportDocType;
+    linkType: DocumentLinkType;
+    orderId: string;
+    orderNumber: string;
+    containerId: string;
+    containerNumber: string;
+    customerId: string;
+    clientName: string;
+    chassisCode: string;
+    isCustomerVisible: boolean;
+    notes: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can edit vault document details.');
+  }
+  const path = `documents/${params.docRecord.id}`;
+  try {
+    await updateDoc(doc(db, 'documents', params.docRecord.id), {
+      title: params.updates.title.trim().slice(0, 160),
+      docType: params.updates.docType,
+      linkType: params.updates.linkType,
+      orderId: params.updates.orderId.trim().slice(0, 100),
+      orderNumber: params.updates.orderNumber.trim().slice(0, 60),
+      containerId: params.updates.containerId.trim().slice(0, 100),
+      containerNumber: params.updates.containerNumber.trim().slice(0, 60),
+      customerId: params.updates.customerId.trim().slice(0, 128),
+      clientName: params.updates.clientName.trim().slice(0, 120),
+      chassisCode: params.updates.chassisCode.trim().slice(0, 60),
+      isCustomerVisible: params.updates.isCustomerVisible,
+      notes: params.updates.notes.trim().slice(0, 800),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'document_edited_super_admin',
+      targetType: 'document',
+      targetId: params.docRecord.id,
+      summary: `${params.actorName} updated document "${params.updates.title}" (${params.updates.docType}).`,
+      after: { title: params.updates.title, isCustomerVisible: params.updates.isCustomerVisible },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateFinanceRecordDetails(params: {
+  record: FinanceRecord;
+  updates: {
+    type: FinanceRecordType;
+    referenceCode: string;
+    counterpartyName: string;
+    category: string;
+    amountUsd: number;
+    currency: CurrencyCode;
+    status: FinanceRecordStatus;
+    transactionDate: string;
+    dueDate?: string;
+    notes: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can edit financial ledger entries.');
+  }
+  const path = `financeRecords/${params.record.id}`;
+  try {
+    const cleanAmount = Math.max(0, Number(params.updates.amountUsd) || 0);
+    await updateDoc(doc(db, 'financeRecords', params.record.id), {
+      type: params.updates.type,
+      referenceCode: params.updates.referenceCode.trim().slice(0, 60),
+      counterpartyName: params.updates.counterpartyName.trim().slice(0, 120),
+      category: params.updates.category.trim().slice(0, 80),
+      amountUsd: cleanAmount,
+      currency: params.updates.currency,
+      status: params.updates.status,
+      reconciled: params.updates.status === 'reconciled' || params.updates.status === 'paid',
+      transactionDate: params.updates.transactionDate.trim().slice(0, 32),
+      dueDate: (params.updates.dueDate || '').trim().slice(0, 32),
+      notes: params.updates.notes.trim().slice(0, 800),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'finance_record_edited_super_admin',
+      targetType: 'financeRecord',
+      targetId: params.record.id,
+      summary: `${params.actorName} updated ${params.updates.type} ${params.updates.referenceCode} ($${cleanAmount.toLocaleString()}).`,
+      after: { amountUsd: cleanAmount, status: params.updates.status },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteFinanceRecord(params: {
+  record: FinanceRecord;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete finance ledger records.');
+  }
+  const path = `financeRecords/${params.record.id}`;
+  try {
+    await deleteDoc(doc(db, 'financeRecords', params.record.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'finance_record_deleted_permanently',
+      targetType: 'financeRecord',
+      targetId: params.record.id,
+      summary: `${params.actorName} permanently deleted ${params.record.type} ${params.record.referenceCode} ($${params.record.amountUsd.toLocaleString()}).`,
+      before: { referenceCode: params.record.referenceCode, amountUsd: params.record.amountUsd },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function updateTeamTaskDetails(params: {
+  task: TeamTask;
+  updates: {
+    title: string;
+    description: string;
+    department: string;
+    assignedToUid?: string;
+    assignedToName: string;
+    priority: TeamTask['priority'];
+    status: TeamTask['status'];
+    dueDate: string;
+    linkedCode?: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can edit task details.');
+  }
+  const path = `teamTasks/${params.task.id}`;
+  try {
+    await updateDoc(doc(db, 'teamTasks', params.task.id), {
+      title: params.updates.title.trim().slice(0, 160),
+      description: params.updates.description.trim().slice(0, 1000),
+      department: params.updates.department.trim().slice(0, 60),
+      assignedToUid: (params.updates.assignedToUid || '').trim().slice(0, 128),
+      assignedToName: params.updates.assignedToName.trim().slice(0, 100),
+      priority: params.updates.priority,
+      status: params.updates.status,
+      dueDate: params.updates.dueDate.trim().slice(0, 32),
+      linkedCode: (params.updates.linkedCode || '').trim().slice(0, 60),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'team_task_edited_super_admin',
+      targetType: 'teamTask',
+      targetId: params.task.id,
+      summary: `${params.actorName} updated task "${params.updates.title}" (${params.updates.status}).`,
+      after: { status: params.updates.status, priority: params.updates.priority },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function permanentlyDeleteTeamTask(params: {
+  task: TeamTask;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete tasks.');
+  }
+  const path = `teamTasks/${params.task.id}`;
+  try {
+    await deleteDoc(doc(db, 'teamTasks', params.task.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'team_task_deleted_permanently',
+      targetType: 'teamTask',
+      targetId: params.task.id,
+      summary: `${params.actorName} permanently deleted task "${params.task.title}".`,
+      before: { title: params.task.title, status: params.task.status },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function permanentlyDeleteTestimonial(params: {
+  id: string;
+  authorName: string;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete testimonials.');
+  }
+  const path = `testimonials/${params.id}`;
+  try {
+    await deleteDoc(doc(db, 'testimonials', params.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'cms_testimonial_deleted_permanently',
+      targetType: 'testimonial',
+      targetId: params.id,
+      summary: `${params.actorName} permanently deleted testimonial from ${params.authorName}.`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function permanentlyDeleteSalesPreviousWork(params: {
+  record: SalesPreviousWork;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  if (!isSuperAdminRole(params.actorRole)) {
+    throw new Error('Only the Super Admin can permanently delete sales work records.');
+  }
+  const path = `salesPreviousWork/${params.record.id}`;
+  try {
+    await deleteDoc(doc(db, 'salesPreviousWork', params.record.id));
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sales_previous_work_deleted_permanently',
+      targetType: 'salesPreviousWork',
+      targetId: params.record.id,
+      summary: `${params.actorName} permanently deleted previous sale "${params.record.title}" (${params.record.customerName}).`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

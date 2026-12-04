@@ -1,15 +1,91 @@
-import { PRICE_TIERS } from '../components/SearchFilterBanner';
+import type { ListingType } from '../types/portal';
+
+export interface CatalogFilterState {
+  searchQuery: string;
+  make: string;
+  model: string;
+  priceRange: string;
+  bodyType: string;
+  steering: 'ALL' | 'RHD' | 'LHD';
+  yearMin: string;
+  yearMax: string;
+  listingType: 'ALL' | ListingType;
+  originPort: string;
+  fuel: string;
+  transmission: string;
+  todaysOfferOnly: boolean;
+  physicalStockOnly: boolean;
+  highGradeOnly: boolean;
+  maxMileageKm?: string;
+  drivetrain?: string;
+  engineCcRange?: string;
+  priceJpyRange?: string;
+  priceMin?: string;
+  priceMax?: string;
+  color?: string;
+  auctionDay?: string;
+  uhdPhotosOnly?: boolean;
+}
+
+export const EXPORT_MAKES = [
+  'Toyota',
+  'Nissan',
+  'Honda',
+  'Mazda',
+  'Mitsubishi',
+  'Subaru',
+  'Suzuki',
+  'Isuzu',
+  'Daihatsu',
+  'Hino',
+  'UD Trucks',
+  'Lexus',
+  'Mercedes-Benz',
+  'BMW',
+  'Land Rover',
+  'Volkswagen',
+  'Audi',
+  'Jeep',
+];
+
+export const EXPORT_BODY_TYPES = [
+  'SUV',
+  'Pickup',
+  'Sedan',
+  'Hatchback',
+  'Van',
+  'Mini Van',
+  'Wagon',
+  'Coupe',
+  'Truck',
+  'Bus',
+  'Mini Bus',
+  'Mini Vehicle',
+  'Convertible',
+  'Tractor',
+  'Forklift',
+  'Machinery',
+];
+
+export const PRICE_TIERS: { id: string; label: string; min?: number; max?: number }[] = [
+  { id: 'under_12000', label: 'Under $12,000', max: 12000 },
+  { id: '12000_18000', label: '$12,000 - $18,000', min: 12000, max: 18000 },
+  { id: '18000_25000', label: '$18,000 - $25,000', min: 18000, max: 25000 },
+  { id: '25000_32000', label: '$25,000 - $32,000', min: 25000, max: 32000 },
+  { id: '32000_40000', label: '$32,000 - $40,000', min: 32000, max: 40000 },
+  { id: 'over_40000', label: 'Over $40,000', min: 40000 },
+];
 
 export function normalizeBodyTypeLabel(raw?: string | null): string {
-  const s = (raw || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const s = (raw || '').trim().toLowerCase().replace(/[\s_/-]+/g, '');
   if (!s) return 'Other';
   if (s === 'minivan' || s === 'mpv') return 'Mini Van';
   if (s === 'suv' || s === 'crossover' || s === '4x4' || s === 'offroad') return 'SUV';
-  if (s === 'pickup' || s === 'pickuptruck') return 'Pickup';
+  if (s === 'pickup' || s === 'pickuptruck' || s === 'pickuptrucks') return 'Pickup';
   if (s === 'hatchback' || s === 'kei' || s === 'keicar' || s === 'compact') return 'Hatchback';
   if (s === 'sedan' || s === 'saloon') return 'Sedan';
   if (s === 'wagon' || s === 'stationwagon' || s === 'estate') return 'Wagon';
-  if (s === 'coupe' || s === 'sportscar') return 'Coupe';
+  if (s === 'coupe' || s === 'sportscar' || s === 'coupesports' || s === 'sports') return 'Coupe';
   if (s === 'convertible' || s === 'cabriolet' || s === 'roadster') return 'Convertible';
   if (s === 'van' || s === 'cargo') return 'Van';
   if (s === 'truck' || s === 'lorry') return 'Truck';
@@ -161,4 +237,33 @@ export function matchesEngineCcRange(
   if (rangeId === 'over_3000') return engineCc >= 3000;
   return true;
 }
+
+export function matchesCustomPriceRange(
+  amountInDisplayCurrency: number,
+  priceMinStr?: string,
+  priceMaxStr?: string
+): boolean {
+  const minVal = priceMinStr ? Number(priceMinStr) : 0;
+  const maxVal = priceMaxStr ? Number(priceMaxStr) : 0;
+  if (Number.isFinite(minVal) && minVal > 0 && amountInDisplayCurrency < minVal) return false;
+  if (Number.isFinite(maxVal) && maxVal > 0 && amountInDisplayCurrency > maxVal) return false;
+  return true;
+}
+
+export function matchesExteriorColor(vehicleColor?: string | null, filterColor?: string): boolean {
+  if (!filterColor || filterColor === 'ALL') return true;
+  const v = (vehicleColor || '').trim().toLowerCase();
+  const f = filterColor.trim().toLowerCase();
+  if (!v) return false;
+  if (f === 'white') return v.includes('white') || v.includes('pearl') || v.includes('ivory');
+  if (f === 'black') return v.includes('black') || v.includes('obsidian') || v.includes('charcoal');
+  if (f === 'silver') return v.includes('silver') || v.includes('titanium');
+  if (f === 'gray') return v.includes('gray') || v.includes('grey') || v.includes('gunmetal') || v.includes('graphite');
+  if (f === 'blue') return v.includes('blue') || v.includes('navy') || v.includes('azure');
+  if (f === 'red') return v.includes('red') || v.includes('wine') || v.includes('burgundy') || v.includes('maroon');
+  if (f === 'green') return v.includes('green') || v.includes('olive') || v.includes('khaki');
+  if (f === 'brown') return v.includes('brown') || v.includes('bronze') || v.includes('beige') || v.includes('gold');
+  return v.includes(f);
+}
+
 

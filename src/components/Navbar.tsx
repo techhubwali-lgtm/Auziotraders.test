@@ -8,7 +8,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { buildDynamicCurrencyList } from '../data/currencies';
 import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import { isStaffRole } from '../data/permissions';
@@ -67,6 +67,14 @@ export function Navbar({
   onSignOut,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 16);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const selectedCountry = useMemo(
     () => getWorldCountryByCode(selectedCountryCode),
@@ -162,33 +170,37 @@ export function Navbar({
   ];
 
   return (
-    <header className="sticky top-0 z-50 no-print bg-[#0B1B33] text-white border-b-2 border-[#C8102E] shadow-sm">
-      {/* Compact Utility Bar */}
-      <div className="bg-[#081326] border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="hidden md:flex items-center gap-4 text-slate-300">
+    <header
+      className={`sticky top-0 z-50 no-print bg-[#0B1B33] text-white border-b border-white/10 transition-shadow duration-200 ${
+        scrolled ? 'shadow-lg shadow-[#0B1B33]/25' : ''
+      }`}
+    >
+      {/* Top Utility Bar (Navy-2) */}
+      <div className="bg-[#13284A] border-b border-white/10">
+        <div className="auzio-container py-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+          <div className="hidden md:flex items-center gap-5 text-[#CBD5E1]">
             {contactPhone && (
               <a
                 href={`tel:${contactPhone.replace(/\s+/g, '')}`}
-                className="inline-flex items-center gap-1.5 hover:text-white transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 hover:text-white transition-colors whitespace-nowrap"
               >
-                <Phone className="w-3.5 h-3.5 text-[#C8102E]" />
+                <Phone className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
                 <span className="tabular-nums">{contactPhone}</span>
               </a>
             )}
             {contactEmail && (
               <a
                 href={`mailto:${contactEmail}`}
-                className="inline-flex items-center gap-1.5 hover:text-white transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 hover:text-white transition-colors whitespace-nowrap"
               >
-                <Mail className="w-3.5 h-3.5 text-[#C8102E]" />
+                <Mail className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
                 <span>{contactEmail}</span>
               </a>
             )}
           </div>
 
           {/* Currency, Country & Port Selectors */}
-          <div className="flex items-center gap-1.5 flex-wrap w-full md:w-auto justify-end">
+          <div className="flex items-center gap-2 flex-wrap w-full md:w-auto justify-end">
             <SearchableSelect
               ariaLabel="Select display currency"
               value={currency}
@@ -227,68 +239,71 @@ export function Navbar({
         </div>
       </div>
 
-      {/* Main Navy Navigation Row */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        {/* Uncut Brand Logo */}
+      {/* Main Navy Header Row (shrinks subtly on scroll) */}
+      <div
+        className={`auzio-container flex items-center justify-between gap-4 transition-[height] duration-200 ${
+          scrolled ? 'h-16' : 'h-[72px]'
+        }`}
+      >
+        {/* Crisp 40px High Brand Logo */}
         <button
           type="button"
           onClick={() => onNavigateView('home')}
           aria-label={`${companyName} Home`}
           className="flex items-center gap-3 shrink-0 cursor-pointer focus:outline-none"
         >
-          <span className="h-11 px-2.5 rounded-lg bg-white flex items-center justify-center shrink-0">
+          <span className="h-11 px-2.5 rounded-[10px] bg-white flex items-center justify-center shrink-0">
             <img
               src={logoSrc}
               alt={`${companyName} logo`}
-              className="h-9 w-auto object-contain"
+              className="h-10 w-auto object-contain"
             />
           </span>
           <div className="hidden sm:block text-left leading-tight">
-            <div className="text-sm font-bold tracking-tight text-white">
+            <div className="text-[15px] font-bold tracking-tight text-white">
               {companyName}
             </div>
-            <div className="text-xs text-slate-300">
-              Japan Auto Export
-            </div>
+            <div className="text-[12px] text-[#CBD5E1]">Japan Auto Export</div>
           </div>
         </button>
 
-        {/* Desktop Nav Links */}
+        {/* Centered Desktop Navigation (4 Links: Home, Services, Track, Contact) */}
         <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1">
           {navLinks.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={item.onClick}
-              className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              className={`relative px-4 py-2 rounded-[10px] text-[14px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 item.active
-                  ? 'bg-white/15 text-white font-semibold'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'text-white bg-[#13284A]'
+                  : 'text-[#CBD5E1] hover:text-white hover:bg-white/10'
               }`}
             >
               {item.label}
+              {item.active && (
+                <span className="absolute inset-x-4 -bottom-0.5 h-[2px] rounded-full bg-[#C8102E]" />
+              )}
             </button>
           ))}
         </nav>
 
-        {/* Auth / Portal Actions */}
+        {/* Right Side: Login / Dashboard Ghost Button + Staff Console (Staff Only) */}
         <div className="flex items-center gap-2 shrink-0">
           {isAuthenticated ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onNavigateView(dashboardView)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                  activeView === dashboardView
-                    ? 'bg-[#C8102E] text-white'
-                    : 'bg-white text-[#0B1B33] hover:bg-slate-100'
+                className={`auzio-btn auzio-btn-admin ${
+                  activeView === dashboardView ? 'auzio-btn-primary' : 'auzio-btn-ghost'
                 }`}
               >
-                <LayoutDashboard className="w-3.5 h-3.5" />
+                <LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />
                 <span>
                   {isStaffUser
                     ? 'Staff Console'
-                    : userProfile?.displayName?.split(' ')[0] || 'My Portal'}
+                    : userProfile?.displayName?.split(' ')[0] || 'My Dashboard'}
                 </span>
               </button>
               <button
@@ -296,9 +311,9 @@ export function Navbar({
                 onClick={onSignOut}
                 title="Sign out"
                 aria-label="Sign out"
-                className="p-2 rounded-lg border border-white/20 bg-white/5 text-slate-200 hover:text-white hover:bg-[#C8102E] hover:border-[#C8102E] transition-colors cursor-pointer"
+                className="w-10 h-10 rounded-[10px] border border-white/25 text-[#CBD5E1] hover:text-white hover:bg-[#C8102E] hover:border-[#C8102E] flex items-center justify-center transition-colors cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-4 h-4" strokeWidth={1.75} />
               </button>
             </div>
           ) : (
@@ -306,99 +321,152 @@ export function Navbar({
               <button
                 type="button"
                 onClick={() => onOpenLogin('login')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium text-white hover:bg-white/10 border border-white/20 whitespace-nowrap transition-colors cursor-pointer"
+                className="auzio-btn auzio-btn-admin auzio-btn-ghost"
               >
-                <LogIn className="w-4 h-4" />
+                <LogIn className="w-4 h-4" strokeWidth={1.75} />
                 <span>Login</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenLogin('signup')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold bg-[#C8102E] hover:bg-[#A60D26] text-white whitespace-nowrap transition-colors cursor-pointer"
+                className="hidden sm:inline-flex auzio-btn auzio-btn-admin auzio-btn-primary"
               >
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-4 h-4" strokeWidth={1.75} />
                 <span>Sign Up</span>
               </button>
             </div>
           )}
 
-          {/* Mobile Menu Trigger */}
+          {/* Mobile Hamburger Menu Trigger */}
           <button
             type="button"
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open navigation menu"
             aria-expanded={mobileMenuOpen}
-            className="lg:hidden p-2 rounded-lg border border-white/20 bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+            className="lg:hidden w-10 h-10 rounded-[10px] border border-white/25 bg-[#13284A] text-white hover:bg-white/15 flex items-center justify-center cursor-pointer"
           >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            <Menu className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Full-Height Navy Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-white text-[#111827] border-b border-[#E5E7EB] shadow-lg">
-          <div className="max-w-7xl mx-auto px-4 py-4 space-y-1">
-            {navLinks.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  item.onClick();
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                  item.active
-                    ? 'bg-[#F7F8FA] text-[#C8102E] font-semibold'
-                    : 'text-[#111827] hover:bg-[#F7F8FA]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-
-            {!isAuthenticated && (
-              <div className="pt-3 mt-2 border-t border-[#E5E7EB] grid grid-cols-2 gap-2">
+        <div className="lg:hidden fixed inset-0 z-50 flex justify-end">
+          <div
+            className="fixed inset-0 bg-[#0B1B33]/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="auzio-drawer-in relative w-full max-w-[320px] h-full bg-[#0B1B33] text-white border-l border-white/10 shadow-2xl flex flex-col justify-between p-6 overflow-y-auto">
+            <div className="space-y-6">
+              <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/10">
+                <span className="h-10 px-2 rounded-[10px] bg-white inline-flex items-center justify-center">
+                  <img
+                    src={logoSrc}
+                    alt={`${companyName} logo`}
+                    className="h-8 w-auto object-contain"
+                  />
+                </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    onOpenLogin('login');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="auzio-btn-secondary w-full"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="w-10 h-10 rounded-[10px] border border-white/20 text-[#CBD5E1] hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
                 >
-                  Login
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenLogin('signup');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="auzio-btn-primary w-full"
-                >
-                  Sign Up
+                  <X className="w-5 h-5" strokeWidth={1.75} />
                 </button>
               </div>
-            )}
+
+              <nav className="space-y-1.5" aria-label="Mobile navigation">
+                {navLinks.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      item.onClick();
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full text-left px-4 py-3 rounded-[10px] text-[16px] font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                      item.active
+                        ? 'bg-[#13284A] text-white border-l-[3px] border-[#C8102E]'
+                        : 'text-[#CBD5E1] hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </nav>
+
+              {!isAuthenticated ? (
+                <div className="pt-4 border-t border-white/10 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenLogin('login');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="auzio-btn auzio-btn-ghost w-full"
+                  >
+                    <LogIn className="w-4 h-4" strokeWidth={1.75} />
+                    <span>Login</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenLogin('signup');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="auzio-btn auzio-btn-primary w-full"
+                  >
+                    <UserPlus className="w-4 h-4" strokeWidth={1.75} />
+                    <span>Sign Up</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="pt-4 border-t border-white/10 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigateView(dashboardView);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="auzio-btn auzio-btn-primary w-full"
+                  >
+                    <LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />
+                    <span>{isStaffUser ? 'Staff Console' : 'My Dashboard'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSignOut();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="auzio-btn auzio-btn-ghost w-full"
+                  >
+                    <LogOut className="w-4 h-4" strokeWidth={1.75} />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {(contactPhone || contactEmail) && (
-              <div className="pt-3 mt-3 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280] px-1">
+              <div className="pt-6 mt-6 border-t border-white/10 space-y-2.5 text-[13px] text-[#CBD5E1]">
                 {contactPhone && (
                   <a
                     href={`tel:${contactPhone.replace(/\s+/g, '')}`}
-                    className="inline-flex items-center gap-1.5 hover:text-[#C8102E]"
+                    className="flex items-center gap-2.5 hover:text-white"
                   >
-                    <Phone className="w-3.5 h-3.5 text-[#C8102E]" />
+                    <Phone className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
                     <span className="tabular-nums">{contactPhone}</span>
                   </a>
                 )}
                 {contactEmail && (
                   <a
                     href={`mailto:${contactEmail}`}
-                    className="inline-flex items-center gap-1.5 hover:text-[#C8102E]"
+                    className="flex items-center gap-2.5 hover:text-white"
                   >
-                    <Mail className="w-3.5 h-3.5 text-[#C8102E]" />
+                    <Mail className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
                     <span>{contactEmail}</span>
                   </a>
                 )}

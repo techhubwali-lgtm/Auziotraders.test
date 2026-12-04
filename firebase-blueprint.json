@@ -33,15 +33,17 @@
     },
     "ContainerShipment": {
       "title": "ContainerShipment",
-      "description": "Container-based shipping unit linking multiple orders/vehicles to a vessel and B/L",
+      "description": "Container or Ro-Ro shipping unit linking multiple orders/vehicles to a vessel and B/L",
       "type": "object",
       "properties": {
-        "containerNumber": { "type": "string" },
-        "sealNumber": { "type": "string" },
-        "vesselName": { "type": "string" },
-        "dischargePort": { "type": "string" },
-        "blNumber": { "type": "string" },
-        "stage": { "type": "string" },
+        "containerNumber": { "type": "string", "maxLength": 32 },
+        "shipmentType": { "type": "string", "enum": ["roro", "container_20ft", "container_40ft"] },
+        "sealNumber": { "type": "string", "maxLength": 32 },
+        "vesselName": { "type": "string", "maxLength": 100 },
+        "loadingPort": { "type": "string", "maxLength": 60 },
+        "dischargePort": { "type": "string", "maxLength": 60 },
+        "blNumber": { "type": "string", "maxLength": 48 },
+        "stage": { "type": "string", "enum": ["in_yard", "vessel_booked", "on_water", "arrived_port", "delivered"] },
         "archived": { "type": "boolean" }
       },
       "required": ["containerNumber", "stage"]
@@ -93,6 +95,131 @@
       },
       "required": ["repUid", "repName", "title", "customerName", "completedDate"]
     },
+    "HrEmployee": {
+      "title": "HrEmployee",
+      "description": "Company employee roster record with strict role/department, sequential EMP ID, per-vehicle PKR commission, and HR document statuses",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 24 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "department": { "type": "string", "enum": ["Sales", "Operations & Logistics", "Finance", "Management", "HR"] },
+        "jobTitle": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "on_leave", "inactive"] },
+        "baseSalaryPkr": { "type": "number" },
+        "perVehicleCommissionPkr": { "type": "number" },
+        "cnicDocStatus": { "type": "string", "enum": ["verified", "uploaded", "pending", "missing"] },
+        "offerLetterStatus": { "type": "string", "enum": ["verified", "uploaded", "pending", "missing"] },
+        "contractStatus": { "type": "string", "enum": ["verified", "uploaded", "pending", "missing"] }
+      },
+      "required": ["employeeCode", "fullName", "email", "department", "role", "status"]
+    },
+    "TeamChannelMessage": {
+      "title": "TeamChannelMessage",
+      "description": "Internal staff channel or direct message (read/create by staff, permanent delete restricted to Super Admin)",
+      "type": "object",
+      "properties": {
+        "channel": { "type": "string", "enum": ["general", "sales", "logistics", "operations", "accounts", "management", "direct"] },
+        "dmRecipientUid": { "type": "string", "maxLength": 128 },
+        "dmRecipientName": { "type": "string", "maxLength": 100 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderRole": { "type": "string", "maxLength": 40 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1500 }
+      },
+      "required": ["channel", "senderUid", "senderName", "senderRole", "body"]
+    },
+    "ExportOrder": {
+      "title": "ExportOrder",
+      "description": "Vehicle export order linking buyer, vehicle/chassis, container/vessel, payments, and documents (permanent delete restricted to Super Admin)",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 32 },
+        "trackingCode": { "type": "string", "maxLength": 40 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "vehicleTitle": { "type": "string", "maxLength": 160 },
+        "chassisCode": { "type": "string", "maxLength": 40 },
+        "destinationPortName": { "type": "string", "maxLength": 120 },
+        "shippingMethod": { "type": "string", "enum": ["roro", "container_20ft", "container_40ft"] },
+        "containerNumber": { "type": "string", "maxLength": 32 },
+        "vesselName": { "type": "string", "maxLength": 100 },
+        "totalCifUsd": { "type": "number" },
+        "paidUsd": { "type": "number" },
+        "balanceUsd": { "type": "number" },
+        "dealDate": { "type": "string", "maxLength": 24 },
+        "milestone": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["orderNumber", "trackingCode", "customerName", "vehicleTitle", "totalCifUsd", "milestone"]
+    },
+    "ClientProfile": {
+      "title": "ClientProfile",
+      "description": "Manually onboarded or registered customer/dealer account profile stored in users collection",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["customer", "dealer"] },
+        "country": { "type": "string", "maxLength": 80 },
+        "defaultPortId": { "type": "string", "maxLength": 64 },
+        "assignedRepName": { "type": "string", "maxLength": 100 },
+        "verified": { "type": "boolean" },
+        "kycStatus": { "type": "string", "enum": ["not_submitted", "pending", "under_review", "approved", "rejected"] },
+        "openingBalanceJpy": { "type": "number" },
+        "advanceCreditUsd": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "role", "verified"]
+    },
+    "ExportDocument": {
+      "title": "ExportDocument",
+      "description": "Documents Vault file record with flexible Order/Container/Client/Company linking, balance-lock release control, and Super Admin permanent delete",
+      "type": "object",
+      "properties": {
+        "linkType": { "type": "string", "enum": ["order", "container", "client", "company"] },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 32 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "containerId": { "type": "string", "maxLength": 64 },
+        "containerNumber": { "type": "string", "maxLength": 32 },
+        "chassisCode": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 140 },
+        "docType": { "type": "string", "maxLength": 48 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileSizeBytes": { "type": "number" },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "isCustomerVisible": { "type": "boolean" },
+        "archived": { "type": "boolean" }
+      },
+      "required": ["title", "docType", "fileName", "isCustomerVisible"]
+    },
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "CRM buyer lead or reservation inquiry with follow-up history and Super Admin-only permanent delete",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string", "maxLength": 40 },
+        "type": { "type": "string", "enum": ["inquiry", "reservation"] },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "buyerEmail": { "type": "string", "maxLength": 160 },
+        "buyerPhone": { "type": "string", "maxLength": 40 },
+        "buyerCountry": { "type": "string", "maxLength": 80 },
+        "destinationPortName": { "type": "string", "maxLength": 120 },
+        "vehicleTitle": { "type": "string", "maxLength": 160 },
+        "quotedCifUsd": { "type": "number" },
+        "status": { "type": "string", "maxLength": 40 },
+        "nextFollowUpDate": { "type": "string", "maxLength": 24 },
+        "assignedRepUid": { "type": "string", "maxLength": 128 },
+        "assignedRepName": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["trackingCode", "buyerName", "vehicleTitle", "status"]
+    },
     "AuditLog": {
       "title": "AuditLog",
       "description": "Immutable compliance audit trail storing who, what, before, after, when",
@@ -110,9 +237,14 @@
     }
   },
   "firestore": {
+    "/users/{uid}": { "schema": "ClientProfile", "description": "User, customer, and dealer profiles (delete restricted to Super Admin)" },
+    "/inquiries/{inquiryId}": { "schema": "Inquiry", "description": "CRM buyer leads and inquiries (delete restricted to Super Admin)" },
     "/vehicles/{vehicleId}": { "schema": "Vehicle", "description": "Public vehicle inventory" },
     "/vehicleInternal/{vehicleId}": { "schema": "VehicleInternalCost", "description": "Private vehicle cost & supplier data" },
+    "/orders/{orderId}": { "schema": "ExportOrder", "description": "Vehicle export orders (delete restricted to Super Admin)" },
     "/containers/{containerId}": { "schema": "ContainerShipment", "description": "Container shipping records" },
+    "/documents/{docId}": { "schema": "ExportDocument", "description": "Documents Vault files with flexible linking and Super Admin delete" },
+    "/hrEmployees/{empId}": { "schema": "HrEmployee", "description": "Staff HR roster records (permanent delete restricted to Super Admin)" },
     "/hrPrivate/{employeeId}": { "schema": "HrPrivateRecord", "description": "Private HR CNIC, salary, bank data" },
     "/hrAttendance/{recordId}": { "schema": "HrAttendanceRecord", "description": "Employee daily attendance records" },
     "/payrollRuns/{runId}": { "schema": "HrPayrollRun", "description": "Monthly PKR payroll records" },
@@ -120,6 +252,7 @@
     "/cmsVersions/{versionId}": { "schema": "CmsVersionRecord", "description": "Website CMS draft & publish version history" },
     "/bankingSettings/{docId}": { "schema": "BankingSettings", "description": "Owner-only banking wire configuration" },
     "/salesPreviousWork/{recordId}": { "schema": "SalesPreviousWork", "description": "Sales representative previous work and past deal portfolio records" },
+    "/teamMessages/{msgId}": { "schema": "TeamChannelMessage", "description": "Internal staff channel and direct messages (delete restricted to Super Admin)" },
     "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Immutable append-only audit log" }
   }
 }

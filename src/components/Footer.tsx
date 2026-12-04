@@ -40,8 +40,8 @@ export function Footer({
   const logoSrc = settings.logoUrl || OFFICIAL_LOGO_URL;
 
   return (
-    <footer className="bg-[#0B1B33] text-slate-300 border-t-2 border-[#C8102E] no-print">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+    <footer className="bg-[#0B1B33] text-[#CBD5E1] border-t border-white/10 no-print">
+      <div className="auzio-container py-16">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
           {/* Column 1: Company Info & Uncut Logo */}
           <div className="space-y-4">
@@ -50,7 +50,7 @@ export function Footer({
               onClick={() => onNavigateView('home')}
               className="flex items-center gap-3 text-left cursor-pointer"
             >
-              <span className="h-12 px-2.5 rounded-lg bg-white flex items-center justify-center shrink-0">
+              <span className="h-12 px-2.5 rounded-[10px] bg-white flex items-center justify-center shrink-0">
                 <img
                   src={logoSrc}
                   alt={`${companyName} logo`}
@@ -58,16 +58,16 @@ export function Footer({
                 />
               </span>
               <div>
-                <div className="text-base font-bold text-white">{companyName}</div>
-                <div className="text-xs text-slate-300">Japan Vehicle Export</div>
+                <div className="text-[16px] font-bold text-white">{companyName}</div>
+                <div className="text-[13px] text-[#CBD5E1]">Japan Vehicle Export</div>
               </div>
             </button>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-[13px] text-[#CBD5E1] leading-relaxed">
               Japanese used vehicle sourcing, pre-export inspection coordination, and Ro-Ro &amp;
               container shipping to UK and international ports.
             </p>
             {(settings.companyRegistrationNumber || settings.licenseNumber) && (
-              <div className="text-xs text-slate-400 space-y-0.5">
+              <div className="text-[13px] text-[#CBD5E1]/80 space-y-0.5 tabular-nums">
                 {settings.companyRegistrationNumber && (
                   <div>Company Reg: {settings.companyRegistrationNumber}</div>
                 )}
@@ -81,9 +81,9 @@ export function Footer({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`${companyName} on Facebook`}
-                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-[#C8102E] text-slate-200 hover:text-white flex items-center justify-center transition-colors"
+                  className="w-9 h-9 rounded-[10px] bg-[#13284A] hover:bg-[#C8102E] text-[#CBD5E1] hover:text-white flex items-center justify-center transition-colors"
                 >
-                  <Facebook className="w-4 h-4" />
+                  <Facebook className="w-4 h-4" strokeWidth={1.75} />
                 </a>
               )}
               {landingContent.socialLinks?.instagram && (
@@ -92,9 +92,9 @@ export function Footer({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`${companyName} on Instagram`}
-                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-[#C8102E] text-slate-200 hover:text-white flex items-center justify-center transition-colors"
+                  className="w-9 h-9 rounded-[10px] bg-[#13284A] hover:bg-[#C8102E] text-[#CBD5E1] hover:text-white flex items-center justify-center transition-colors"
                 >
-                  <Instagram className="w-4 h-4" />
+                  <Instagram className="w-4 h-4" strokeWidth={1.75} />
                 </a>
               )}
               {landingContent.socialLinks?.youtube && (
@@ -103,9 +103,9 @@ export function Footer({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`${companyName} on YouTube`}
-                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-[#C8102E] text-slate-200 hover:text-white flex items-center justify-center transition-colors"
+                  className="w-9 h-9 rounded-[10px] bg-[#13284A] hover:bg-[#C8102E] text-[#CBD5E1] hover:text-white flex items-center justify-center transition-colors"
                 >
-                  <Youtube className="w-4 h-4" />
+                  <Youtube className="w-4 h-4" strokeWidth={1.75} />
                 </a>
               )}
               {landingContent.socialLinks?.linkedin && (
@@ -114,9 +114,9 @@ export function Footer({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`${companyName} on LinkedIn`}
-                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-[#C8102E] text-slate-200 hover:text-white flex items-center justify-center transition-colors"
+                  className="w-9 h-9 rounded-[10px] bg-[#13284A] hover:bg-[#C8102E] text-[#CBD5E1] hover:text-white flex items-center justify-center transition-colors"
                 >
-                  <Linkedin className="w-4 h-4" />
+                  <Linkedin className="w-4 h-4" strokeWidth={1.75} />
                 </a>
               )}
             </div>
@@ -124,15 +124,15 @@ export function Footer({
 
           {/* Column 2: Quick Links */}
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+            <h3 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-white mb-4">
               Quick Links
             </h3>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-2.5 text-[13px]">
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigateView('home')}
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
                   Home
                 </button>
@@ -143,7 +143,7 @@ export function Footer({
                   onClick={() =>
                     onNavigateView('home', { sourceMode: 'curated', anchor: 'vehicle-catalog' })
                   }
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
                   Available Stock
                 </button>
@@ -157,7 +157,7 @@ export function Footer({
                       anchor: 'vehicle-catalog',
                     })
                   }
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
                   Live Japanese Auctions
                 </button>
@@ -171,7 +171,7 @@ export function Footer({
                       anchor: 'vehicle-catalog',
                     })
                   }
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
                   Goo-net &amp; CarSensor
                 </button>
@@ -185,7 +185,7 @@ export function Footer({
                       anchor: 'vehicle-catalog',
                     })
                   }
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
                   JP Direct Dealers
                 </button>
@@ -194,18 +194,18 @@ export function Footer({
                 <button
                   type="button"
                   onClick={() => onNavigateView('how_to_buy')}
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
-                  How It Works
+                  Services
                 </button>
               </li>
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigateView('track')}
-                  className="text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                 >
-                  Track Order &amp; Vessel
+                  Track Order
                 </button>
               </li>
             </ul>
@@ -213,16 +213,16 @@ export function Footer({
 
           {/* Column 3: Services */}
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+            <h3 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-white mb-4">
               Export Services
             </h3>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-2.5 text-[13px]">
               {(landingContent.services || []).slice(0, 6).map((svc) => (
                 <li key={svc.id}>
                   <button
                     type="button"
                     onClick={() => onNavigateView('how_to_buy', { anchor: 'services' })}
-                    className="text-slate-300 hover:text-white transition-colors cursor-pointer text-left"
+                    className="text-[#CBD5E1] hover:text-white transition-colors cursor-pointer text-left"
                   >
                     {svc.title}
                   </button>
@@ -231,16 +231,16 @@ export function Footer({
             </ul>
           </div>
 
-          {/* Column 4: Single-Source Contact Details (never fabricated) */}
+          {/* Column 4: Single-Source Contact Details */}
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
+            <h3 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-white mb-4">
               Contact Us
             </h3>
             {address || phone || sanitizedWa || email ? (
-              <ul className="space-y-3 text-xs text-slate-300">
+              <ul className="space-y-3 text-[13px] text-[#CBD5E1]">
                 {address && (
                   <li className="flex items-start gap-2.5">
-                    <MapPin className="w-4 h-4 text-[#C8102E] shrink-0 mt-0.5" />
+                    <MapPin className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" strokeWidth={1.75} />
                     <span className="leading-relaxed">{address}</span>
                   </li>
                 )}
@@ -250,7 +250,7 @@ export function Footer({
                       href={`tel:${phone.replace(/\s+/g, '')}`}
                       className="flex items-center gap-2.5 hover:text-white transition-colors"
                     >
-                      <Phone className="w-4 h-4 text-[#C8102E] shrink-0" />
+                      <Phone className="w-5 h-5 text-[#C8102E] shrink-0" strokeWidth={1.75} />
                       <span className="tabular-nums">{phone}</span>
                     </a>
                   </li>
@@ -263,8 +263,8 @@ export function Footer({
                       rel="noopener noreferrer"
                       className="flex items-center gap-2.5 hover:text-white transition-colors"
                     >
-                      <MessageCircle className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      <span>WhatsApp: {whatsapp}</span>
+                      <MessageCircle className="w-5 h-5 text-[#16A34A] shrink-0" strokeWidth={1.75} />
+                      <span className="tabular-nums">WhatsApp: {whatsapp}</span>
                     </a>
                   </li>
                 )}
@@ -274,14 +274,14 @@ export function Footer({
                       href={`mailto:${email}`}
                       className="flex items-center gap-2.5 hover:text-white transition-colors"
                     >
-                      <Mail className="w-4 h-4 text-[#C8102E] shrink-0" />
+                      <Mail className="w-5 h-5 text-[#C8102E] shrink-0" strokeWidth={1.75} />
                       <span>{email}</span>
                     </a>
                   </li>
                 )}
               </ul>
             ) : (
-              <p className="text-xs text-slate-400">
+              <p className="text-[13px] text-[#CBD5E1]/80">
                 Use the inquiry form on our Contact section to reach our export desk.
               </p>
             )}
@@ -290,12 +290,12 @@ export function Footer({
       </div>
 
       {/* Bottom Legal Bar */}
-      <div className="border-t border-white/10 bg-[#081326]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+      <div className="border-t border-white/10 bg-[#13284A]">
+        <div className="auzio-container py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-[#CBD5E1]">
           <div>
             &copy; {year} {legalName}. All rights reserved.
           </div>
-          <div className="flex flex-wrap items-center gap-5">
+          <div className="flex flex-wrap items-center gap-6">
             <button
               type="button"
               onClick={() => onOpenPolicy('privacy')}

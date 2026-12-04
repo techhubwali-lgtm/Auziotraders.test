@@ -30,12 +30,13 @@ import {
   Shield,
   ShieldCheck,
   Ship,
+  Trash2,
   TrendingUp,
   Upload,
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminCmsPanel } from '../components/AdminCmsPanel';
 import { AdminVehicleModal } from '../components/AdminVehicleModal';
 import { StaffAuctionImportPanel } from '../components/StaffAuctionImportPanel';
@@ -54,7 +55,13 @@ import { SalesRepDashboardPanel } from '../components/admin/SalesRepDashboardPan
 import { TasksPanel } from '../components/admin/TasksPanel';
 import { TeamMessagesPanel } from '../components/admin/TeamMessagesPanel';
 import { UsersPermissionsPanel } from '../components/admin/UsersPermissionsPanel';
-import { EmptyState, PaginationBar, StatusBadge } from '../components/ui/DesignSystem';
+import {
+  ConfirmModal,
+  EmptyState,
+  PaginationBar,
+  SlideDrawer,
+  StatusBadge,
+} from '../components/ui/DesignSystem';
 import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import {
   canRunBackups,
@@ -64,6 +71,7 @@ import {
   isManagerPlusRole,
   isOwnerRole,
   isStaffRole,
+  isSuperAdminRole,
   ROLE_METADATA,
 } from '../data/permissions';
 import { formatMoney, getPortById, TRADE_MILESTONE_META } from '../data/ports';
@@ -73,6 +81,8 @@ import {
   decideVehicleReservation,
   exportFullOwnerBackupJson,
   generateNextStockCode,
+  permanentlyDeleteSourcingRequest,
+  permanentlyDeleteVehicle,
   requestVehicleReservation,
   subscribeBankingSettings,
   subscribeCmsVersions,
@@ -83,6 +93,7 @@ import {
   subscribePayrollRuns,
   subscribeSalesPreviousWork,
   subscribeVehicleInternalCosts,
+  updateSourcingRequestDetails,
 } from '../services/enterpriseService';
 import {
   calculateUkLandedEstimate,
@@ -423,6 +434,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   } = props;
 
   const isAuthorizedStaff = isStaffRole(role);
+  const isSuperAdmin = isSuperAdminRole(role, staffProfile);
   const can = (
     mod: AdminModuleKey,
     action: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export'
@@ -431,8 +443,57 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   const fxRates = liveFx.ok ? liveFx.rates : settings.exchangeRates;
   const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
 
-  // Shell State
-  const [activeSection, setActiveSection] = useState<ConsoleSection>('dashboard');
+  // Shell State & Universal Navigation History Stack
+  const [activeSection, setActiveSectionState] = useState<ConsoleSection>('dashboard');
+  const sectionHistoryRef = useRef<ConsoleSection[]>([]);
+
+  const setActiveSection = useCallback((next: ConsoleSection) => {
+    setActiveSectionState((prev) => {
+      if (prev === next) return prev;
+      sectionHistoryRef.current = [...sectionHistoryRef.current.slice(-24), prev];
+      try {
+        window.history.pushState({ auzioConsoleSection: next }, '');
+      } catch {
+        // Ignore history push failures in restricted iframe contexts
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = (ev: PopStateEvent) => {
+      const target = (ev.state as { auzioConsoleSection?: ConsoleSection } | null)
+        ?.auzioConsoleSection;
+      if (target) {
+        setActiveSectionState(target);
+      } else if (sectionHistoryRef.current.length > 0) {
+        const previous = sectionHistoryRef.current.pop();
+        if (previous) setActiveSectionState(previous);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleBackNavigation = useCallback(() => {
+    if (sectionHistoryRef.current.length > 0) {
+      const previous = sectionHistoryRef.current.pop();
+      if (previous && previous !== activeSection) {
+        setActiveSectionState(previous);
+        return;
+      }
+    }
+    if (activeSection !== 'dashboard') {
+      setActiveSectionState('dashboard');
+      return;
+    }
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      onExitConsole();
+    }
+  }, [activeSection, onExitConsole]);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [universalSearch, setUniversalSearch] = useState('');
@@ -441,6 +502,27 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [systemHealth, setSystemHealth] = useState<SystemHealthResponse | null>(null);
+
+  // Super Admin Permanent Delete & Edit states for Inventory & Auctions
+  const [deletingVehicle, setDeletingVehicle] = useState<Vehicle | null>(null);
+  const [deletingSourcingReq, setDeletingSourcingReq] = useState<SourcingRequest | null>(null);
+  const [editingSourcingReq, setEditingSourcingReq] = useState<SourcingRequest | null>(null);
+  const [srEditForm, setSrEditForm] = useState({
+    customerName: '',
+    customerCompany: '',
+    make: '',
+    model: '',
+    yearMin: 2020,
+    yearMax: 2024,
+    mileageMaxKm: 60000,
+    gradePref: '4.5',
+    maxBudgetUsd: 18000,
+    destinationCountry: 'United Kingdom',
+    destinationPortId: 'southampton-uk',
+    status: 'new' as SourcingRequest['status'],
+    notes: '',
+  });
+  const [savingSourcingEdit, setSavingSourcingEdit] = useState(false);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(`auzio_read_notif_${staffProfile?.uid || 'staff'}`);
@@ -623,8 +705,22 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       {
         group: 'Operations',
         items: [
-          { id: 'orders', label: 'Orders', icon: Package, moduleKey: 'orders' },
-          { id: 'logistics', label: 'Logistics', icon: Ship, moduleKey: 'logistics' },
+          {
+            id: 'orders',
+            label: 'Orders',
+            icon: Package,
+            moduleKey: 'orders',
+            badge:
+              orders.filter((o) => !o.archived && o.milestone !== 'completed').length || undefined,
+          },
+          {
+            id: 'logistics',
+            label: 'Logistics',
+            icon: Ship,
+            moduleKey: 'logistics',
+            badge:
+              containers.filter((c) => !c.archived && c.stage !== 'delivered').length || undefined,
+          },
           { id: 'documents', label: 'Documents', icon: FileText, moduleKey: 'documents' },
         ],
       },
@@ -684,7 +780,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         }),
       }))
       .filter((g) => g.items.length > 0);
-  }, [role, staffProfile, inquiries, sourcingRequests, hrLeaveRequests, teamTasks]);
+  }, [role, staffProfile, inquiries, sourcingRequests, orders, containers, hrLeaveRequests, teamTasks]);
 
   const flatNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
 
@@ -1224,32 +1320,39 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   }
 
   const activeNavMeta = flatNavItems.find((n) => n.id === activeSection) || flatNavItems[0];
+  const activeNavGroup = navGroups.find((g) => g.items.some((i) => i.id === activeSection));
   const roleLabel = role !== 'visitor' ? ROLE_METADATA[role]?.label || role : 'Staff';
   const healthOverall = systemHealth?.overall || (props.isLiveFirestoreMode && liveFx.ok ? 'online' : 'degraded');
+  const staffInitials = (staffProfile?.displayName || 'Team Member')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('') || 'AT';
 
   return (
-    <div className="min-h-screen flex bg-[#F7F8FA] text-[#111827]">
+    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
       {mobileSidebarOpen && (
         <div
           onClick={() => setMobileSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-[#0B1B33]/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-[#0F172A]/60 backdrop-blur-xs lg:hidden"
         />
       )}
 
-      {/* Navy #0B1B33 Grouped Vertical Sidebar */}
+      {/* Deep Navy #0F172A Collapsible Sidebar (260px expanded / 72px collapsed) */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-[#0B1B33] text-slate-200 border-r border-white/10 transition-all duration-200 shrink-0 ${
-          sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'
-        } w-64 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-[#0F172A] text-[#CBD5E1] border-r border-slate-800 transition-all duration-200 shrink-0 ${
+          sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-[260px]'
+        } w-[260px] ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
-        {/* Uncut Brand Header */}
+        {/* Crisp Logo Header */}
         <div className="h-16 px-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="bg-white rounded-lg px-2 py-1 flex items-center justify-center shrink-0">
+            <div className="bg-white rounded-lg px-2 py-1 flex items-center justify-center shrink-0 shadow-xs">
               <img
                 src={settings.logoUrl || OFFICIAL_LOGO_URL}
                 alt={settings.companyName || 'Auzio Traders'}
-                className={`${sidebarCollapsed ? 'h-7 w-8' : 'h-8 w-auto max-w-[120px]'} object-contain`}
+                className={`${sidebarCollapsed ? 'h-7 w-7' : 'h-8 w-auto max-w-[116px]'} object-contain`}
               />
             </div>
             {!sidebarCollapsed && (
@@ -1257,34 +1360,38 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 <div className="text-[13px] font-bold text-white truncate">
                   {settings.companyName || 'Auzio Traders'}
                 </div>
-                <div className="text-[11px] text-slate-400 truncate">Operations Console</div>
+                <div className="text-[12px] text-[#CBD5E1]/75 truncate">Admin Console</div>
               </div>
             )}
           </div>
           <button
             type="button"
             onClick={() => setMobileSidebarOpen(false)}
-            className="lg:hidden p-1.5 text-slate-400 hover:text-white cursor-pointer"
+            className="lg:hidden p-1.5 text-[#CBD5E1] hover:text-white cursor-pointer"
             aria-label="Close menu"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
-            className="hidden lg:flex p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="hidden lg:flex p-1.5 rounded-lg text-[#CBD5E1] hover:text-white hover:bg-[#13284A] cursor-pointer"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            {sidebarCollapsed ? (
+              <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
+            ) : (
+              <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />
+            )}
           </button>
         </div>
 
-        {/* Grouped Navigation */}
+        {/* Grouped Navigation (40px rows, 3px red active bar + #13284A bg) */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
           {navGroups.map((grp) => (
             <div key={grp.group} className="space-y-1">
               {!sidebarCollapsed && (
-                <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="px-3 pb-1 text-[13px] font-semibold uppercase tracking-[0.06em] text-[#CBD5E1]/65">
                   {grp.group}
                 </div>
               )}
@@ -1300,22 +1407,21 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       setActiveSection(item.id);
                       setMobileSidebarOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[14px] font-medium transition-colors cursor-pointer ${
+                    className={`w-full h-10 flex items-center justify-between gap-2.5 px-3 rounded-lg text-[14px] transition-colors cursor-pointer border-l-[3px] ${
                       isActive
-                        ? 'bg-[#C8102E] text-white font-semibold'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        ? 'border-[#DC2626] bg-[#1E293B] text-white font-semibold'
+                        : 'border-transparent text-[#CBD5E1] hover:bg-white/5 hover:text-white font-medium'
                     }`}
                   >
                     <span className="flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <Icon
+                        className={`w-5 h-5 shrink-0 ${isActive ? 'text-white' : 'text-[#94A3B8]'}`}
+                        strokeWidth={1.75}
+                      />
                       {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
                     {!sidebarCollapsed && item.badge ? (
-                      <span
-                        className={`px-1.5 py-0.5 text-[11px] font-semibold rounded tabular-nums ${
-                          isActive ? 'bg-[#0B1B33]/70 text-white' : 'bg-[#C8102E]/25 text-red-200'
-                        }`}
-                      >
+                      <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-[#DC2626] text-white tabular-nums">
                         {item.badge}
                       </span>
                     ) : null}
@@ -1326,24 +1432,29 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           ))}
         </nav>
 
-        {/* Sidebar Footer */}
+        {/* Bottom User Card (Initials Circle, Name, Muted Role) */}
         <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
-          {!sidebarCollapsed && (
-            <div className="px-2.5 py-2 rounded-lg bg-white/5 border border-white/10">
-              <div className="text-[12px] font-semibold text-white truncate">
-                {staffProfile?.displayName || 'Team Member'}
+          <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#13284A] border border-white/10 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+            <span className="w-8 h-8 rounded-full bg-[#C8102E] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+              {staffInitials}
+            </span>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-white truncate">
+                  {staffProfile?.displayName || 'Team Member'}
+                </div>
+                <div className="text-[12px] text-[#CBD5E1]/75 truncate">{roleLabel}</div>
               </div>
-              <div className="text-[11px] text-slate-300 truncate">{roleLabel}</div>
-            </div>
-          )}
+            )}
+          </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onExitConsole}
               title="Return to Public Website"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-[12px] font-semibold text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-2.5 text-[12px] font-semibold text-[#CBD5E1] hover:text-white bg-white/5 hover:bg-[#13284A] border border-white/10 rounded-lg cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <ArrowLeft className="w-4 h-4 shrink-0" strokeWidth={1.75} />
               {!sidebarCollapsed && <span>Website</span>}
             </button>
             <button
@@ -1351,9 +1462,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               onClick={onSignOut}
               title="Sign Out"
               aria-label="Sign Out"
-              className="p-2 text-slate-300 hover:text-white bg-white/10 hover:bg-[#C8102E] rounded-lg cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center text-[#CBD5E1] hover:text-white bg-white/5 hover:bg-[#C8102E] border border-white/10 rounded-lg cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -1361,19 +1472,39 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* 64px White Top Bar (Strictly Light Theme) */}
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E2E8F0] px-4 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
               aria-label="Open navigation"
-              className="lg:hidden p-2 rounded-lg border border-[#E5E7EB] text-[#111827] cursor-pointer"
+              className="lg:hidden p-2 rounded-lg border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer shrink-0"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-5 h-5" strokeWidth={1.75} />
             </button>
-            <div className="min-w-0">
-              <h1 className="text-[18px] font-bold text-[#111827] leading-tight truncate">
+            <button
+              type="button"
+              onClick={handleBackNavigation}
+              title="Go back to previous view"
+              aria-label="Go back"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#CBD5E1] text-[12px] font-semibold text-[#0F172A] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2} />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+            <div className="min-w-0 flex items-center gap-2 text-[14px] truncate">
+              {activeNavGroup && (
+                <>
+                  <span className="text-[#64748B] font-medium hidden sm:inline">
+                    {activeNavGroup.group}
+                  </span>
+                  <span className="text-[#CBD5E1] hidden sm:inline" aria-hidden="true">
+                    /
+                  </span>
+                </>
+              )}
+              <h1 className="text-[16px] sm:text-[18px] font-semibold text-[#0F172A] leading-tight truncate">
                 {role === 'sales' && activeSection === 'dashboard'
                   ? 'Sales Representative Dashboard'
                   : activeNavMeta?.label || 'Dashboard'}
@@ -1381,9 +1512,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             </div>
           </div>
 
-          {/* Universal Search */}
-          <div className="relative flex-1 max-w-md hidden md:block">
-            <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          {/* Center: Global Search (max-width 480px) */}
+          <div className="relative flex-1 max-w-[480px] hidden md:block">
+            <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
             <input
               type="text"
               value={universalSearch}
@@ -1395,12 +1526,12 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   ? 'Search my customers, sales, stock codes...'
                   : 'Search orders, stock codes, leads, invoices...'
               }
-              className="auzio-input w-full !pl-10 !bg-[#F7F8FA]"
+              className="auzio-input h-10 w-full pl-10 bg-[#F7F8FA]"
             />
             {searchFocused && universalSearch.trim().length >= 2 && (
               <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-[#E5E7EB] rounded-xl shadow-xl overflow-hidden z-50">
                 {universalResults.length === 0 ? (
-                  <div className="p-4 text-[12px] text-[#6B7280] text-center">
+                  <div className="p-4 text-[13px] text-[#6B7280] text-center">
                     No matching records for &ldquo;{universalSearch}&rdquo;
                   </div>
                 ) : (
@@ -1423,7 +1554,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           </div>
                           <div className="text-[12px] text-[#6B7280] truncate">{res.subtitle}</div>
                         </div>
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-[#F7F8FA] text-[#6B7280] shrink-0">
+                        <span className="auzio-badge bg-[#F7F8FA] text-[#6B7280] border border-[#E5E7EB] shrink-0">
                           {res.category}
                         </span>
                       </button>
@@ -1434,37 +1565,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             )}
           </div>
 
-          {/* Right Controls: Real Health Badge (Admin/Manager), Quick Action, Notifications, Profile */}
-          <div className="flex items-center gap-2 shrink-0">
-            {role !== 'sales' && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (can('api_integrations', 'view') || can('settings', 'view')) {
-                    setActiveSection('integrations');
-                  }
-                }}
-                className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-[12px] font-semibold text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    healthOverall === 'online'
-                      ? 'bg-[#16A34A]'
-                      : healthOverall === 'degraded'
-                        ? 'bg-[#D97706]'
-                        : 'bg-[#DC2626]'
-                  }`}
-                />
-                <span>
-                  {healthOverall === 'online'
-                    ? 'All Systems Online'
-                    : healthOverall === 'degraded'
-                      ? 'System Degraded'
-                      : 'Service Issue'}
-                </span>
-              </button>
-            )}
-
+          {/* Right Controls: Quick Action (Primary Red), Notifications, Subtle System Status, User Avatar */}
+          <div className="flex items-center gap-2.5 shrink-0">
             {/* Quick Action */}
             <div className="relative">
               <button
@@ -1474,9 +1576,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setNotificationsOpen(false);
                   setProfileMenuOpen(false);
                 }}
-                className="auzio-btn-primary !h-9 !px-3 !text-[12px]"
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-[10px] bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4" strokeWidth={2} />
                 <span className="hidden sm:inline">Quick Action</span>
               </button>
               {quickMenuOpen && (
@@ -1515,9 +1617,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setQuickMenuOpen(false);
                 }}
                 aria-label="Notifications"
-                className="relative p-2 rounded-lg border border-[#E5E7EB] text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
+                className="relative w-10 h-10 inline-flex items-center justify-center rounded-[10px] border border-[#E5E7EB] text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="w-5 h-5" strokeWidth={1.75} />
                 {unreadNotifications.length > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#C8102E] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {unreadNotifications.length}
@@ -1528,7 +1630,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               {notificationsOpen && (
                 <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden">
                   <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-bold uppercase tracking-wider text-[#111827]">
+                    <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#111827]">
                       Notifications ({unreadNotifications.length})
                     </span>
                     {unreadNotifications.length > 0 && (
@@ -1546,7 +1648,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                     )}
                   </div>
                   {notifications.length === 0 ? (
-                    <div className="p-5 text-[12px] text-[#6B7280] text-center">
+                    <div className="p-5 text-[13px] text-[#6B7280] text-center">
                       No pending operational alerts.
                     </div>
                   ) : (
@@ -1565,10 +1667,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               setNotificationsOpen(false);
                             }}
                             className={`w-full text-left px-4 py-3 hover:bg-[#F7F8FA] cursor-pointer ${
-                              isRead ? 'opacity-60' : 'bg-red-50/40'
+                              isRead ? 'opacity-60' : 'bg-[#FEF2F2]/60'
                             }`}
                           >
-                            <div className="text-[11px] font-bold uppercase text-[#C8102E]">
+                            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#C8102E]">
                               {n.category}
                             </div>
                             <div className="text-[13px] font-semibold text-[#111827] mt-0.5">
@@ -1584,7 +1686,37 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               )}
             </div>
 
-            {/* Profile Dropdown */}
+            {/* Subtle System Status (Dot + Text) */}
+            {role !== 'sales' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (can('api_integrations', 'view') || can('settings', 'view')) {
+                    setActiveSection('integrations');
+                  }
+                }}
+                className="hidden xl:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-[10px] text-[13px] font-medium text-[#6B7280] hover:text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    healthOverall === 'online'
+                      ? 'bg-[#16A34A]'
+                      : healthOverall === 'degraded'
+                        ? 'bg-[#D97706]'
+                        : 'bg-[#DC2626]'
+                  }`}
+                />
+                <span>
+                  {healthOverall === 'online'
+                    ? 'Online'
+                    : healthOverall === 'degraded'
+                      ? 'Degraded'
+                      : 'Offline'}
+                </span>
+              </button>
+            )}
+
+            {/* User Avatar Menu */}
             <div className="relative">
               <button
                 type="button"
@@ -1593,23 +1725,23 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setNotificationsOpen(false);
                   setQuickMenuOpen(false);
                 }}
-                className="flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-lg border border-[#E5E7EB] hover:bg-[#F7F8FA] cursor-pointer"
+                className="flex items-center gap-2 h-10 pl-2 pr-3 rounded-[10px] border border-[#E5E7EB] hover:bg-[#F7F8FA] cursor-pointer"
               >
-                <span className="w-6 h-6 rounded-md bg-[#0B1B33] text-white text-[12px] font-bold flex items-center justify-center">
-                  {(staffProfile?.displayName || 'A').slice(0, 1).toUpperCase()}
+                <span className="w-7 h-7 rounded-full bg-[#0B1B33] text-white text-[12px] font-semibold flex items-center justify-center">
+                  {staffInitials}
                 </span>
-                <span className="hidden sm:inline text-[12px] font-semibold text-[#111827] max-w-[110px] truncate">
+                <span className="hidden sm:inline text-[13px] font-semibold text-[#111827] max-w-[110px] truncate">
                   {staffProfile?.displayName || 'Staff'}
                 </span>
               </button>
               {profileMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-60 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden text-[12px]">
+                <div className="absolute right-0 top-full mt-2 w-60 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden text-[13px]">
                   <div className="px-4 py-3 border-b border-[#E5E7EB]">
-                    <div className="font-bold text-[#111827] truncate">
+                    <div className="font-semibold text-[#111827] truncate">
                       {staffProfile?.displayName}
                     </div>
-                    <div className="text-[#6B7280] truncate">{staffProfile?.email}</div>
-                    <div className="font-semibold text-[#C8102E] mt-0.5">{roleLabel}</div>
+                    <div className="text-[12px] text-[#6B7280] truncate">{staffProfile?.email}</div>
+                    <div className="text-[12px] font-semibold text-[#C8102E] mt-0.5">{roleLabel}</div>
                   </div>
                   {can('settings', 'view') && (
                     <button
@@ -1639,7 +1771,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       setProfileMenuOpen(false);
                       onSignOut();
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-red-50 text-[#DC2626] font-semibold border-t border-[#E5E7EB] cursor-pointer"
+                    className="w-full text-left px-4 py-2.5 hover:bg-[#FEF2F2] text-[#DC2626] font-semibold border-t border-[#E5E7EB] cursor-pointer"
                   >
                     Sign Out
                   </button>
@@ -1649,8 +1781,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           </div>
         </header>
 
-        {/* Main Workspace */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
+        {/* Main Workspace (Full-width max-w-[1600px], balanced 24px padding, #F8FAFC canvas) */}
+        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
           {/* 1. DASHBOARD */}
           {activeSection === 'dashboard' && role === 'sales' && (
             <SalesRepDashboardPanel
@@ -1696,6 +1828,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               teamTasks={teamTasks}
               salesTargets={salesTargets}
               vessels={vessels}
+              containers={containers}
               documents={documents}
               auditLogs={auditLogs}
               testimonials={testimonials}
@@ -1819,6 +1952,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               orders={orders}
               vehicles={vehicles}
               salesTargets={salesTargets}
+              financeRecords={financeRecords}
+              companySettings={settings}
               canCreate={can('crm', 'create')}
               canEdit={can('crm', 'edit')}
               canDelete={can('crm', 'delete')}
@@ -1948,7 +2083,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       setInvPage(1);
                     }}
                     placeholder="Search stock code, make, model, chassis..."
-                    className="auzio-input w-full !pl-10"
+                    className="auzio-input w-full pl-10"
                   />
                 </div>
                 <select
@@ -2118,7 +2253,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                         });
                                         onNotify(`Reservation request submitted for ${v.stockCode}.`);
                                       }}
-                                      className="auzio-btn-secondary !h-7 !px-2.5 !text-[11px]"
+                                      className="auzio-btn-secondary h-7 px-2.5 text-[11px]"
                                     >
                                       Request Hold
                                     </button>
@@ -2159,7 +2294,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                     </>
                                   )}
 
-                                  {can('inventory', 'edit') && (
+                                  {isSuperAdmin && (
                                     <>
                                       <button
                                         type="button"
@@ -2169,7 +2304,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                           setVehicleModalOpen(true);
                                         }}
                                         title="Edit vehicle"
-                                        className="p-1.5 text-[#6B7280] hover:text-[#111827] hover:bg-slate-100 rounded-md cursor-pointer"
+                                        className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md cursor-pointer"
                                       >
                                         <Edit3 className="w-4 h-4" />
                                       </button>
@@ -2177,9 +2312,17 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                         type="button"
                                         onClick={() => void onArchiveVehicle(v)}
                                         title={v.status === 'archived' ? 'Restore vehicle' : 'Archive vehicle'}
-                                        className="p-1.5 text-[#6B7280] hover:text-[#C8102E] hover:bg-red-50 rounded-md cursor-pointer"
+                                        className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md cursor-pointer"
                                       >
                                         <Archive className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDeletingVehicle(v)}
+                                        title="Delete vehicle permanently"
+                                        className="p-1.5 text-[#DC2626] hover:bg-red-50 rounded-md cursor-pointer"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
                                       </button>
                                     </>
                                   )}
@@ -2379,7 +2522,46 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               Port: {getPortById(req.destinationPortId).name}
                             </div>
                           </div>
-                          <StatusBadge label={req.status.replace('_', ' ')} tone="blue" />
+                          <div className="flex items-center gap-1.5">
+                            <StatusBadge label={req.status.replace('_', ' ')} tone="blue" />
+                            {isSuperAdmin && (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Edit sourcing request"
+                                  onClick={() => {
+                                    setEditingSourcingReq(req);
+                                    setSrEditForm({
+                                      customerName: req.customerName || '',
+                                      customerCompany: req.customerCompany || '',
+                                      make: req.make || '',
+                                      model: req.model || '',
+                                      yearMin: req.yearMin || 2020,
+                                      yearMax: req.yearMax || 2024,
+                                      mileageMaxKm: req.mileageMaxKm || 60000,
+                                      gradePref: req.gradePref || '4.5',
+                                      maxBudgetUsd: req.maxBudgetUsd || 0,
+                                      destinationCountry: req.destinationCountry || 'United Kingdom',
+                                      destinationPortId: req.destinationPortId || 'southampton-uk',
+                                      status: req.status,
+                                      notes: req.notes || '',
+                                    });
+                                  }}
+                                  className="p-1.5 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 cursor-pointer"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete sourcing request permanently"
+                                  onClick={() => setDeletingSourcingReq(req)}
+                                  className="p-1.5 rounded-md text-[#DC2626] hover:bg-red-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
 
                         {req.options.length > 0 && (
@@ -2556,6 +2738,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               users={users}
               financeRecords={financeRecords}
               messages={messages}
+              documents={documents}
+              containers={containers}
               companySettings={settings}
               currency={currency}
               rates={fxRates}
@@ -2572,6 +2756,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             <LogisticsContainerPanel
               containers={containers}
               orders={orders}
+              users={users}
+              financeRecords={financeRecords}
+              companySettings={settings}
               currency={currency}
               rates={fxRates}
               currentUser={staffProfile}
@@ -2586,6 +2773,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             <DocumentVaultPanel
               documents={documents}
               orders={orders}
+              containers={containers}
+              users={users}
               financeRecords={financeRecords}
               currentUser={staffProfile}
               currentRole={role}
@@ -2657,6 +2846,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               orders={orders}
               containers={containers}
               currentUser={staffProfile}
+              currentRole={role}
               onToast={onNotify}
             />
           )}
@@ -2667,6 +2857,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               messages={teamMessages}
               users={users}
               currentUser={staffProfile}
+              currentRole={role}
               onToast={onNotify}
             />
           )}
@@ -2714,11 +2905,14 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               staffInvitations={staffInvitations}
               currentUserUid={staffProfile?.uid}
               currentUserEmail={staffProfile?.email}
+              currentUser={staffProfile}
+              currentRole={role}
               canCreate={can('users', 'create')}
               canEdit={can('users', 'edit')}
               onUpdateUser={onUpdateUserRole}
               onCreateInvitation={onCreateStaffInvitation}
               onRevokeInvitation={onRevokeStaffInvitation}
+              onToast={onNotify}
             />
           )}
 
@@ -2793,6 +2987,215 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           }}
         />
       )}
+
+      {/* Super Admin Permanent Delete Vehicle Confirmation */}
+      <ConfirmModal
+        open={Boolean(deletingVehicle)}
+        title="Delete Vehicle Permanently?"
+        description={
+          deletingVehicle
+            ? `Permanently delete ${deletingVehicle.stockCode} (${deletingVehicle.year} ${deletingVehicle.make} ${deletingVehicle.model}) from Firestore? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Vehicle"
+        danger
+        onCancel={() => setDeletingVehicle(null)}
+        onConfirm={async () => {
+          if (!deletingVehicle) return;
+          try {
+            await permanentlyDeleteVehicle({
+              vehicle: deletingVehicle,
+              actorRole: role,
+              actorName: staffProfile?.displayName || 'Super Admin',
+            });
+            onNotify(`Deleted vehicle ${deletingVehicle.stockCode}.`);
+            setDeletingVehicle(null);
+          } catch (err) {
+            onNotify(err instanceof Error ? err.message : 'Failed to delete vehicle.');
+          }
+        }}
+      />
+
+      {/* Super Admin Permanent Delete Sourcing Request Confirmation */}
+      <ConfirmModal
+        open={Boolean(deletingSourcingReq)}
+        title="Delete Sourcing Request?"
+        description={
+          deletingSourcingReq
+            ? `Permanently delete ${deletingSourcingReq.requestCode} (${deletingSourcingReq.make} ${deletingSourcingReq.model} for ${deletingSourcingReq.customerName})? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Request"
+        danger
+        onCancel={() => setDeletingSourcingReq(null)}
+        onConfirm={async () => {
+          if (!deletingSourcingReq) return;
+          try {
+            await permanentlyDeleteSourcingRequest({
+              request: deletingSourcingReq,
+              actorRole: role,
+              actorName: staffProfile?.displayName || 'Super Admin',
+            });
+            onNotify(`Deleted sourcing request ${deletingSourcingReq.requestCode}.`);
+            setDeletingSourcingReq(null);
+          } catch (err) {
+            onNotify(err instanceof Error ? err.message : 'Failed to delete sourcing request.');
+          }
+        }}
+      />
+
+      {/* Super Admin Edit Sourcing Request Drawer */}
+      <SlideDrawer
+        open={Boolean(editingSourcingReq)}
+        onClose={() => setEditingSourcingReq(null)}
+        title={
+          editingSourcingReq
+            ? `Edit Sourcing Request · ${editingSourcingReq.requestCode}`
+            : 'Edit Sourcing Request'
+        }
+        subtitle="Super Admin full edit access"
+        widthClass="max-w-lg"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingSourcingReq(null)}
+              className="auzio-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={savingSourcingEdit}
+              onClick={async () => {
+                if (!editingSourcingReq) return;
+                setSavingSourcingEdit(true);
+                try {
+                  await updateSourcingRequestDetails({
+                    request: editingSourcingReq,
+                    updates: srEditForm,
+                    actorRole: role,
+                    actorName: staffProfile?.displayName || 'Super Admin',
+                  });
+                  onNotify(`Updated sourcing request ${editingSourcingReq.requestCode}.`);
+                  setEditingSourcingReq(null);
+                } catch (err) {
+                  onNotify(err instanceof Error ? err.message : 'Failed to update request.');
+                } finally {
+                  setSavingSourcingEdit(false);
+                }
+              }}
+              className="auzio-btn-primary"
+            >
+              {savingSourcingEdit ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Customer Name
+              </label>
+              <input
+                type="text"
+                value={srEditForm.customerName}
+                onChange={(e) => setSrEditForm((f) => ({ ...f, customerName: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Company
+              </label>
+              <input
+                type="text"
+                value={srEditForm.customerCompany}
+                onChange={(e) => setSrEditForm((f) => ({ ...f, customerCompany: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Make</label>
+              <input
+                type="text"
+                value={srEditForm.make}
+                onChange={(e) => setSrEditForm((f) => ({ ...f, make: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Model</label>
+              <input
+                type="text"
+                value={srEditForm.model}
+                onChange={(e) => setSrEditForm((f) => ({ ...f, model: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Year Min</label>
+              <input
+                type="number"
+                value={srEditForm.yearMin}
+                onChange={(e) => setSrEditForm((f) => ({ ...f, yearMin: Number(e.target.value) }))}
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Year Max</label>
+              <input
+                type="number"
+                value={srEditForm.yearMax}
+                onChange={(e) => setSrEditForm((f) => ({ ...f, yearMax: Number(e.target.value) }))}
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Max Budget (USD)
+              </label>
+              <input
+                type="number"
+                value={srEditForm.maxBudgetUsd}
+                onChange={(e) =>
+                  setSrEditForm((f) => ({ ...f, maxBudgetUsd: Number(e.target.value) }))
+                }
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Status</label>
+              <select
+                value={srEditForm.status}
+                onChange={(e) =>
+                  setSrEditForm((f) => ({
+                    ...f,
+                    status: e.target.value as SourcingRequest['status'],
+                  }))
+                }
+                className="auzio-input w-full"
+              >
+                <option value="new">New</option>
+                <option value="options_sent">Options Sent</option>
+                <option value="quoted">Quoted</option>
+                <option value="approved">Approved</option>
+                <option value="closed">Closed</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Notes</label>
+            <textarea
+              rows={3}
+              value={srEditForm.notes}
+              onChange={(e) => setSrEditForm((f) => ({ ...f, notes: e.target.value }))}
+              className="auzio-input w-full"
+            />
+          </div>
+        </div>
+      </SlideDrawer>
     </div>
   );
 }

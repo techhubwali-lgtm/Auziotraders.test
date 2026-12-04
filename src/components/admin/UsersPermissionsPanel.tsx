@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Table2,
+  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -27,9 +28,12 @@ import {
   DEFAULT_ROLE_PERMISSIONS,
   DESIGNATION_LABELS,
   getEffectivePermissions,
+  isSuperAdminRole,
   resolveRoleFromDepartment,
   ROLE_METADATA,
 } from '../../data/permissions';
+import { permanentlyDeleteClientProfile } from '../../services/enterpriseService';
+import { ConfirmModal } from '../ui/DesignSystem';
 import type {
   AccountStatus,
   AdminModuleKey,
@@ -39,6 +43,7 @@ import type {
   RolePermissionsMap,
   StaffInvitation,
   UserProfile,
+  UserRole,
 } from '../../types/portal';
 
 interface UsersPermissionsPanelProps {
@@ -46,6 +51,8 @@ interface UsersPermissionsPanelProps {
   staffInvitations: StaffInvitation[];
   currentUserUid?: string;
   currentUserEmail?: string;
+  currentUser?: UserProfile | null;
+  currentRole?: UserRole;
   canCreate: boolean;
   canEdit: boolean;
   onUpdateUser: (
@@ -68,6 +75,7 @@ interface UsersPermissionsPanelProps {
     input: Omit<StaffInvitation, 'id' | 'status' | 'acceptedByUid' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
   onRevokeInvitation: (inviteId: string) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
 const ALL_ROLES = Object.keys(ROLE_METADATA) as PersistedUserRole[];
@@ -214,12 +222,19 @@ export function UsersPermissionsPanel({
   staffInvitations,
   currentUserUid,
   currentUserEmail,
+  currentUser = null,
+  currentRole = 'sales',
   canCreate,
   canEdit,
   onUpdateUser,
   onCreateInvitation,
   onRevokeInvitation,
+  onToast,
 }: UsersPermissionsPanelProps) {
+  const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
+  const canModifyAccounts = isSuperAdmin && canEdit;
+  const [deletingUser, setDeletingUser] = useState<UserProfile | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<'directory' | 'invite' | 'invitations' | 'matrix'>(
     'directory'
   );
@@ -995,7 +1010,7 @@ export function UsersPermissionsPanel({
 
                       <div className="flex flex-wrap items-center gap-2">
                         <select
-                          disabled={!canEdit || isSelf}
+                          disabled={!canModifyAccounts || isSelf}
                           value={user.role}
                           onChange={async (e) => {
                             const nextRole = e.target.value as PersistedUserRole;
@@ -1020,7 +1035,7 @@ export function UsersPermissionsPanel({
                               setSavingUid(null);
                             }
                           }}
-                          className="px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white disabled:opacity-60"
+                          className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg text-slate-900 disabled:opacity-60"
                         >
                           {ALL_ROLES.map((r) => (
                             <option key={r} value={r}>
@@ -1029,8 +1044,8 @@ export function UsersPermissionsPanel({
                           ))}
                         </select>
 
-                        {/* Immediate Suspension / Restore Access */}
-                        {!isSelf && canEdit && (
+                        {/* Immediate Suspension / Restore Access (Super Admin Only) */}
+                        {!isSelf && canModifyAccounts && (
                           <button
                             type="button"
                             disabled={savingUid === user.uid}
@@ -1057,7 +1072,7 @@ export function UsersPermissionsPanel({
                             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50 ${
                               isSuspended
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                : 'bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 hover:bg-red-100'
+                                : 'bg-red-50 border border-red-200 text-red-700 hover:bg-red-100'
                             }`}
                           >
                             {isSuspended ? (
@@ -1074,11 +1089,11 @@ export function UsersPermissionsPanel({
                           </button>
                         )}
 
-                        {meta.isStaff && (
+                        {meta.isStaff && isSuperAdmin && (
                           <button
                             type="button"
                             onClick={() => openMatrixForUser(user)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-950 dark:bg-[#c8102e] text-white dark:text-white cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#0F172A] text-white cursor-pointer"
                           >
                             <Shield className="w-3.5 h-3.5" />
                             <span>Access</span>
@@ -1087,6 +1102,18 @@ export function UsersPermissionsPanel({
                             ) : (
                               <ChevronDown className="w-3.5 h-3.5" />
                             )}
+                          </button>
+                        )}
+
+                        {!isSelf && isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingUser(user)}
+                            title={`Permanently delete ${user.displayName}`}
+                            aria-label={`Delete ${user.displayName}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
@@ -1325,6 +1352,37 @@ export function UsersPermissionsPanel({
           </div>
         </>
       )}
+
+      <ConfirmModal
+        open={Boolean(deletingUser)}
+        title="Delete User Account Permanently?"
+        description={
+          deletingUser
+            ? `Permanently delete user profile "${deletingUser.displayName}" (${deletingUser.email}) from Cloud Firestore? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Account"
+        danger
+        busy={deletingBusy}
+        onCancel={() => setDeletingUser(null)}
+        onConfirm={async () => {
+          if (!deletingUser) return;
+          setDeletingBusy(true);
+          try {
+            await permanentlyDeleteClientProfile({
+              client: deletingUser,
+              actorRole: currentRole,
+              actorName: currentUser?.displayName || 'Super Admin',
+            });
+            onToast?.(`Deleted user account ${deletingUser.displayName}.`);
+            setDeletingUser(null);
+          } catch (err) {
+            onToast?.(err instanceof Error ? err.message : 'Failed to delete user account.');
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

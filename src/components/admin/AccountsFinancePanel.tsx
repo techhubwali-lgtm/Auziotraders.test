@@ -2,11 +2,13 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -16,9 +18,11 @@ import {
   approveOwnerExpense,
   createFinanceReversalEntry,
   generateNextInvoiceNumber,
+  permanentlyDeleteFinanceRecord,
+  updateFinanceRecordDetails,
   verifyFinancePayment,
 } from '../../services/enterpriseService';
-import { isOwnerRole } from '../../data/permissions';
+import { isOwnerRole, isSuperAdminRole } from '../../data/permissions';
 import {
   ConfirmModal,
   EmptyState,
@@ -39,6 +43,7 @@ import type {
   CurrencyCode,
   ExportOrder,
   FinanceRecord,
+  FinanceRecordStatus,
   FinanceRecordType,
   UserProfile,
   UserRole,
@@ -106,7 +111,26 @@ export function AccountsFinancePanel({
   // Printable invoice modal/drawer
   const [printInvoice, setPrintInvoice] = useState<FinanceRecord | null>(null);
 
+  // Super Admin Edit & Delete state
+  const [editingRecord, setEditingRecord] = useState<FinanceRecord | null>(null);
+  const [editForm, setEditForm] = useState({
+    type: 'invoice' as FinanceRecordType,
+    referenceCode: '',
+    counterpartyName: '',
+    category: '',
+    amountUsd: 0,
+    currency: 'USD' as CurrencyCode,
+    status: 'pending' as FinanceRecordStatus,
+    transactionDate: '',
+    dueDate: '',
+    notes: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingRecord, setDeletingRecord] = useState<FinanceRecord | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
   const isOwner = isOwnerRole(currentRole);
+  const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const approvalThreshold = companySettings?.approvalThresholdUsd ?? 5000;
   const activeRecords = useMemo(
     () => financeRecords.filter((f) => !f.archived),
@@ -587,11 +611,47 @@ export function AccountsFinancePanel({
                                   setReversalTarget(r);
                                   setReversalReason('');
                                 }}
-                                title="Reverse entry (never delete)"
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FCA5A5] bg-white px-2 text-[12px] font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
+                                title="Reverse entry"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FCA5A5] bg-white px-2 text-[12px] font-medium text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
                               >
                                 <RotateCcw className="h-3.5 w-3.5" /> Reverse
                               </button>
+                            )}
+                            {isSuperAdmin && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingRecord(r);
+                                    setEditForm({
+                                      type: r.type,
+                                      referenceCode: r.referenceCode,
+                                      counterpartyName: r.counterpartyName,
+                                      category: r.category,
+                                      amountUsd: r.amountUsd,
+                                      currency: r.currency || 'USD',
+                                      status: r.status,
+                                      transactionDate: r.transactionDate || '',
+                                      dueDate: r.dueDate || '',
+                                      notes: r.notes || '',
+                                    });
+                                  }}
+                                  title={`Edit ${r.referenceCode}`}
+                                  aria-label={`Edit ${r.referenceCode}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingRecord(r)}
+                                  title={`Delete ${r.referenceCode} permanently`}
+                                  aria-label={`Delete ${r.referenceCode}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -1015,6 +1075,201 @@ export function AccountsFinancePanel({
           className="w-full rounded-lg border border-[#E5E7EB] p-3 text-[14px]"
         />
       </ConfirmModal>
+
+      {/* Super Admin Edit Ledger Entry Drawer */}
+      <SlideDrawer
+        open={Boolean(editingRecord)}
+        onClose={() => setEditingRecord(null)}
+        widthClass="max-w-lg"
+        title={editingRecord ? `Edit Entry · ${editingRecord.referenceCode}` : 'Edit Ledger Entry'}
+        subtitle="Super Admin direct ledger adjustment"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingRecord(null)}
+              className="auzio-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={savingEdit}
+              onClick={async () => {
+                if (!editingRecord) return;
+                setSavingEdit(true);
+                try {
+                  await updateFinanceRecordDetails({
+                    record: editingRecord,
+                    updates: editForm,
+                    actorRole: currentRole,
+                    actorName: currentUser?.displayName || 'Super Admin',
+                  });
+                  onToast(`Updated ledger entry ${editForm.referenceCode}.`);
+                  setEditingRecord(null);
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Failed to update entry.');
+                } finally {
+                  setSavingEdit(false);
+                }
+              }}
+              className="auzio-btn-primary"
+            >
+              {savingEdit ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Reference Code
+              </label>
+              <input
+                type="text"
+                value={editForm.referenceCode}
+                onChange={(e) => setEditForm((f) => ({ ...f, referenceCode: e.target.value }))}
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Type</label>
+              <select
+                value={editForm.type}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, type: e.target.value as FinanceRecordType }))
+                }
+                className="auzio-input w-full"
+              >
+                <option value="invoice">Invoice</option>
+                <option value="payment">Payment</option>
+                <option value="expense">Expense</option>
+                <option value="reversal">Reversal</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Counterparty
+              </label>
+              <input
+                type="text"
+                value={editForm.counterpartyName}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, counterpartyName: e.target.value }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Category
+              </label>
+              <input
+                type="text"
+                value={editForm.category}
+                onChange={(e) => setEditForm((f) => ({ ...f, category: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Amount (USD)
+              </label>
+              <input
+                type="number"
+                value={editForm.amountUsd}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, amountUsd: Number(e.target.value) }))
+                }
+                className="auzio-input w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Status</label>
+              <select
+                value={editForm.status}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, status: e.target.value as FinanceRecordStatus }))
+                }
+                className="auzio-input w-full"
+              >
+                <option value="pending">Pending</option>
+                <option value="paid">Paid</option>
+                <option value="reconciled">Reconciled</option>
+                <option value="awaiting_approval">Awaiting Approval</option>
+                <option value="overdue">Overdue</option>
+                <option value="reversed">Reversed</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Transaction Date
+              </label>
+              <input
+                type="date"
+                value={editForm.transactionDate}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, transactionDate: e.target.value }))
+                }
+                className="auzio-input w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
+                Due Date
+              </label>
+              <input
+                type="date"
+                value={editForm.dueDate}
+                onChange={(e) => setEditForm((f) => ({ ...f, dueDate: e.target.value }))}
+                className="auzio-input w-full"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Notes</label>
+            <textarea
+              rows={3}
+              value={editForm.notes}
+              onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))}
+              className="auzio-input w-full"
+            />
+          </div>
+        </div>
+      </SlideDrawer>
+
+      {/* Super Admin Permanent Delete Finance Record Confirmation */}
+      <ConfirmModal
+        open={Boolean(deletingRecord)}
+        title="Delete Ledger Record Permanently?"
+        description={
+          deletingRecord
+            ? `Permanently delete ${deletingRecord.type} ${deletingRecord.referenceCode} (${deletingRecord.counterpartyName} — ${formatUsdInCurrency(deletingRecord.amountUsd, currency, rates)}) from Cloud Firestore? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Permanently"
+        danger
+        busy={deletingBusy}
+        onCancel={() => setDeletingRecord(null)}
+        onConfirm={async () => {
+          if (!deletingRecord) return;
+          setDeletingBusy(true);
+          try {
+            await permanentlyDeleteFinanceRecord({
+              record: deletingRecord,
+              actorRole: currentRole,
+              actorName: currentUser?.displayName || 'Super Admin',
+            });
+            onToast(`Deleted ledger record ${deletingRecord.referenceCode}.`);
+            setDeletingRecord(null);
+          } catch (err) {
+            onToast(err instanceof Error ? err.message : 'Failed to delete record.');
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

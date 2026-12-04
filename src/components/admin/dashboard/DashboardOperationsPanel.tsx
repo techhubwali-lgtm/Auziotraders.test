@@ -67,7 +67,6 @@ export function DashboardOperationsPanel({
   onRefreshAis,
   onNavigateSection,
 }: DashboardOperationsPanelProps) {
-  // Recent Orders table state
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [orderStatusFilter, setOrderStatusFilter] = useState('ALL');
@@ -156,49 +155,51 @@ export function DashboardOperationsPanel({
 
   const statusTone = (status: string) => {
     if (['Paid', 'Completed', 'Delivered', 'Arrived'].includes(status)) {
-      return 'text-emerald-700 dark:text-emerald-400';
+      return 'text-emerald-700';
     }
     if (['Overdue', 'Delayed'].includes(status)) {
-      return 'text-rose-600 dark:text-rose-400';
+      return 'text-[#DC2626]';
     }
     if (['In Transit', 'Confirmed', 'Deposit Paid', 'In Progress'].includes(status)) {
-      return 'text-sky-700 dark:text-sky-400';
+      return 'text-[#2563EB]';
     }
-    return 'text-[#c8102e] dark:text-red-400';
+    return 'text-amber-600';
   };
 
   return (
     <div className="space-y-6">
       {/* ===================================================================== */}
-      {/* RECENT ORDERS TABLE */}
+      {/* RECENT ORDERS TABLE (Crisp White Enterprise Card) */}
       {/* ===================================================================== */}
       {showRecentOrders && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Package className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 border border-[#E2E8F0] text-[#0F172A] flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
                   Recent Export Orders ({filteredOrders.length})
                 </h3>
+                <p className="text-xs text-[#64748B]">
+                  Payment, Order, and Shipping statuses tracked independently · Historical FX locked on confirmed invoices
+                </p>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Payment, Order, and Shipping statuses tracked independently · Historical FX locked on confirmed invoices
-              </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigateSection('orders')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white hover:opacity-90 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
             >
-              View All Orders ({orders.length}) <ExternalLink className="w-3.5 h-3.5" />
+              View All Orders ({orders.length}) <ExternalLink className="w-3.5 h-3.5 text-[#64748B]" />
             </button>
           </div>
 
           {/* Filters Row */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
@@ -206,8 +207,8 @@ export function DashboardOperationsPanel({
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Search order ID, customer, vehicle, chassis, country..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                placeholder="Search order ID, customer, vehicle, chassis..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/20 focus:border-[#DC2626]"
               />
             </div>
 
@@ -217,7 +218,7 @@ export function DashboardOperationsPanel({
                 setPaymentFilter(e.target.value);
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
             >
               <option value="ALL">Payment: All</option>
               <option value="Paid">Paid</option>
@@ -232,7 +233,7 @@ export function DashboardOperationsPanel({
                 setOrderStatusFilter(e.target.value);
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
             >
               <option value="ALL">Order: All</option>
               <option value="Pending">Pending</option>
@@ -247,7 +248,7 @@ export function DashboardOperationsPanel({
                 setShippingFilter(e.target.value);
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
             >
               <option value="ALL">Shipping: All</option>
               <option value="Not Booked">Not Booked</option>
@@ -260,40 +261,38 @@ export function DashboardOperationsPanel({
           </div>
 
           {/* Orders Table */}
-          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">
+              <thead className="bg-[#F8FAFC] text-[10px] uppercase tracking-wider text-[#64748B]">
                 <tr>
                   <th className="px-3 py-2.5">
                     <button
                       type="button"
                       onClick={() => toggleSort('orderNumber')}
-                      className="inline-flex items-center gap-1 cursor-pointer"
+                      className="inline-flex items-center gap-1 cursor-pointer hover:text-[#0F172A]"
                     >
                       Order ID <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
                   <th className="px-3 py-2.5">Customer</th>
-                  <th className="px-3 py-2.5">Vehicle & Chassis</th>
-                  <th className="px-3 py-2.5">Salesperson</th>
+                  <th className="px-3 py-2.5">Vehicle &amp; Chassis</th>
                   <th className="px-3 py-2.5">Destination</th>
                   <th className="px-3 py-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => toggleSort('amount')}
-                      className="inline-flex items-center gap-1 cursor-pointer"
+                      className="inline-flex items-center gap-1 cursor-pointer hover:text-[#0F172A]"
                     >
                       Amount <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
                   <th className="px-3 py-2.5">Payment</th>
-                  <th className="px-3 py-2.5">Order</th>
                   <th className="px-3 py-2.5">Shipping</th>
                   <th className="px-3 py-2.5">
                     <button
                       type="button"
                       onClick={() => toggleSort('date')}
-                      className="inline-flex items-center gap-1 cursor-pointer"
+                      className="inline-flex items-center gap-1 cursor-pointer hover:text-[#0F172A]"
                     >
                       Date <ArrowUpDown className="w-3 h-3" />
                     </button>
@@ -301,10 +300,10 @@ export function DashboardOperationsPanel({
                   <th className="px-3 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#E2E8F0]">
                 {pagedOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-[#64748B]">
                       No orders found matching your filters.
                     </td>
                   </tr>
@@ -312,17 +311,17 @@ export function DashboardOperationsPanel({
                   pagedOrders.map((row) => {
                     const amt = formatOrderHistoricalAmount(row.order, currency, fxRates);
                     return (
-                      <tr key={row.order.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-2.5 tabular-nums font-bold text-slate-950 dark:text-white whitespace-nowrap">
+                      <tr key={row.order.id} className="bg-white hover:bg-[#F8FAFC]">
+                        <td className="px-3 py-2.5 tabular-nums font-bold text-[#0F172A] whitespace-nowrap">
                           {row.order.orderNumber}
-                          <div className="text-[10px] font-normal text-slate-500">{row.order.trackingCode}</div>
+                          <div className="text-[10px] font-normal text-[#64748B]">
+                            {row.order.trackingCode}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5">
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            {row.order.customerName}
-                          </div>
+                          <div className="font-semibold text-[#0F172A]">{row.order.customerName}</div>
                           {row.order.customerCompany && (
-                            <div className="text-[11px] text-slate-500 truncate max-w-[140px]">
+                            <div className="text-[11px] text-[#64748B] truncate max-w-[140px]">
                               {row.order.customerCompany}
                             </div>
                           )}
@@ -333,57 +332,62 @@ export function DashboardOperationsPanel({
                               <img
                                 src={row.thumbnail}
                                 alt={row.order.vehicleTitle}
-                                className="w-10 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                referrerPolicy="no-referrer"
+                                className="w-10 h-8 rounded object-cover border border-[#E2E8F0] shrink-0"
                               />
                             ) : (
-                              <div className="w-10 h-8 rounded bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
-                                <Car className="w-4 h-4 text-slate-400" />
+                              <div className="w-10 h-8 rounded bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center shrink-0">
+                                <Car className="w-4 h-4 text-[#64748B]" />
                               </div>
                             )}
                             <div className="min-w-0">
-                              <div className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">
+                              <div className="font-semibold text-[#0F172A] truncate max-w-[180px]">
                                 {row.order.vehicleTitle}
                               </div>
-                              <div className="text-[10px] tabular-nums text-slate-500">{row.chassisCode}</div>
+                              <div className="text-[10px] tabular-nums text-[#64748B]">
+                                {row.chassisCode}
+                              </div>
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {row.salesperson}
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-[#0F172A] whitespace-nowrap">
                           <div>{row.order.destinationCountry || '—'}</div>
-                          <div className="text-[10px] text-slate-500 truncate max-w-[130px]">
+                          <div className="text-[10px] text-[#64748B] truncate max-w-[130px]">
                             {row.order.destinationPortName}
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="font-bold tabular-nums text-slate-950 dark:text-white">
-                            {amt.primary}
-                          </div>
+                          <div className="font-bold tabular-nums text-[#0F172A]">{amt.primary}</div>
                           {amt.lockedNote && (
-                            <div className="text-[10px] text-slate-500 tabular-nums">{amt.lockedNote}</div>
+                            <div className="text-[10px] text-[#64748B] tabular-nums">
+                              {amt.lockedNote}
+                            </div>
                           )}
                         </td>
-                        <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(row.statuses.paymentStatus)}`}>
+                        <td
+                          className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(
+                            row.statuses.paymentStatus
+                          )}`}
+                        >
                           {row.statuses.paymentStatus}
                         </td>
-                        <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(row.statuses.orderStatus)}`}>
-                          {row.statuses.orderStatus}
-                        </td>
-                        <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(row.statuses.shippingStatus)}`}>
+                        <td
+                          className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(
+                            row.statuses.shippingStatus
+                          )}`}
+                        >
                           {row.statuses.shippingStatus}
                         </td>
-                        <td className="px-3 py-2.5 tabular-nums text-slate-500 whitespace-nowrap">
+                        <td className="px-3 py-2.5 tabular-nums text-[#64748B] whitespace-nowrap">
                           {row.dateLabel}
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           <button
                             type="button"
                             onClick={() => setInspectOrder(row.order)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 rounded-md cursor-pointer"
                           >
-                            <Eye className="w-3 h-3" /> Details
+                            <Eye className="w-3 h-3 text-[#64748B]" /> Details
                           </button>
                         </td>
                       </tr>
@@ -394,30 +398,30 @@ export function DashboardOperationsPanel({
             </table>
           </div>
 
-          {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between text-xs text-slate-500">
+            <div className="flex items-center justify-between text-xs text-[#64748B]">
               <span>
-                Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredOrders.length)} of{' '}
-                {filteredOrders.length} orders
+                Showing {(safePage - 1) * PAGE_SIZE + 1}–
+                {Math.min(safePage * PAGE_SIZE, filteredOrders.length)} of {filteredOrders.length}{' '}
+                orders
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-2 tabular-nums font-semibold text-slate-900 dark:text-white">
+                <span className="px-2 tabular-nums font-semibold text-[#0F172A]">
                   {safePage} / {totalPages}
                 </span>
                 <button
                   type="button"
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -428,22 +432,24 @@ export function DashboardOperationsPanel({
       )}
 
       {/* ===================================================================== */}
-      {/* LOGISTICS & GLOBAL BUSINESS OVERVIEW */}
+      {/* LOGISTICS & GLOBAL BUSINESS OVERVIEW (Crisp White Enterprise Card) */}
       {/* ===================================================================== */}
       {showLogistics && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                  Logistics & Global Export Operations
+                <Globe className="w-4 h-4 text-[#DC2626]" />
+                <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                  Logistics &amp; Global Export Operations
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Real AIS vessel telemetry & destination port throughput · Last AIS sync:{' '}
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Real AIS vessel telemetry &amp; destination port throughput · Last AIS sync:{' '}
                 <span className="tabular-nums">
-                  {aisStatus?.lastSyncAt ? new Date(aisStatus.lastSyncAt).toLocaleString() : 'Not synced yet'}
+                  {aisStatus?.lastSyncAt
+                    ? new Date(aisStatus.lastSyncAt).toLocaleString()
+                    : 'Not synced yet'}
                 </span>
               </p>
             </div>
@@ -452,24 +458,23 @@ export function DashboardOperationsPanel({
                 type="button"
                 onClick={() => void handleRefreshAis()}
                 disabled={refreshingAis}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${refreshingAis ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 text-[#64748B] ${refreshingAis ? 'animate-spin' : ''}`} />
                 Sync AIS
               </button>
               <button
                 type="button"
                 onClick={() => onNavigateSection('logistics')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 rounded-lg cursor-pointer"
               >
-                Open Logistics <ExternalLink className="w-3.5 h-3.5" />
+                Open Logistics <ExternalLink className="w-3.5 h-3.5 text-[#64748B]" />
               </button>
             </div>
           </div>
 
-          {/* Live Satellite Vessel Map + Country & Port Export Stats */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-            <div className="xl:col-span-2 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800">
+            <div className="xl:col-span-2 rounded-xl overflow-hidden border border-[#E2E8F0]">
               <VesselLeafletMap
                 vessels={vessels}
                 selectedVesselId={selectedVesselId}
@@ -479,33 +484,30 @@ export function DashboardOperationsPanel({
             </div>
 
             <div className="space-y-4">
-              {/* Quick Logistics Counters */}
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Upcoming ETD</div>
-                  <div className="text-xl font-bold text-slate-950 dark:text-white tabular-nums mt-0.5">
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                  <div className="text-[11px] font-medium text-[#64748B]">Upcoming ETD</div>
+                  <div className="text-xl font-bold text-[#0F172A] tabular-nums mt-0.5">
                     {analytics.upcomingDepartures.length}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Upcoming ETA</div>
-                  <div className="text-xl font-bold text-sky-700 dark:text-sky-400 tabular-nums mt-0.5">
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                  <div className="text-[11px] font-medium text-[#64748B]">Upcoming ETA</div>
+                  <div className="text-xl font-bold text-[#0F172A] tabular-nums mt-0.5">
                     {analytics.upcomingArrivals.length}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Active Vessels</div>
-                  <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                  <div className="text-[11px] font-medium text-[#64748B]">Active Vessels</div>
+                  <div className="text-xl font-bold text-emerald-700 tabular-nums mt-0.5">
                     {vessels.length}
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Delayed Units</div>
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                  <div className="text-[11px] font-medium text-[#64748B]">Delayed Units</div>
                   <div
                     className={`text-xl font-bold tabular-nums mt-0.5 ${
-                      analytics.delayedShipments.length > 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-emerald-600 dark:text-emerald-400'
+                      analytics.delayedShipments.length > 0 ? 'text-[#DC2626]' : 'text-emerald-600'
                     }`}
                   >
                     {analytics.delayedShipments.length}
@@ -513,28 +515,27 @@ export function DashboardOperationsPanel({
                 </div>
               </div>
 
-              {/* Destination Port Statistics */}
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2.5">
-                  <Anchor className="w-3.5 h-3.5 text-[#c8102e]" />
+              <div className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] mb-2.5">
+                  <Anchor className="w-3.5 h-3.5 text-[#DC2626]" />
                   Destination Port Volume
                 </div>
                 {analytics.portStatistics.length === 0 ? (
-                  <p className="text-xs text-slate-500">No active destination ports yet.</p>
+                  <p className="text-xs text-[#64748B]">No active destination ports yet.</p>
                 ) : (
                   <div className="space-y-2 max-h-44 overflow-y-auto text-xs">
                     {analytics.portStatistics.slice(0, 6).map((p) => (
                       <div
                         key={p.portName}
-                        className="flex items-center justify-between gap-2 py-1 border-b border-slate-100 dark:border-slate-800 last:border-0"
+                        className="flex items-center justify-between gap-2 py-1 border-b border-slate-100 last:border-0"
                       >
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 dark:text-white truncate">{p.portName}</div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="font-semibold text-[#0F172A] truncate">{p.portName}</div>
+                          <div className="text-[10px] text-[#64748B]">
                             {p.inTransit} in transit{p.delayed > 0 ? ` · ${p.delayed} delayed` : ''}
                           </div>
                         </div>
-                        <span className="tabular-nums font-bold text-slate-950 dark:text-white shrink-0">
+                        <span className="tabular-nums font-bold text-[#0F172A] shrink-0">
                           {p.shipments}
                         </span>
                       </div>
@@ -545,38 +546,37 @@ export function DashboardOperationsPanel({
             </div>
           </div>
 
-          {/* Active Vessel & Shipment Telemetry Schedule */}
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
+          <div className="border-t border-[#E2E8F0] pt-4">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <Ship className="w-4 h-4 text-slate-500" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  Registered Vessels & Active Shipment Schedule
+                <Ship className="w-4 h-4 text-[#64748B]" />
+                <h4 className="text-xs font-bold text-[#0F172A]">
+                  Registered Vessels &amp; Active Shipment Schedule
                 </h4>
               </div>
-              <span className="text-[11px] text-slate-500">
-                Only verified AIS or coordinator-logged positions displayed
+              <span className="text-[11px] text-[#64748B]">
+                Verified AIS &amp; coordinator-logged positions
               </span>
             </div>
 
             {vessels.length === 0 ? (
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 text-xs text-slate-500 text-center">
+              <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B] text-center">
                 No vessels registered in Firestore yet. Register vessels in Logistics or API Integrations.
               </div>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 dark:bg-slate-800/70 text-[10px] uppercase tracking-wider text-slate-500">
+                  <thead className="bg-[#F8FAFC] text-[10px] uppercase tracking-wider text-[#64748B]">
                     <tr>
-                      <th className="px-3 py-2">Vessel / MMSI</th>
-                      <th className="px-3 py-2">Departure Port</th>
-                      <th className="px-3 py-2">Destination Port</th>
-                      <th className="px-3 py-2">ETD / ETA</th>
-                      <th className="px-3 py-2">Latest Tracking Position</th>
-                      <th className="px-3 py-2">Last Updated</th>
+                      <th className="px-3 py-2.5">Vessel / MMSI</th>
+                      <th className="px-3 py-2.5">Departure Port</th>
+                      <th className="px-3 py-2.5">Destination Port</th>
+                      <th className="px-3 py-2.5">ETD / ETA</th>
+                      <th className="px-3 py-2.5">Latest Position</th>
+                      <th className="px-3 py-2.5">Last Updated</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody className="divide-y divide-[#E2E8F0]">
                     {vessels.slice(0, 8).map((v) => {
                       const freshness = getVesselFreshness(v);
                       const linkedOrders = orders.filter(
@@ -586,56 +586,62 @@ export function DashboardOperationsPanel({
                           (o.vesselName && o.vesselName.toLowerCase() === v.name.toLowerCase())
                       );
                       const etd = linkedOrders.find((o) => o.etdDate)?.etdDate || '—';
-                      const eta = v.etaManual || v.etaReported || linkedOrders.find((o) => o.etaDate)?.etaDate || '—';
+                      const eta =
+                        v.etaManual ||
+                        v.etaReported ||
+                        linkedOrders.find((o) => o.etaDate)?.etaDate ||
+                        '—';
                       return (
                         <tr
                           key={v.id}
                           onClick={() => setSelectedVesselId(v.id)}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                          className="bg-white hover:bg-[#F8FAFC] cursor-pointer"
                         >
                           <td className="px-3 py-2.5">
-                            <div className="font-bold text-slate-950 dark:text-white">{v.name}</div>
-                            <div className="text-[10px] tabular-nums text-slate-500">
+                            <div className="font-bold text-[#0F172A]">{v.name}</div>
+                            <div className="text-[10px] tabular-nums text-[#64748B]">
                               MMSI {v.mmsi} {v.voyageNumber ? `· Voy ${v.voyageNumber}` : ''}
                             </div>
                           </td>
-                          <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                          <td className="px-3 py-2.5 text-[#0F172A]">
                             {v.originPort || 'Japan Export Port'}
                           </td>
-                          <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                          <td className="px-3 py-2.5 text-[#0F172A]">
                             {v.destinationPort || v.aisDestination || '—'}
                           </td>
-                          <td className="px-3 py-2.5 tabular-nums text-[11px]">
+                          <td className="px-3 py-2.5 tabular-nums text-[11px] text-[#0F172A]">
                             <div>ETD: {etd}</div>
-                            <div className="text-slate-500">ETA: {eta}</div>
+                            <div className="text-[#64748B]">ETA: {eta}</div>
                           </td>
                           <td className="px-3 py-2.5">
                             {typeof v.latitude === 'number' && typeof v.longitude === 'number' ? (
-                              <div className="tabular-nums text-[11px] text-slate-800 dark:text-slate-200">
+                              <div className="tabular-nums text-[11px] text-[#0F172A]">
                                 {v.latitude.toFixed(3)}, {v.longitude.toFixed(3)}
                                 {v.speedKnots !== null ? ` · ${v.speedKnots} kn` : ''}
                               </div>
                             ) : v.manualLocationNote ? (
-                              <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                              <div className="text-[11px] text-[#64748B]">
                                 Coordinator note: {v.manualLocationNote}
                               </div>
                             ) : (
-                              <span className="text-[11px] text-slate-400">No live AIS fix received</span>
+                              <span className="text-[11px] text-[#94A3B8]">
+                                No live AIS fix received
+                              </span>
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-[11px]">
                             <div
                               className={`font-semibold ${
                                 freshness.status === 'live'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  ? 'text-emerald-600'
                                   : freshness.status === 'stale'
-                                  ? 'text-[#c8102e] dark:text-red-400'
-                                  : 'text-slate-500'
+                                  ? 'text-[#DC2626]'
+                                  : 'text-[#64748B]'
                               }`}
                             >
                               {freshness.label}
                             </div>
-                            <div className="text-[10px] tabular-nums text-slate-400">
+                            <div className="text-[10px] tabular-nums text-[#64748B]">
                               {v.lastAisUpdateAt
                                 ? new Date(v.lastAisUpdateAt).toLocaleString()
                                 : v.manualUpdatedAt
@@ -656,57 +662,57 @@ export function DashboardOperationsPanel({
 
       {/* Order Quick-Inspect Modal */}
       {inspectOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs tabular-nums text-[#c8102e] dark:text-red-400 font-bold">
+                <div className="text-xs tabular-nums text-[#DC2626] font-bold">
                   {inspectOrder.orderNumber} · {inspectOrder.trackingCode}
                 </div>
-                <h4 className="text-base font-bold text-slate-950 dark:text-white mt-0.5">
+                <h4 className="text-base font-bold text-[#0F172A] mt-0.5">
                   {inspectOrder.vehicleTitle}
                 </h4>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectOrder(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="p-1 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-                <div className="text-slate-500">Customer</div>
-                <div className="font-semibold text-slate-950 dark:text-white mt-0.5">
+              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+                <div className="text-[#64748B]">Customer</div>
+                <div className="font-semibold text-[#0F172A] mt-0.5">
                   {inspectOrder.customerName}
                 </div>
-                <div className="text-slate-500">{inspectOrder.customerCompany}</div>
+                <div className="text-[#64748B]">{inspectOrder.customerCompany}</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-                <div className="text-slate-500">Destination</div>
-                <div className="font-semibold text-slate-950 dark:text-white mt-0.5">
+              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+                <div className="text-[#64748B]">Destination</div>
+                <div className="font-semibold text-[#0F172A] mt-0.5">
                   {inspectOrder.destinationPortName}
                 </div>
-                <div className="text-slate-500 uppercase">{inspectOrder.shippingMethod}</div>
+                <div className="text-[#64748B] uppercase">{inspectOrder.shippingMethod}</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-                <div className="text-slate-500">Order CIF Value</div>
-                <div className="font-bold text-slate-950 dark:text-white tabular-nums mt-0.5">
+              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+                <div className="text-[#64748B]">Order CIF Value</div>
+                <div className="font-bold text-[#0F172A] tabular-nums mt-0.5">
                   {formatOrderHistoricalAmount(inspectOrder, currency, fxRates).primary}
                 </div>
                 {inspectOrder.lockedExchangeRate && (
-                  <div className="text-[10px] text-slate-500 tabular-nums">
+                  <div className="text-[10px] text-[#64748B] tabular-nums">
                     Locked Rate: {inspectOrder.lockedExchangeRate} ({inspectOrder.lockedCurrency})
                   </div>
                 )}
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">
-                <div className="text-slate-500">Vessel & Schedule</div>
-                <div className="font-semibold text-slate-950 dark:text-white mt-0.5">
+              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+                <div className="text-[#64748B]">Vessel &amp; Schedule</div>
+                <div className="font-semibold text-[#0F172A] mt-0.5">
                   {inspectOrder.vesselName || 'Not assigned'}
                 </div>
-                <div className="text-[11px] tabular-nums text-slate-500">
+                <div className="text-[11px] tabular-nums text-[#64748B]">
                   ETD {inspectOrder.etdDate || '—'} · ETA {inspectOrder.etaDate || '—'}
                 </div>
               </div>
@@ -714,7 +720,7 @@ export function DashboardOperationsPanel({
             {inspectOrder.etaDate &&
               new Date(inspectOrder.etaDate).getTime() < Date.now() &&
               !['arrived_port', 'completed'].includes(inspectOrder.milestone) && (
-                <div className="flex items-center gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs">
+                <div className="flex items-center gap-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[#DC2626] text-xs">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   Shipment ETA has passed without arrival confirmation. Review in Logistics.
                 </div>
@@ -723,7 +729,7 @@ export function DashboardOperationsPanel({
               <button
                 type="button"
                 onClick={() => setInspectOrder(null)}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                className="px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
               >
                 Close
               </button>
@@ -734,7 +740,7 @@ export function DashboardOperationsPanel({
                   setInspectOrder(null);
                   onNavigateSection('orders', { search: num });
                 }}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
               >
                 Manage in Orders Module
               </button>

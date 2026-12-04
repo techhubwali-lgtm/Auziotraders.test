@@ -149,9 +149,174 @@ export async function reauthenticateCurrentUser(password?: string): Promise<void
   await reauthenticateWithPopup(user, googleProvider);
 }
 
+// Session circuit-breaker: if Firebase Storage is unreachable or unconfigured,
+// skip waiting on subsequent uploads in the same session.
+let storageUnavailableForSession = false;
+
+const STORAGE_TIMEOUT_MS = 3000;
+const DECODE_TIMEOUT_MS = 6000;
+const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/') || IMAGE_EXT_REGEX.test(file.name);
+}
+
+function shouldPreserveTransparency(folder: string, file: File): boolean {
+  const isBrandAsset =
+    folder.startsWith('company/') ||
+    /logo|stamp|signature/i.test(folder) ||
+    /logo|stamp|signature/i.test(file.name);
+  const isTransparentFormat =
+    file.type === 'image/png' ||
+    file.type === 'image/webp' ||
+    file.type === 'image/svg+xml' ||
+    /\.(png|webp|svg)$/i.test(file.name);
+  return isBrandAsset && isTransparentFormat;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function readRawDataUrl(file: File): Promise<string> {
+  return withTimeout(
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read selected file.'));
+      reader.readAsDataURL(file);
+    }),
+    DECODE_TIMEOUT_MS,
+    'Reading file timed out. Please try a smaller file.'
+  );
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return withTimeout(
+    new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () =>
+        reject(new Error('Unsupported or unreadable image format. Please use JPG, PNG, or WebP.'));
+      img.src = src;
+    }),
+    DECODE_TIMEOUT_MS,
+    'Image decoding timed out. Please try a smaller JPG or PNG image.'
+  );
+}
+
+async function compressImageToSafeDataUrl(
+  file: File,
+  folder: string
+): Promise<{ dataUrl: string; mimeType: string; blob: Blob }> {
+  // Small SVGs can be stored cleanly as-is if <= 120KB
+  if ((file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) && file.size <= 120 * 1024) {
+    const dataUrl = await readRawDataUrl(file);
+    return { dataUrl, mimeType: 'image/svg+xml', blob: file };
+  }
+
+  const preserveAlpha = shouldPreserveTransparency(folder, file);
+  const isHero = folder.includes('hero');
+  const maxDataUrlChars = isHero ? 260_000 : preserveAlpha ? 200_000 : 185_000;
+  const initialMaxDim = preserveAlpha ? 640 : isHero ? 1400 : 1080;
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const naturalW = Math.max(1, img.naturalWidth || img.width || 1);
+    const naturalH = Math.max(1, img.naturalHeight || img.height || 1);
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser canvas is unavailable for image optimization.');
+    }
+
+    const renderScaled = (maxDim: number, mime: string, quality?: number): string => {
+      const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+      const w = Math.max(1, Math.round(naturalW * scale));
+      const h = Math.max(1, Math.round(naturalH * scale));
+      canvas.width = w;
+      canvas.height = h;
+      ctx.clearRect(0, 0, w, h);
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      return quality !== undefined ? canvas.toDataURL(mime, quality) : canvas.toDataURL(mime);
+    };
+
+    let dataUrl = '';
+    let outMime = preserveAlpha ? 'image/png' : 'image/jpeg';
+
+    if (preserveAlpha) {
+      // Try WebP first (much smaller with full alpha transparency), fallback to PNG
+      const dims = [initialMaxDim, 480, 360, 280];
+      for (const dim of dims) {
+        const webpCandidate = renderScaled(dim, 'image/webp', 0.85);
+        if (webpCandidate.startsWith('data:image/webp') && webpCandidate.length <= maxDataUrlChars) {
+          dataUrl = webpCandidate;
+          outMime = 'image/webp';
+          break;
+        }
+        const pngCandidate = renderScaled(dim, 'image/png');
+        dataUrl = pngCandidate;
+        outMime = 'image/png';
+        if (pngCandidate.length <= maxDataUrlChars) {
+          break;
+        }
+      }
+      // Last-resort JPEG if an enormous photo was named "logo.png"
+      if (dataUrl.length > maxDataUrlChars) {
+        dataUrl = renderScaled(480, 'image/jpeg', 0.78);
+        outMime = 'image/jpeg';
+      }
+    } else {
+      const attempts: Array<[number, number]> = [
+        [initialMaxDim, 0.8],
+        [Math.round(initialMaxDim * 0.85), 0.7],
+        [960, 0.62],
+        [800, 0.55],
+        [680, 0.48],
+      ];
+      for (const [dim, q] of attempts) {
+        dataUrl = renderScaled(dim, 'image/jpeg', q);
+        if (dataUrl.length <= maxDataUrlChars) {
+          break;
+        }
+      }
+    }
+
+    const blob = await new Promise<Blob>((resolve) => {
+      canvas.toBlob(
+        (b) => resolve(b || file),
+        outMime,
+        outMime === 'image/png' ? undefined : 0.78
+      );
+    });
+
+    return { dataUrl, mimeType: outMime, blob };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 /**
- * Upload a file (image or PDF/document) to Firebase Storage, with automatic
- * client-side compressed fallback if Storage bucket is not yet enabled.
+ * Upload a file (image or PDF/document) with fast client-side image compression
+ * and a strict 3-second Firebase Storage timeout before instant fallback.
  */
 export async function uploadFileAsset(
   folder: string,
@@ -159,73 +324,51 @@ export async function uploadFileAsset(
 ): Promise<{ url: string; fileName: string; storageMode: 'firebase_storage' | 'inline_data' }> {
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const storagePath = `${folder}/${Date.now()}_${safeName}`;
+  const image = isImageFile(file);
 
-  try {
-    const storageRef = ref(storage, storagePath);
-    const uploadPromise = uploadBytes(storageRef, file, {
-      contentType: file.type || 'application/octet-stream',
-    });
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Storage upload timeout')), 8000)
-    );
-    const snapshot = await Promise.race([uploadPromise, timeoutPromise]);
-    const url = await getDownloadURL(snapshot.ref);
-    return { url, fileName: file.name, storageMode: 'firebase_storage' };
-  } catch {
-    // Graceful fallback when Firebase Storage bucket isn't enabled yet
-    const dataUrl = await readFileAsDataUrl(file);
-    return { url: dataUrl, fileName: file.name, storageMode: 'inline_data' };
+  // Step 1: For images, optimize on the client first so both Storage and inline fallback are fast & size-safe.
+  let preparedDataUrl: string | null = null;
+  let uploadPayload: Blob | File = file;
+  let contentType = file.type || 'application/octet-stream';
+
+  if (image) {
+    const compressed = await compressImageToSafeDataUrl(file, folder);
+    preparedDataUrl = compressed.dataUrl;
+    uploadPayload = compressed.blob;
+    contentType = compressed.mimeType;
   }
-}
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // If image > 350KB, resize/compress slightly so Firestore docs stay well under 1MB limit
-    if (file.type.startsWith('image/') && file.size > 350 * 1024) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const maxDim = 1280;
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            const ratio = Math.min(maxDim / width, maxDim / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, width, height);
-            resolve(canvas.toDataURL('image/jpeg', 0.8));
-            return;
-          }
-          resolve(String(reader.result || ''));
-        };
-        img.onerror = () => resolve(String(reader.result || ''));
-        img.src = String(reader.result || '');
-      };
-      reader.onerror = () => reject(new Error('Failed to read file'));
-      reader.readAsDataURL(file);
-      return;
-    }
-
-    if (file.size > 750 * 1024) {
-      reject(
-        new Error(
-          'File is larger than 750KB and Firebase Storage is not active. Please compress the file or activate Firebase Storage.'
-        )
+  // Step 2: Try Firebase Storage with a hard 3-second cap (covers both uploadBytes + getDownloadURL).
+  if (!storageUnavailableForSession) {
+    try {
+      const storageRef = ref(storage, storagePath);
+      const url = await withTimeout(
+        (async () => {
+          const snapshot = await uploadBytes(storageRef, uploadPayload, { contentType });
+          return await getDownloadURL(snapshot.ref);
+        })(),
+        STORAGE_TIMEOUT_MS,
+        'Storage upload timeout'
       );
-      return;
+      return { url, fileName: file.name, storageMode: 'firebase_storage' };
+    } catch {
+      storageUnavailableForSession = true;
     }
+  }
 
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(file);
-  });
+  // Step 3: Instant fallback to compressed inline data URI (images already compressed above).
+  if (preparedDataUrl) {
+    return { url: preparedDataUrl, fileName: file.name, storageMode: 'inline_data' };
+  }
+
+  if (file.size > 650 * 1024) {
+    throw new Error(
+      'File exceeds 650 KB and cloud file storage is unavailable. Please compress the file under 650 KB and try again.'
+    );
+  }
+
+  const dataUrl = await readRawDataUrl(file);
+  return { url: dataUrl, fileName: file.name, storageMode: 'inline_data' };
 }
 
 async function testConnection() {

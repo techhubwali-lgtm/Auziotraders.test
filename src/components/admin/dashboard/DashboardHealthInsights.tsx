@@ -91,11 +91,9 @@ export function DashboardHealthInsights({
   onRefreshAis,
   onNavigateSection,
 }: DashboardHealthInsightsProps) {
-  // Audit log filters
   const [auditSearch, setAuditSearch] = useState('');
   const [auditModule, setAuditModule] = useState('ALL');
 
-  // Health testing state
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [auctionHealth, setAuctionHealth] = useState<ServiceCheckState>({
     status: 'healthy',
@@ -104,13 +102,11 @@ export function DashboardHealthInsights({
   const [aisTestMsg, setAisTestMsg] = useState<string>('');
   const [showErrorLogs, setShowErrorLogs] = useState(false);
 
-  // AI Business Insights state (read-only)
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiBriefing, setAiBriefing] = useState<string>('');
   const [aiGeneratedAt, setAiGeneratedAt] = useState<string>('');
 
-  // Website metrics derived strictly from real Firestore collections
   const websiteStats = useMemo(() => {
     const customers = users.filter((u) => u.role === 'customer' || u.role === 'dealer');
     const publishedVehicles = vehicles.filter((v) => v.status === 'available');
@@ -149,7 +145,8 @@ export function DashboardHealthInsights({
       .filter((a) => {
         if (auditModule !== 'ALL' && a.targetType !== auditModule) return false;
         if (q) {
-          const hay = `${a.id} ${a.actorEmail} ${a.actorRole} ${a.action} ${a.targetType} ${a.targetId} ${a.summary}`.toLowerCase();
+          const hay =
+            `${a.id} ${a.actorEmail} ${a.actorRole} ${a.action} ${a.targetType} ${a.targetId} ${a.summary}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -164,7 +161,8 @@ export function DashboardHealthInsights({
       const data = await resp.json();
       setAuctionHealth({
         status: data.ok && data.reachable ? 'healthy' : 'degraded',
-        detail: data.message || `${data.makesCount || 0} makes · ${data.totalEstimatedLots || 0} lots`,
+        detail:
+          data.message || `${data.makesCount || 0} makes · ${data.totalEstimatedLots || 0} lots`,
         checkedAt: new Date().toLocaleTimeString(),
       });
     } catch {
@@ -201,7 +199,9 @@ export function DashboardHealthInsights({
         body: JSON.stringify({}),
       });
       const data = await resp.json();
-      setAisTestMsg(data.message || (data.ok ? 'AIS handshake verified' : data.error || 'Check AIS key'));
+      setAisTestMsg(
+        data.message || (data.ok ? 'AIS handshake verified' : data.error || 'Check AIS key')
+      );
     } catch {
       setAisTestMsg('AIS test request failed.');
     } finally {
@@ -310,18 +310,19 @@ export function DashboardHealthInsights({
       key: 'ais',
       name: 'Vessel Tracking (AISStream & Global AIS)',
       icon: Wifi,
-      status:
-        aisStatus?.connected
-          ? 'healthy'
-          : aisStatus?.configured
-          ? 'degraded'
-          : 'unconfigured',
+      status: aisStatus?.connected
+        ? 'healthy'
+        : aisStatus?.configured
+        ? 'degraded'
+        : 'unconfigured',
       detail:
         aisTestMsg ||
         (aisStatus
           ? `State: ${aisStatus.state} · ${aisStatus.trackedVesselCount} tracked vessels`
           : 'Awaiting AIS status probe'),
-      lastSync: aisStatus?.lastSyncAt ? new Date(aisStatus.lastSyncAt).toLocaleString() : 'Not synced',
+      lastSync: aisStatus?.lastSyncAt
+        ? new Date(aisStatus.lastSyncAt).toLocaleString()
+        : 'Not synced',
       actionLabel: 'Test Connection',
       onAction: testAisConnection,
     },
@@ -356,31 +357,31 @@ export function DashboardHealthInsights({
       {/* WEBSITE PERFORMANCE OVERVIEW */}
       {/* ===================================================================== */}
       {showWebsite && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                  Website Performance & Public Storefront
+                <Globe className="w-4 h-4 text-[#DC2626]" />
+                <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                  Website Performance &amp; Public Storefront
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Live inventory visibility, buyer inquiries, testimonials & CMS quick controls
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Live inventory visibility, buyer inquiries, testimonials &amp; CMS quick controls
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => onNavigateSection('cms')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
               >
                 Manage Website CMS <ExternalLink className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigateSection('inventory')}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-lg cursor-pointer"
+                className="px-3 py-1.5 text-xs font-semibold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 Featured Vehicles
               </button>
@@ -388,285 +389,305 @@ export function DashboardHealthInsights({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Registered Buyers</div>
-              <div className="text-xl font-bold text-slate-950 dark:text-white tabular-nums mt-1">
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="text-[11px] font-medium text-[#64748B]">Registered Buyers</div>
+              <div className="text-xl font-bold text-[#0F172A] tabular-nums mt-1">
                 {websiteStats.registeredCustomers}
               </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Website Inquiries</div>
-              <div className="text-xl font-bold text-slate-950 dark:text-white tabular-nums mt-1">
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="text-[11px] font-medium text-[#64748B]">Website Inquiries</div>
+              <div className="text-xl font-bold text-[#0F172A] tabular-nums mt-1">
                 {websiteStats.totalInquiries}
               </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Published Vehicles</div>
-              <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="text-[11px] font-medium text-[#64748B]">Published Vehicles</div>
+              <div className="text-xl font-bold text-emerald-700 tabular-nums mt-1">
                 {websiteStats.publishedVehicles}
               </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Auction Listings</div>
-              <div className="text-xl font-bold text-indigo-700 dark:text-indigo-400 tabular-nums mt-1">
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="text-[11px] font-medium text-[#64748B]">Auction Listings</div>
+              <div className="text-xl font-bold text-[#0F172A] tabular-nums mt-1">
                 {websiteStats.auctionPublishedCount}
               </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Inquiry Conversion</div>
-              <div className="text-xl font-bold text-slate-950 dark:text-white tabular-nums mt-1">
-                {websiteStats.inquiryConversionPct !== null ? `${websiteStats.inquiryConversionPct}%` : '—'}
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="text-[11px] font-medium text-[#64748B]">Inquiry Conversion</div>
+              <div className="text-xl font-bold text-[#0F172A] tabular-nums mt-1">
+                {websiteStats.inquiryConversionPct !== null
+                  ? `${websiteStats.inquiryConversionPct}%`
+                  : '—'}
               </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Pending Reviews</div>
-              <div className="text-xl font-bold text-[#c8102e] dark:text-red-400 tabular-nums mt-1">
+            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="text-[11px] font-medium text-[#64748B]">Pending Reviews</div>
+              <div className="text-xl font-bold text-[#DC2626] tabular-nums mt-1">
                 {websiteStats.pendingTestimonials}
               </div>
             </div>
           </div>
 
-          {/* Honest Configuration-Required Notice for Web Traffic Analytics */}
-          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
-            <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-[#64748B]">
+            <Info className="w-4 h-4 text-[#64748B] shrink-0 mt-0.5" />
             <div>
-              <strong className="text-slate-900 dark:text-white">
-                Website Visitors & Most-Viewed Vehicles (Configuration Required):
+              <strong className="text-[#0F172A]">
+                Website Visitors &amp; Most-Viewed Vehicles (Configuration Required):
               </strong>{' '}
-              Google Analytics / GA4 Measurement ID is not configured yet, so visitor pageview telemetry is not shown (no synthetic counts are generated). Promo Banner is currently{' '}
-              <strong>{websiteStats.promoBannerEnabled ? 'ACTIVE' : 'OFF'}</strong> · Approved Testimonials:{' '}
-              <strong>{websiteStats.approvedTestimonials}</strong>.
+              Google Analytics / GA4 Measurement ID is not configured yet, so visitor pageview
+              telemetry is not shown. Promo Banner is currently{' '}
+              <strong className="text-[#0F172A]">
+                {websiteStats.promoBannerEnabled ? 'ACTIVE' : 'OFF'}
+              </strong>{' '}
+              · Approved Testimonials:{' '}
+              <strong className="text-[#0F172A]">{websiteStats.approvedTestimonials}</strong>.
             </div>
           </div>
         </section>
       )}
 
       {/* ===================================================================== */}
-      {/* AI BUSINESS INSIGHTS (READ-ONLY) & API SYSTEM HEALTH */}
+      {/* AI BUSINESS INSIGHTS & API SYSTEM HEALTH */}
       {/* ===================================================================== */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {showAiInsights && (
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                    <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                      AI Executive Business Insights
-                    </h3>
+      {(showAiInsights || showHealth) && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+          {showAiInsights && (
+            <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#DC2626]" />
+                      <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                        Executive Business Insights
+                      </h3>
+                    </div>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Read-only analysis of live authorized records · Never alters database records
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Read-only analysis of live authorized records · Never alters database records
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={aiLoading}
-                  onClick={() => void generateExecutiveAiInsights()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-slate-950 dark:bg-[#c8102e] dark:text-white hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
-                >
-                  <Bot className={`w-3.5 h-3.5 ${aiLoading ? 'animate-pulse' : ''}`} />
-                  {aiLoading ? 'Analyzing...' : aiBriefing ? 'Refresh Briefing' : 'Generate Briefing'}
-                </button>
-              </div>
-
-              {/* Live Deterministic Facts Strip (Always Visible) */}
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-xs space-y-1">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                  Verified Database Facts ({range.label})
-                </div>
-                <ul className="space-y-1 text-slate-700 dark:text-slate-300">
-                  <li>
-                    • Overdue follow-ups requiring action:{' '}
-                    <strong>{analytics.followUps.filter((f) => f.isOverdue).length}</strong> · Delayed shipments:{' '}
-                    <strong>{analytics.delayedShipments.length}</strong>
-                  </li>
-                  <li>
-                    • Open customer receivables:{' '}
-                    <strong>${analytics.accountingSummary.outstandingReceivablesUsd.toLocaleString()}</strong> · Supplier payables:{' '}
-                    <strong>${analytics.accountingSummary.outstandingPayablesUsd.toLocaleString()}</strong>
-                  </li>
-                  <li>
-                    • Leading export market:{' '}
-                    <strong>{analytics.revenueByCountry[0]?.country || 'No orders yet'}</strong>
-                    {analytics.revenueByCountry[0] ? ` (${analytics.revenueByCountry[0].units} units)` : ''}
-                  </li>
-                </ul>
-              </div>
-
-              {aiError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  {aiError}
-                </div>
-              )}
-
-              {aiBriefing ? (
-                <div className="p-3.5 rounded-xl border border-red-200/70 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#c8102e] dark:text-red-400 mb-1.5">
-                    AI Recommendations & Synthesis · Generated {aiGeneratedAt}
-                  </div>
-                  {aiBriefing}
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 text-center">
-                  Click <strong>Generate Briefing</strong> to run an authorized Gemini executive summary covering sales performance, overdue risks, and recommended management actions.
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => onNavigateSection('ai')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#c8102e] dark:text-red-400 hover:underline cursor-pointer"
-              >
-                Open Full AI Operations Assistant <ExternalLink className="w-3 h-3" />
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* API & SYSTEM HEALTH MONITOR */}
-        {showHealth && (
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                  <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                    API & System Health Monitor
-                  </h3>
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Real service diagnostics · Private credentials stay strictly server-side
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowErrorLogs((s) => !s)}
-                  className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer"
-                >
-                  {showErrorLogs ? 'Hide Logs' : `View Logs (${(integrationConfig.errorLogs || []).length})`}
-                </button>
-                {canManageIntegrations && (
                   <button
                     type="button"
-                    onClick={() => onNavigateSection('integrations')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-lg cursor-pointer"
+                    disabled={aiLoading}
+                    onClick={() => void generateExecutiveAiInsights()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
                   >
-                    Integrations <ExternalLink className="w-3 h-3" />
+                    <Bot className={`w-3.5 h-3.5 ${aiLoading ? 'animate-pulse' : ''}`} />
+                    {aiLoading ? 'Analyzing...' : aiBriefing ? 'Refresh Briefing' : 'Generate Briefing'}
                   </button>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs space-y-1.5">
+                  <div className="text-[11px] font-bold text-emerald-700">
+                    Verified Database Facts ({range.label})
+                  </div>
+                  <ul className="space-y-1 text-[#0F172A]">
+                    <li>
+                      • Overdue follow-ups requiring action:{' '}
+                      <strong>{analytics.followUps.filter((f) => f.isOverdue).length}</strong> · Delayed shipments:{' '}
+                      <strong>{analytics.delayedShipments.length}</strong>
+                    </li>
+                    <li>
+                      • Open customer receivables:{' '}
+                      <strong className="tabular-nums">
+                        ${analytics.accountingSummary.outstandingReceivablesUsd.toLocaleString()}
+                      </strong>{' '}
+                      · Supplier payables:{' '}
+                      <strong className="tabular-nums">
+                        ${analytics.accountingSummary.outstandingPayablesUsd.toLocaleString()}
+                      </strong>
+                    </li>
+                    <li>
+                      • Leading export market:{' '}
+                      <strong>{analytics.revenueByCountry[0]?.country || 'No orders yet'}</strong>
+                      {analytics.revenueByCountry[0]
+                        ? ` (${analytics.revenueByCountry[0].units} units)`
+                        : ''}
+                    </li>
+                  </ul>
+                </div>
+
+                {aiError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[#DC2626] text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    {aiError}
+                  </div>
+                )}
+
+                {aiBriefing ? (
+                  <div className="p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-xs text-[#0F172A] whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                    <div className="text-[11px] font-bold text-[#DC2626] mb-1.5">
+                      Executive Synthesis · Generated {aiGeneratedAt}
+                    </div>
+                    {aiBriefing}
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl border border-dashed border-[#CBD5E1] text-xs text-[#64748B] text-center">
+                    Click <strong className="text-[#0F172A]">Generate Briefing</strong> to run an executive summary covering sales performance, overdue risks, and recommended actions.
+                  </div>
                 )}
               </div>
-            </div>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-              {serviceRows.map((svc) => {
-                const Icon = svc.icon;
-                const isHealthy = svc.status === 'healthy';
-                const isDegraded = svc.status === 'degraded' || svc.status === 'unconfigured';
-                return (
-                  <div
-                    key={svc.key}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('ai')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#DC2626] hover:underline cursor-pointer"
+                >
+                  Open Full Operations Assistant <ExternalLink className="w-3 h-3" />
+                </button>
+              </div>
+            </section>
+          )}
+
+          {showHealth && (
+            <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-[#DC2626]" />
+                    <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                      API &amp; System Health Monitor
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    Real service diagnostics · Private credentials stay strictly server-side
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowErrorLogs((s) => !s)}
+                    className="px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] bg-white border border-[#E2E8F0] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isHealthy
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : isDegraded
-                            ? 'text-red-500'
-                            : 'text-rose-500'
-                        }`}
-                      />
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-950 dark:text-white flex items-center gap-1.5">
-                          {svc.name}
-                          {isHealthy ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                          ) : (
-                            <WifiOff className="w-3.5 h-3.5 text-red-500" />
-                          )}
+                    {showErrorLogs
+                      ? 'Hide Logs'
+                      : `View Logs (${(integrationConfig.errorLogs || []).length})`}
+                  </button>
+                  {canManageIntegrations && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateSection('integrations')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A] hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      Integrations <ExternalLink className="w-3 h-3 text-[#64748B]" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden">
+                {serviceRows.map((svc) => {
+                  const Icon = svc.icon;
+                  const isHealthy = svc.status === 'healthy';
+                  const isDegraded = svc.status === 'degraded' || svc.status === 'unconfigured';
+                  return (
+                    <div
+                      key={svc.key}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white hover:bg-[#F8FAFC]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            isHealthy
+                              ? 'text-emerald-600'
+                              : isDegraded
+                              ? 'text-amber-600'
+                              : 'text-[#DC2626]'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#0F172A] flex items-center gap-1.5">
+                            {svc.name}
+                            {isHealthy ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <WifiOff className="w-3.5 h-3.5 text-[#DC2626]" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#64748B] truncate">{svc.detail}</div>
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">{svc.detail}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="hidden sm:inline text-[10px] tabular-nums text-[#64748B]">
+                          {svc.lastSync}
+                        </span>
+                        {svc.actionLabel && svc.onAction && (
+                          <button
+                            type="button"
+                            disabled={testingKey === svc.key}
+                            onClick={() => void svc.onAction?.()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 rounded-md cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 text-[#64748B] ${
+                                testingKey === svc.key ? 'animate-spin' : ''
+                              }`}
+                            />
+                            {svc.actionLabel}
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="hidden sm:inline text-[10px] tabular-nums text-slate-400">
-                        {svc.lastSync}
-                      </span>
-                      {svc.actionLabel && svc.onAction && (
-                        <button
-                          type="button"
-                          disabled={testingKey === svc.key}
-                          onClick={() => void svc.onAction?.()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${testingKey === svc.key ? 'animate-spin' : ''}`} />
-                          {svc.actionLabel}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {showErrorLogs && (
-              <div className="p-3 rounded-xl bg-slate-950 text-slate-200 tabular-nums text-[11px] max-h-40 overflow-y-auto space-y-1">
-                {(integrationConfig.errorLogs || []).length === 0 ? (
-                  <div className="text-slate-400">No recent API integration error logs recorded.</div>
-                ) : (
-                  (integrationConfig.errorLogs || []).slice(0, 15).map((log) => (
-                    <div key={log.id} className="flex gap-2">
-                      <span className="text-slate-500 shrink-0">{log.timestamp.slice(0, 19)}</span>
-                      <span className="text-red-400 uppercase shrink-0">[{log.provider}]</span>
-                      <span className="truncate">{log.message}</span>
-                    </div>
-                  ))
-                )}
+                  );
+                })}
               </div>
-            )}
-          </section>
-        )}
-      </div>
+
+              {showErrorLogs && (
+                <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A] tabular-nums text-[11px] max-h-40 overflow-y-auto space-y-1">
+                  {(integrationConfig.errorLogs || []).length === 0 ? (
+                    <div className="text-[#64748B]">No recent API integration error logs recorded.</div>
+                  ) : (
+                    (integrationConfig.errorLogs || []).slice(0, 15).map((log) => (
+                      <div key={log.id} className="flex gap-2">
+                        <span className="text-[#64748B] shrink-0">{log.timestamp.slice(0, 19)}</span>
+                        <span className="text-[#DC2626] font-semibold uppercase shrink-0">
+                          [{log.provider}]
+                        </span>
+                        <span className="truncate">{log.message}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* RECENT ACTIVITY & IMMUTABLE AUDIT LOGS */}
       {/* ===================================================================== */}
       {showAuditLogs && canViewAudit && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                  Recent Activity & Immutable Audit Trail ({auditLogs.length})
+                <History className="w-4 h-4 text-[#DC2626]" />
+                <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                  Recent Activity &amp; Immutable Audit Trail ({auditLogs.length})
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Append-only security ledger enforced by Firestore rules · No records can be modified or deleted
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Append-only security ledger enforced by Firestore rules
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={auditSearch}
                   onChange={(e) => setAuditSearch(e.target.value)}
                   placeholder="Search user, action, ID..."
-                  className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                 />
               </div>
               <select
                 value={auditModule}
                 onChange={(e) => setAuditModule(e.target.value)}
-                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
               >
                 {auditTargets.map((t) => (
                   <option key={t} value={t}>
@@ -677,21 +698,21 @@ export function DashboardHealthInsights({
             </div>
           </div>
 
-          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-[10px] uppercase tracking-wider text-slate-500">
+              <thead className="bg-[#F8FAFC] text-[10px] uppercase tracking-wider text-[#64748B]">
                 <tr>
-                  <th className="px-3 py-2">Timestamp</th>
-                  <th className="px-3 py-2">Actor / Role</th>
-                  <th className="px-3 py-2">Action</th>
-                  <th className="px-3 py-2">Module / Target</th>
-                  <th className="px-3 py-2">Summary</th>
+                  <th className="px-3 py-2.5">Timestamp</th>
+                  <th className="px-3 py-2.5">Actor / Role</th>
+                  <th className="px-3 py-2.5">Action</th>
+                  <th className="px-3 py-2.5">Module / Target</th>
+                  <th className="px-3 py-2.5">Summary</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#E2E8F0]">
                 {filteredAuditLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                    <td colSpan={5} className="px-4 py-6 text-center text-[#64748B]">
                       No audit events match your filter.
                     </td>
                   </tr>
@@ -699,21 +720,23 @@ export function DashboardHealthInsights({
                   filteredAuditLogs.map((log) => {
                     const ms = parseRecordDateMs(log.createdAt);
                     return (
-                      <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-2 tabular-nums text-[11px] text-slate-500 whitespace-nowrap">
+                      <tr key={log.id} className="bg-white hover:bg-[#F8FAFC]">
+                        <td className="px-3 py-2.5 tabular-nums text-[11px] text-[#64748B] whitespace-nowrap">
                           {ms ? new Date(ms).toLocaleString() : 'Logged'}
                         </td>
-                        <td className="px-3 py-2 whitespace-nowrap">
-                          <div className="font-semibold text-slate-900 dark:text-white">{log.actorEmail}</div>
-                          <div className="text-[10px] uppercase tabular-nums text-slate-500">{log.actorRole}</div>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="font-semibold text-[#0F172A]">{log.actorEmail}</div>
+                          <div className="text-[10px] uppercase tabular-nums text-[#64748B]">
+                            {log.actorRole}
+                          </div>
                         </td>
-                        <td className="px-3 py-2 tabular-nums font-semibold text-[#c8102e] dark:text-red-400 whitespace-nowrap">
+                        <td className="px-3 py-2.5 tabular-nums font-semibold text-[#DC2626] whitespace-nowrap">
                           {log.action}
                         </td>
-                        <td className="px-3 py-2 tabular-nums text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        <td className="px-3 py-2.5 tabular-nums text-[11px] text-[#64748B] whitespace-nowrap">
                           {log.targetType} · {log.targetId.slice(0, 16)}
                         </td>
-                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300 max-w-md truncate">
+                        <td className="px-3 py-2.5 text-[#0F172A] max-w-md truncate">
                           {log.summary}
                         </td>
                       </tr>

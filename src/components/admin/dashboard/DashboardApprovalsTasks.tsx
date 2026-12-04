@@ -1,32 +1,14 @@
 import {
   BellRing,
-  Building2,
   Calendar,
-  Car,
   Check,
   CheckCircle2,
   CheckSquare,
   ClipboardCheck,
-  CreditCard,
   Edit3,
-  FileBarChart2,
-  FilePlus2,
-  FileSpreadsheet,
-  FileText,
-  Gavel,
-  Globe,
-  Megaphone,
   MessageSquarePlus,
-  PackagePlus,
   Plus,
-  Receipt,
-  ShieldAlert,
-  Ship,
-  Upload,
-  UserPlus,
-  Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatMoney } from '../../../data/ports';
@@ -78,11 +60,17 @@ interface DashboardApprovalsTasksProps {
   showApprovals: boolean;
   showTasks: boolean;
   showQuickActions: boolean;
+  compactStack?: boolean;
   approvalHandlers: ApprovalActionHandlers;
   onCreateTask: (input: Omit<TeamTask, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onUpdateTaskDetails: (
     id: string,
-    updates: Partial<Pick<TeamTask, 'title' | 'description' | 'department' | 'assignedToName' | 'priority' | 'status' | 'dueDate'>>
+    updates: Partial<
+      Pick<
+        TeamTask,
+        'title' | 'description' | 'department' | 'assignedToName' | 'priority' | 'status' | 'dueDate'
+      >
+    >
   ) => Promise<void>;
   onQuickAction: (actionId: string) => void;
   onNavigateSection: (section: string) => void;
@@ -123,11 +111,10 @@ export function DashboardApprovalsTasks({
   hrEmployees,
   showApprovals,
   showTasks,
-  showQuickActions,
+  compactStack = false,
   approvalHandlers,
   onCreateTask,
   onUpdateTaskDetails,
-  onQuickAction,
   onNavigateSection,
 }: DashboardApprovalsTasksProps) {
   const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
@@ -161,9 +148,32 @@ export function DashboardApprovalsTasks({
   const pendingApprovals = useMemo<UnifiedApprovalItem[]>(() => {
     const items: UnifiedApprovalItem[] = [];
 
+    if (canApproveUsers) {
+      for (const u of users.filter(
+        (usr) => (usr.role === 'customer' || usr.role === 'dealer') && !usr.verified
+      )) {
+        const ms = parseRecordDateMs(u.createdAt);
+        items.push({
+          id: `kyc-${u.uid}`,
+          kind: 'customer_kyc',
+          typeLabel: u.role === 'dealer' ? 'Dealer Verification' : 'Customer KYC Approval',
+          reference: u.email,
+          requestedBy: u.displayName,
+          department: 'CRM & Onboarding',
+          dateLabel: ms ? new Date(ms).toISOString().slice(0, 10) : 'Pending KYC',
+          priority: u.role === 'dealer' ? 'high' : 'medium',
+          details: `${u.companyName || 'Individual Buyer'} · ${u.country || 'Unspecified country'} · ${u.phone || 'No phone'}`,
+          status: 'UNVERIFIED',
+          raw: u,
+        });
+      }
+    }
+
     if (canApproveAccounts) {
       for (const f of financeRecords.filter(
-        (r) => (r.type === 'payment' || r.type === 'expense') && (r.status === 'pending' || r.status === 'overdue')
+        (r) =>
+          (r.type === 'payment' || r.type === 'expense') &&
+          (r.status === 'pending' || r.status === 'overdue')
       )) {
         items.push({
           id: `pay-${f.id}`,
@@ -200,28 +210,11 @@ export function DashboardApprovalsTasks({
       }
     }
 
-    if (canApproveUsers) {
-      for (const u of users.filter((usr) => (usr.role === 'customer' || usr.role === 'dealer') && !usr.verified)) {
-        const ms = parseRecordDateMs(u.createdAt);
-        items.push({
-          id: `kyc-${u.uid}`,
-          kind: 'customer_kyc',
-          typeLabel: u.role === 'dealer' ? 'Dealer Verification' : 'Customer KYC Approval',
-          reference: u.email,
-          requestedBy: u.displayName,
-          department: 'CRM & Onboarding',
-          dateLabel: ms ? new Date(ms).toISOString().slice(0, 10) : 'Pending KYC',
-          priority: u.role === 'dealer' ? 'high' : 'medium',
-          details: `${u.companyName || 'Individual Buyer'} · ${u.country || 'Unspecified country'} · ${u.phone || 'No phone'}`,
-          status: 'UNVERIFIED',
-          raw: u,
-        });
-      }
-    }
-
     if (canConvertSales) {
       const convertedQuoteIds = new Set(orders.map((o) => o.quotationId).filter(Boolean));
-      for (const q of quotations.filter((qt) => qt.status === 'approved' && !convertedQuoteIds.has(qt.id))) {
+      for (const q of quotations.filter(
+        (qt) => qt.status === 'approved' && !convertedQuoteIds.has(qt.id)
+      )) {
         items.push({
           id: `qt-${q.id}`,
           kind: 'quote_convert',
@@ -232,7 +225,7 @@ export function DashboardApprovalsTasks({
           dateLabel: q.approvedAt ? q.approvedAt.slice(0, 10) : q.validUntil,
           priority: 'high',
           amountUsd: q.totalCifUsd,
-          details: `${q.vehicleTitle} · Max Bid Authorized: ${fmt(q.authorizedMaxBidUsd)} · Port: ${q.destinationPortName}`,
+          details: `${q.vehicleTitle} · Max Bid: ${fmt(q.authorizedMaxBidUsd)} · Port: ${q.destinationPortName}`,
           status: 'APPROVED QUOTE',
           raw: q,
         });
@@ -309,9 +302,15 @@ export function DashboardApprovalsTasks({
       } else if (rejectModalItem.kind === 'leave') {
         await approvalHandlers.onRejectLeave(rejectModalItem.raw as HrLeaveRequest, reason);
       } else if (rejectModalItem.kind === 'customer_kyc') {
-        await approvalHandlers.onRejectCustomerVerification(rejectModalItem.raw as UserProfile, reason);
+        await approvalHandlers.onRejectCustomerVerification(
+          rejectModalItem.raw as UserProfile,
+          reason
+        );
       } else if (rejectModalItem.kind === 'testimonial') {
-        await approvalHandlers.onRejectTestimonial(rejectModalItem.raw as CustomerTestimonial, reason);
+        await approvalHandlers.onRejectTestimonial(
+          rejectModalItem.raw as CustomerTestimonial,
+          reason
+        );
       } else if (rejectModalItem.kind === 'quote_convert') {
         await approvalHandlers.onRequestApprovalInfo(
           `Hold order conversion for ${rejectModalItem.reference}`,
@@ -326,10 +325,18 @@ export function DashboardApprovalsTasks({
     }
   };
 
-  // Operational Reminders derived from live collections
   const operationalReminders = useMemo(() => {
-    const list: Array<{ id: string; category: string; title: string; due: string; section: string; urgent: boolean }> = [];
-    for (const inv of financeRecords.filter((f) => f.type === 'invoice' && (f.status === 'overdue' || f.status === 'pending'))) {
+    const list: Array<{
+      id: string;
+      category: string;
+      title: string;
+      due: string;
+      section: string;
+      urgent: boolean;
+    }> = [];
+    for (const inv of financeRecords.filter(
+      (f) => f.type === 'invoice' && (f.status === 'overdue' || f.status === 'pending')
+    )) {
       list.push({
         id: `rem-pay-${inv.id}`,
         category: 'Payment Reminder',
@@ -339,7 +346,9 @@ export function DashboardApprovalsTasks({
         urgent: inv.status === 'overdue',
       });
     }
-    for (const sr of sourcingRequests.filter((s) => s.status === 'new' || s.status === 'options_sent')) {
+    for (const sr of sourcingRequests.filter(
+      (s) => s.status === 'new' || s.status === 'options_sent'
+    )) {
       list.push({
         id: `rem-auc-${sr.id}`,
         category: 'Auction Sourcing',
@@ -349,7 +358,9 @@ export function DashboardApprovalsTasks({
         urgent: sr.status === 'new',
       });
     }
-    for (const o of orders.filter((ord) => ['export_docs_ready', 'shipment_booked', 'shipped'].includes(ord.milestone))) {
+    for (const o of orders.filter((ord) =>
+      ['export_docs_ready', 'shipment_booked', 'shipped'].includes(ord.milestone)
+    )) {
       list.push({
         id: `rem-ship-${o.id}`,
         category: 'Shipping Milestone',
@@ -371,10 +382,14 @@ export function DashboardApprovalsTasks({
       if (taskTab === 'my') return myName && t.assignedToName.toLowerCase().includes(myName);
       if (taskTab === 'department') return !myDept || t.department.toLowerCase() === myDept;
       if (taskTab === 'pending') return t.status !== 'done';
-      if (taskTab === 'overdue') return t.status !== 'done' && Boolean(t.dueDate && t.dueDate < todayStr);
+      if (taskTab === 'overdue')
+        return t.status !== 'done' && Boolean(t.dueDate && t.dueDate < todayStr);
       if (taskTab === 'completed') return t.status === 'done';
       if (taskTab === 'upcoming')
-        return t.status !== 'done' && Boolean(t.dueDate && t.dueDate >= todayStr && t.dueDate <= inSevenDays);
+        return (
+          t.status !== 'done' &&
+          Boolean(t.dueDate && t.dueDate >= todayStr && t.dueDate <= inSevenDays)
+        );
       return true;
     });
   }, [teamTasks, taskTab, staffProfile, todayStr]);
@@ -427,175 +442,149 @@ export function DashboardApprovalsTasks({
     }
   };
 
-  const QUICK_ACTIONS = [
-    { id: 'add_customer', label: 'Add Customer', icon: UserPlus, section: 'crm' },
-    { id: 'add_lead', label: 'Add Lead', icon: Users, section: 'crm' },
-    { id: 'add_vehicle', label: 'Add Vehicle', icon: Car, section: 'inventory' },
-    { id: 'create_quotation', label: 'Create Quotation', icon: FilePlus2, section: 'sales' },
-    { id: 'create_order', label: 'Create Order', icon: PackagePlus, section: 'orders' },
-    { id: 'proforma_invoice', label: 'Proforma Invoice', icon: FileSpreadsheet, section: 'accounts' },
-    { id: 'commercial_invoice', label: 'Commercial Invoice', icon: Receipt, section: 'accounts' },
-    { id: 'record_payment', label: 'Record Payment', icon: CreditCard, section: 'accounts' },
-    { id: 'record_expense', label: 'Record Expense', icon: Building2, section: 'accounts' },
-    { id: 'create_shipment', label: 'Create Shipment', icon: Ship, section: 'logistics' },
-    { id: 'auction_bid', label: 'Submit Auction Bid', icon: Gavel, section: 'auctions' },
-    { id: 'add_employee', label: 'Add Employee', icon: UserPlus, section: 'hr' },
-    { id: 'create_user', label: 'Create User', icon: ShieldAlert, section: 'users' },
-    { id: 'upload_document', label: 'Upload Document', icon: Upload, section: 'documents' },
-    { id: 'create_announcement', label: 'Announcement', icon: Megaphone, section: 'cms' },
-    { id: 'generate_report', label: 'Generate Report', icon: FileBarChart2, section: 'reports' },
-    { id: 'publish_vehicle', label: 'Publish Vehicle', icon: Globe, section: 'inventory' },
-    { id: 'update_website', label: 'Update Website', icon: FileText, section: 'cms' },
-  ];
-
   return (
     <div className="space-y-6">
       {/* ===================================================================== */}
-      {/* QUICK ACTIONS COMMAND GRID (All 18 Actions) */}
-      {/* ===================================================================== */}
-      {showQuickActions && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                  Executive Quick Actions
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Direct launchpad into authorized creation forms & operational workflows
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
-            {QUICK_ACTIONS.map((qa) => {
-              const Icon = qa.icon;
-              return (
-                <button
-                  key={qa.id}
-                  type="button"
-                  onClick={() => onQuickAction(qa.id)}
-                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#c8102e]/70 dark:hover:border-[#c8102e]/70 bg-slate-50/50 dark:bg-slate-950/40 hover:bg-red-50/50 dark:hover:bg-red-950/20 text-left transition-colors cursor-pointer group"
-                >
-                  <Icon className="w-4 h-4 text-slate-500 dark:text-slate-400 group-hover:text-[#c8102e] dark:group-hover:text-red-400 shrink-0" />
-                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                    {qa.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* ===================================================================== */}
-      {/* PENDING APPROVALS CENTER */}
+      {/* PENDING APPROVALS CENTER (Crisp Light Enterprise Surface) */}
       {/* ===================================================================== */}
       {showApprovals && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <ClipboardCheck className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                  Pending Approvals Center ({pendingApprovals.length})
-                </h3>
+                <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-100 text-[#DC2626] flex items-center justify-center shrink-0">
+                  <ClipboardCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                    Pending Approvals Center ({pendingApprovals.length})
+                  </h3>
+                  <p className="text-xs text-[#64748B]">
+                    Review and approve KYC, payments, leave &amp; quotes immediately
+                  </p>
+                </div>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Every approval or rejection persists to Firestore and writes an immutable Audit Log entry
-              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {(
-                [
-                  ['ALL', 'All'],
-                  ['payment', 'Payments'],
-                  ['leave', 'HR Leave'],
-                  ['customer_kyc', 'Customer KYC'],
-                  ['quote_convert', 'Orders / Quotes'],
-                  ['testimonial', 'Website CMS'],
-                ] as const
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setApprovalFilter(k)}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                    approvalFilter === k
-                      ? 'bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
+
+            {compactStack ? (
+              <select
+                aria-label="Filter pending approvals"
+                value={approvalFilter}
+                onChange={(e) =>
+                  setApprovalFilter(e.target.value as 'ALL' | UnifiedApprovalItem['kind'])
+                }
+                className="h-9 px-2.5 text-xs font-semibold rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] cursor-pointer"
+              >
+                <option value="ALL">All Queues ({pendingApprovals.length})</option>
+                <option value="customer_kyc">Customer KYC</option>
+                <option value="payment">Payments</option>
+                <option value="leave">HR Leave</option>
+                <option value="quote_convert">Orders / Quotes</option>
+                <option value="testimonial">Website CMS</option>
+              </select>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    ['ALL', 'All'],
+                    ['customer_kyc', 'Customer KYC'],
+                    ['payment', 'Payments'],
+                    ['leave', 'HR Leave'],
+                    ['quote_convert', 'Orders / Quotes'],
+                    ['testimonial', 'Website CMS'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setApprovalFilter(k)}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors ${
+                      approvalFilter === k
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-[#F8FAFC] border border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {filteredApprovals.length === 0 ? (
-            <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-800/40 text-center space-y-1">
-              <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
-              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-center space-y-1.5">
+              <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
+              <div className="text-sm font-semibold text-[#0F172A]">
                 Zero pending approvals in this queue
               </div>
-              <div className="text-xs text-slate-500">
-                All authorized payment verifications, leave requests, KYC checks, and quotes are up to date.
+              <div className="text-xs text-[#64748B]">
+                All authorized KYC checks, payment verifications, leave requests, and quotes are up to date.
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-              {filteredApprovals.slice(0, 10).map((item) => {
+            <div
+              className={
+                compactStack
+                  ? 'space-y-3 max-h-[680px] overflow-y-auto pr-0.5'
+                  : 'grid grid-cols-1 lg:grid-cols-2 gap-4'
+              }
+            >
+              {filteredApprovals.slice(0, compactStack ? 8 : 12).map((item) => {
                 const isBusy = busyApprovalId === item.id;
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40 flex flex-col justify-between gap-3"
+                    className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white transition-colors flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-bold uppercase tracking-wider text-[#c8102e] dark:text-red-400">
+                        <span className="font-semibold text-[#DC2626] truncate">
                           {item.typeLabel} · {item.department}
                         </span>
                         <span
-                          className={`font-bold uppercase ${
+                          className={`font-semibold uppercase shrink-0 ${
                             item.priority === 'urgent'
-                              ? 'text-rose-600 dark:text-rose-400'
+                              ? 'text-[#DC2626]'
                               : item.priority === 'high'
-                              ? 'text-[#c8102e] dark:text-red-400'
-                              : 'text-slate-500'
+                              ? 'text-amber-600'
+                              : 'text-[#64748B]'
                           }`}
                         >
                           {item.priority}
                         </span>
                       </div>
                       <div className="flex items-baseline justify-between gap-2">
-                        <div className="text-sm font-bold text-slate-950 dark:text-white truncate">
-                          {item.reference} — {item.requestedBy}
+                        <div className="text-sm font-bold text-[#0F172A] truncate">
+                          {item.requestedBy}
                         </div>
                         {typeof item.amountUsd === 'number' && item.amountUsd > 0 && (
-                          <div className="text-sm font-bold tabular-nums text-slate-950 dark:text-white shrink-0">
+                          <div className="text-sm font-bold tabular-nums text-[#0F172A] shrink-0">
                             {fmt(item.amountUsd)}
                           </div>
                         )}
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
-                        {item.details}
-                      </p>
-                      <div className="text-[11px] tabular-nums text-slate-500">
-                        Date: {item.dateLabel} · Status: {item.status}
+                      <div className="text-xs font-medium text-[#64748B] truncate">
+                        {item.reference}
+                      </div>
+                      <p className="text-xs text-[#64748B] line-clamp-2">{item.details}</p>
+                      <div className="text-[11px] tabular-nums text-[#64748B]">
+                        Date: {item.dateLabel} · {item.status}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#E2E8F0]">
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleApprove(item)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg cursor-pointer transition-colors"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        {isBusy ? 'Saving...' : item.kind === 'quote_convert' ? 'Approve & Create Order' : 'Approve'}
+                        {isBusy
+                          ? 'Saving...'
+                          : item.kind === 'quote_convert'
+                          ? 'Approve & Order'
+                          : 'Approve'}
                       </button>
                       <button
                         type="button"
@@ -604,31 +593,33 @@ export function DashboardApprovalsTasks({
                           setRejectModalItem(item);
                           setRejectReason('');
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#DC2626] bg-white border border-rose-200 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
                       >
                         <X className="w-3.5 h-3.5" /> Reject
                       </button>
                       <button
                         type="button"
                         onClick={() => setDetailModalItem(item)}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-200/70 rounded-lg cursor-pointer"
                       >
-                        View Details
+                        Details
                       </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() =>
-                          void approvalHandlers.onRequestApprovalInfo(
-                            `Info requested: ${item.typeLabel} (${item.reference})`,
-                            `Follow up with ${item.requestedBy} regarding ${item.details}`,
-                            item.requestedBy
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white cursor-pointer ml-auto"
-                      >
-                        <MessageSquarePlus className="w-3.5 h-3.5" /> Request Info
-                      </button>
+                      {!compactStack && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void approvalHandlers.onRequestApprovalInfo(
+                              `Info requested: ${item.typeLabel} (${item.reference})`,
+                              `Follow up with ${item.requestedBy} regarding ${item.details}`,
+                              item.requestedBy
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#64748B] hover:text-[#0F172A] cursor-pointer ml-auto"
+                        >
+                          <MessageSquarePlus className="w-3.5 h-3.5" /> Request Info
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -639,32 +630,32 @@ export function DashboardApprovalsTasks({
       )}
 
       {/* ===================================================================== */}
-      {/* TASK & REMINDER MANAGEMENT */}
+      {/* TASK & REMINDER MANAGEMENT (Crisp Light Enterprise Surface) */}
       {/* ===================================================================== */}
       {showTasks && (
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <CheckSquare className="w-4 h-4 text-[#c8102e] dark:text-red-400" />
-                <h3 className="text-base font-bold text-slate-950 dark:text-white tracking-tight">
-                  Task & Operational Reminder Management
+                <CheckSquare className="w-4 h-4 text-[#DC2626]" />
+                <h3 className="text-base font-bold text-[#0F172A] tracking-tight">
+                  Task &amp; Operational Reminder Management
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-[#64748B] mt-0.5">
                 Create, assign, complete, and reschedule tasks synced live to Firestore
               </p>
             </div>
             <button
               type="button"
               onClick={openCreateTask}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer transition-colors"
             >
               <Plus className="w-3.5 h-3.5" /> New Task
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs border-b border-[#E2E8F0] pb-3">
             {(
               [
                 ['pending', `Pending (${teamTasks.filter((t) => t.status !== 'done').length})`],
@@ -683,10 +674,10 @@ export function DashboardApprovalsTasks({
                 key={id}
                 type="button"
                 onClick={() => setTaskTab(id)}
-                className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors ${
                   taskTab === id
-                    ? 'bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-[#DC2626] text-white'
+                    : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC]'
                 }`}
               >
                 {label}
@@ -697,44 +688,44 @@ export function DashboardApprovalsTasks({
           {taskTab === 'reminders' ? (
             <div className="space-y-2">
               {operationalReminders.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">No active operational reminders.</p>
+                <p className="text-xs text-[#64748B] py-4 text-center">
+                  No active operational reminders.
+                </p>
               ) : (
                 operationalReminders.map((r) => (
                   <div
                     key={r.id}
                     onClick={() => onNavigateSection(r.section)}
-                    className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <BellRing
                         className={`w-4 h-4 shrink-0 ${
-                          r.urgent ? 'text-rose-500' : 'text-red-500'
+                          r.urgent ? 'text-[#DC2626]' : 'text-amber-600'
                         }`}
                       />
                       <div className="min-w-0">
-                        <div className="text-[11px] font-bold uppercase text-slate-500">{r.category}</div>
-                        <div className="text-xs font-semibold text-slate-950 dark:text-white truncate">
-                          {r.title}
-                        </div>
+                        <div className="text-[11px] font-semibold text-[#64748B]">{r.category}</div>
+                        <div className="text-xs font-semibold text-[#0F172A] truncate">{r.title}</div>
                       </div>
                     </div>
-                    <span className="text-[11px] tabular-nums text-slate-500 shrink-0">{r.due}</span>
+                    <span className="text-[11px] tabular-nums text-[#64748B] shrink-0">{r.due}</span>
                   </div>
                 ))
               )}
             </div>
           ) : filteredTasks.length === 0 ? (
-            <div className="p-6 text-center text-xs text-slate-500">
-              No tasks in this view. Click <strong>New Task</strong> to assign work.
+            <div className="p-6 text-center text-xs text-[#64748B]">
+              No tasks in this view. Click <strong className="text-[#0F172A]">New Task</strong> to assign work.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden">
               {filteredTasks.slice(0, 10).map((t) => {
                 const isOverdue = t.status !== 'done' && Boolean(t.dueDate && t.dueDate < todayStr);
                 return (
                   <div
                     key={t.id}
-                    className="p-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    className="p-3.5 flex flex-wrap items-center justify-between gap-3 bg-white hover:bg-[#F8FAFC]"
                   >
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <button
@@ -748,7 +739,7 @@ export function DashboardApprovalsTasks({
                         className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
                           t.status === 'done'
                             ? 'bg-emerald-600 border-emerald-600 text-white'
-                            : 'border-slate-300 dark:border-slate-600'
+                            : 'border-slate-300 bg-white'
                         }`}
                       >
                         {t.status === 'done' && <Check className="w-3 h-3" />}
@@ -756,14 +747,12 @@ export function DashboardApprovalsTasks({
                       <div className="min-w-0">
                         <div
                           className={`text-xs font-bold ${
-                            t.status === 'done'
-                              ? 'line-through text-slate-400'
-                              : 'text-slate-950 dark:text-white'
+                            t.status === 'done' ? 'line-through text-[#94A3B8]' : 'text-[#0F172A]'
                           }`}
                         >
                           {t.title}
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-[#64748B] mt-0.5">
                           {t.department} · Assigned to {t.assignedToName || 'Unassigned'} · Priority:{' '}
                           <span className="uppercase font-semibold">{t.priority}</span>
                         </div>
@@ -773,9 +762,7 @@ export function DashboardApprovalsTasks({
                     <div className="flex items-center gap-3 text-xs shrink-0">
                       <span
                         className={`inline-flex items-center gap-1 tabular-nums text-[11px] ${
-                          isOverdue
-                            ? 'text-rose-600 dark:text-rose-400 font-bold'
-                            : 'text-slate-500'
+                          isOverdue ? 'text-[#DC2626] font-bold' : 'text-[#64748B]'
                         }`}
                       >
                         <Calendar className="w-3 h-3" />
@@ -784,9 +771,9 @@ export function DashboardApprovalsTasks({
                       <button
                         type="button"
                         onClick={() => openEditTask(t)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 rounded-md cursor-pointer"
                       >
-                        <Edit3 className="w-3 h-3" /> Edit / Reschedule
+                        <Edit3 className="w-3 h-3" /> Edit
                       </button>
                     </div>
                   </div>
@@ -799,21 +786,21 @@ export function DashboardApprovalsTasks({
 
       {/* Reject Reason Confirmation Modal */}
       {rejectModalItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-slate-950 dark:text-white">
+              <h4 className="text-sm font-bold text-[#0F172A]">
                 Confirm Rejection — {rejectModalItem.reference}
               </h4>
               <button
                 type="button"
                 onClick={() => setRejectModalItem(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-[#64748B] hover:text-[#0F172A] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-[#64748B]">
               A mandatory rejection reason is required and will be permanently logged in the Audit Trail.
             </p>
             <textarea
@@ -821,13 +808,13 @@ export function DashboardApprovalsTasks({
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="Enter specific reason for rejecting this request..."
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/20 focus:border-[#DC2626]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRejectModalItem(null)}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                className="px-3 py-1.5 text-xs font-semibold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
@@ -835,7 +822,7 @@ export function DashboardApprovalsTasks({
                 type="button"
                 disabled={!rejectReason.trim() || busyApprovalId === rejectModalItem.id}
                 onClick={() => void handleConfirmReject()}
-                className="px-3.5 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 Confirm Reject
               </button>
@@ -846,35 +833,50 @@ export function DashboardApprovalsTasks({
 
       {/* Approval Details Modal */}
       {detailModalItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-slate-950 dark:text-white">
-                {detailModalItem.typeLabel}
-              </h4>
+              <h4 className="text-sm font-bold text-[#0F172A]">{detailModalItem.typeLabel}</h4>
               <button
                 type="button"
                 onClick={() => setDetailModalItem(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-[#64748B] hover:text-[#0F172A] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs space-y-2 text-slate-700 dark:text-slate-300">
-              <div><strong>Reference:</strong> {detailModalItem.reference}</div>
-              <div><strong>Requested By:</strong> {detailModalItem.requestedBy}</div>
-              <div><strong>Department:</strong> {detailModalItem.department}</div>
-              <div><strong>Date:</strong> {detailModalItem.dateLabel}</div>
+            <div className="text-xs space-y-2 text-[#0F172A]">
+              <div>
+                <span className="text-[#64748B]">Reference:</span>{' '}
+                <strong>{detailModalItem.reference}</strong>
+              </div>
+              <div>
+                <span className="text-[#64748B]">Requested By:</span>{' '}
+                <strong>{detailModalItem.requestedBy}</strong>
+              </div>
+              <div>
+                <span className="text-[#64748B]">Department:</span>{' '}
+                <strong>{detailModalItem.department}</strong>
+              </div>
+              <div>
+                <span className="text-[#64748B]">Date:</span>{' '}
+                <strong>{detailModalItem.dateLabel}</strong>
+              </div>
               {typeof detailModalItem.amountUsd === 'number' && (
-                <div><strong>Amount:</strong> {fmt(detailModalItem.amountUsd)}</div>
+                <div>
+                  <span className="text-[#64748B]">Amount:</span>{' '}
+                  <strong className="tabular-nums">{fmt(detailModalItem.amountUsd)}</strong>
+                </div>
               )}
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800">{detailModalItem.details}</div>
+              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A]">
+                {detailModalItem.details}
+              </div>
             </div>
             <div className="flex justify-end pt-2">
               <button
                 type="button"
                 onClick={() => setDetailModalItem(null)}
-                className="px-3.5 py-1.5 text-xs font-semibold bg-slate-950 text-white dark:bg-[#c8102e] dark:text-white rounded-lg cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-semibold bg-[#0F172A] text-white rounded-lg cursor-pointer"
               >
                 Close
               </button>
@@ -885,53 +887,55 @@ export function DashboardApprovalsTasks({
 
       {/* Create / Edit / Reschedule Task Modal */}
       {taskModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveTask}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-3.5 shadow-2xl"
+            className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-5 space-y-3.5 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-slate-950 dark:text-white">
+              <h4 className="text-sm font-bold text-[#0F172A]">
                 {editingTask ? 'Edit / Reschedule Task' : 'Create & Assign Task'}
               </h4>
               <button
                 type="button"
                 onClick={() => setTaskModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-[#64748B] hover:text-[#0F172A] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="space-y-2.5 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Task Title</label>
+                <label className="block font-semibold text-[#0F172A] mb-1">Task Title</label>
                 <input
                   required
                   type="text"
                   value={taskDraft.title}
                   onChange={(e) => setTaskDraft((d) => ({ ...d, title: e.target.value }))}
                   placeholder="e.g., Verify TT remittance for ORD-AUZ-2026-712"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Description</label>
+                <label className="block font-semibold text-[#0F172A] mb-1">Description</label>
                 <textarea
                   rows={2}
                   value={taskDraft.description}
                   onChange={(e) => setTaskDraft((d) => ({ ...d, description: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Assign To</label>
+                  <label className="block font-semibold text-[#0F172A] mb-1">Assign To</label>
                   <input
                     type="text"
                     value={taskDraft.assignedToName}
-                    onChange={(e) => setTaskDraft((d) => ({ ...d, assignedToName: e.target.value }))}
+                    onChange={(e) =>
+                      setTaskDraft((d) => ({ ...d, assignedToName: e.target.value }))
+                    }
                     list="staff-assignee-list"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                   />
                   <datalist id="staff-assignee-list">
                     {hrEmployees.map((e) => (
@@ -940,29 +944,34 @@ export function DashboardApprovalsTasks({
                   </datalist>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Department</label>
+                  <label className="block font-semibold text-[#0F172A] mb-1">Department</label>
                   <select
                     value={taskDraft.department}
                     onChange={(e) => setTaskDraft((d) => ({ ...d, department: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                   >
-                    {['Management', 'Sales', 'Operations', 'Accounts', 'Logistics', 'HR', 'IT'].map((dep) => (
-                      <option key={dep} value={dep}>
-                        {dep}
-                      </option>
-                    ))}
+                    {['Management', 'Sales', 'Operations', 'Accounts', 'Logistics', 'HR', 'IT'].map(
+                      (dep) => (
+                        <option key={dep} value={dep}>
+                          {dep}
+                        </option>
+                      )
+                    )}
                   </select>
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Priority</label>
+                  <label className="block font-semibold text-[#0F172A] mb-1">Priority</label>
                   <select
                     value={taskDraft.priority}
                     onChange={(e) =>
-                      setTaskDraft((d) => ({ ...d, priority: e.target.value as TeamTask['priority'] }))
+                      setTaskDraft((d) => ({
+                        ...d,
+                        priority: e.target.value as TeamTask['priority'],
+                      }))
                     }
-                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                   >
                     <option value="low">Low</option>
                     <option value="medium">Medium</option>
@@ -971,13 +980,16 @@ export function DashboardApprovalsTasks({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                  <label className="block font-semibold text-[#0F172A] mb-1">Status</label>
                   <select
                     value={taskDraft.status}
                     onChange={(e) =>
-                      setTaskDraft((d) => ({ ...d, status: e.target.value as TeamTask['status'] }))
+                      setTaskDraft((d) => ({
+                        ...d,
+                        status: e.target.value as TeamTask['status'],
+                      }))
                     }
-                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                   >
                     <option value="todo">To Do</option>
                     <option value="in_progress">In Progress</option>
@@ -986,12 +998,12 @@ export function DashboardApprovalsTasks({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Due Date</label>
+                  <label className="block font-semibold text-[#0F172A] mb-1">Due Date</label>
                   <input
                     type="date"
                     value={taskDraft.dueDate}
                     onChange={(e) => setTaskDraft((d) => ({ ...d, dueDate: e.target.value }))}
-                    className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    className="w-full px-2 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
                   />
                 </div>
               </div>
@@ -1000,14 +1012,14 @@ export function DashboardApprovalsTasks({
               <button
                 type="button"
                 onClick={() => setTaskModalOpen(false)}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 rounded-lg cursor-pointer"
+                className="px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingTask}
-                className="px-4 py-2 text-xs font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] disabled:opacity-50 rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 {savingTask ? 'Saving...' : editingTask ? 'Save Changes' : 'Create Task'}
               </button>

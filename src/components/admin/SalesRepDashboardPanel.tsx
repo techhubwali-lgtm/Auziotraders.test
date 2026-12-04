@@ -12,18 +12,21 @@ import {
   Search,
   ShoppingBag,
   Target,
+  Trash2,
   TrendingUp,
   Upload,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { isSuperAdminRole } from '../../data/permissions';
 import { GLOBAL_PORTS, getPortById } from '../../data/ports';
 import { uploadFileAsset } from '../../lib/firebase';
 import {
   archiveSalesPreviousWork,
   createConnectedExportOrder,
   createSalesRepCustomer,
+  permanentlyDeleteSalesPreviousWork,
   saveSalesPreviousWork,
 } from '../../services/enterpriseService';
 import type {
@@ -134,7 +137,9 @@ export function SalesRepDashboardPanel({
   const [saleDrawerOpen, setSaleDrawerOpen] = useState(false);
   const [prevWorkDrawerOpen, setPrevWorkDrawerOpen] = useState(false);
   const [editingPrevWork, setEditingPrevWork] = useState<SalesPreviousWork | null>(null);
+  const isSuperAdmin = isSuperAdminRole(role, staffProfile);
   const [archiveTarget, setArchiveTarget] = useState<SalesPreviousWork | null>(null);
+  const [deleteWorkTarget, setDeleteWorkTarget] = useState<SalesPreviousWork | null>(null);
   const [archiving, setArchiving] = useState(false);
 
   // ---------------------------------------------------------------------------
@@ -879,7 +884,7 @@ export function SalesRepDashboardPanel({
                 <button
                   type="button"
                   onClick={() => openSaleDrawerForCustomer()}
-                  className="auzio-btn-primary !h-8 !px-3 !text-[12px]"
+                  className="auzio-btn-primary h-8 px-3 text-[12px]"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Sale
                 </button>
@@ -898,7 +903,7 @@ export function SalesRepDashboardPanel({
                 <button
                   type="button"
                   onClick={() => openSaleDrawerForCustomer()}
-                  className="auzio-btn-secondary !h-9 !text-[12px]"
+                  className="auzio-btn-secondary h-9 text-[12px]"
                 >
                   Record Your First Sale
                 </button>
@@ -949,7 +954,7 @@ export function SalesRepDashboardPanel({
                     resetCustomerForm();
                     setCustomerDrawerOpen(true);
                   }}
-                  className="auzio-btn-primary !h-8 !px-3 !text-[12px]"
+                  className="auzio-btn-primary h-8 px-3 text-[12px]"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Customer
                 </button>
@@ -971,7 +976,7 @@ export function SalesRepDashboardPanel({
                     resetCustomerForm();
                     setCustomerDrawerOpen(true);
                   }}
-                  className="auzio-btn-secondary !h-9 !text-[12px]"
+                  className="auzio-btn-secondary h-9 text-[12px]"
                 >
                   Add Your First Customer
                 </button>
@@ -997,7 +1002,7 @@ export function SalesRepDashboardPanel({
                     <button
                       type="button"
                       onClick={() => openSaleDrawerForCustomer(c)}
-                      className="auzio-btn-secondary !h-8 !px-2.5 !text-[12px] shrink-0"
+                      className="auzio-btn-secondary h-8 px-2.5 text-[12px] shrink-0"
                     >
                       + Sale
                     </button>
@@ -1018,7 +1023,7 @@ export function SalesRepDashboardPanel({
                 <button
                   type="button"
                   onClick={() => openPrevWorkDrawer()}
-                  className="auzio-btn-primary !h-8 !px-3 !text-[12px]"
+                  className="auzio-btn-primary h-8 px-3 text-[12px]"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Previous Work
                 </button>
@@ -1039,7 +1044,7 @@ export function SalesRepDashboardPanel({
                 <button
                   type="button"
                   onClick={() => openPrevWorkDrawer()}
-                  className="auzio-btn-secondary !h-9 !text-[12px]"
+                  className="auzio-btn-secondary h-9 text-[12px]"
                 >
                   Log Previous Work
                 </button>
@@ -1206,7 +1211,7 @@ export function SalesRepDashboardPanel({
                             <button
                               type="button"
                               onClick={() => openSaleDrawerForCustomer(c)}
-                              className="auzio-btn-secondary !h-8 !px-3 !text-[12px]"
+                              className="auzio-btn-secondary h-8 px-3 text-[12px]"
                             >
                               <Plus className="w-3.5 h-3.5" /> Record Sale
                             </button>
@@ -1405,22 +1410,24 @@ export function SalesRepDashboardPanel({
                         <span className="text-[12px] text-[#6B7280]">No attachment</span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openPrevWorkDrawer(item)}
-                        className="auzio-btn-secondary !h-8 !px-2.5 !text-[12px]"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" /> Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setArchiveTarget(item)}
-                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#E5E7EB] text-[12px] text-[#6B7280] hover:text-[#DC2626] hover:border-[#DC2626]/40 cursor-pointer"
-                      >
-                        <Archive className="w-3.5 h-3.5" /> Archive
-                      </button>
-                    </div>
+                    {isSuperAdmin && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openPrevWorkDrawer(item)}
+                          className="auzio-btn-secondary h-8 px-2.5 text-[12px]"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteWorkTarget(item)}
+                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[12px] font-medium text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1557,7 +1564,7 @@ export function SalesRepDashboardPanel({
               value={custAddress}
               onChange={(e) => setCustAddress(e.target.value)}
               placeholder="Registered dealership address for Bill of Lading"
-              className="auzio-input !h-auto py-2"
+              className="auzio-input h-auto py-2"
             />
           </div>
 
@@ -1986,7 +1993,7 @@ export function SalesRepDashboardPanel({
               value={pwNotes}
               onChange={(e) => setPwNotes(e.target.value)}
               placeholder="Key outcome, shipping details, or client feedback..."
-              className="auzio-input !h-auto py-2"
+              className="auzio-input h-auto py-2"
             />
           </div>
 
@@ -2023,6 +2030,33 @@ export function SalesRepDashboardPanel({
         busy={archiving}
         onCancel={() => setArchiveTarget(null)}
         onConfirm={() => void handleConfirmArchivePrevWork()}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteWorkTarget)}
+        title="Delete Previous Work Permanently?"
+        description={
+          deleteWorkTarget
+            ? `Permanently delete "${deleteWorkTarget.title}" (${deleteWorkTarget.customerName}) from Cloud Firestore? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Permanently"
+        danger
+        onCancel={() => setDeleteWorkTarget(null)}
+        onConfirm={async () => {
+          if (!deleteWorkTarget) return;
+          try {
+            await permanentlyDeleteSalesPreviousWork({
+              record: deleteWorkTarget,
+              actorRole: role,
+              actorName: staffProfile?.displayName || 'Super Admin',
+            });
+            onNotify(`Deleted "${deleteWorkTarget.title}".`);
+            setDeleteWorkTarget(null);
+          } catch (err) {
+            onNotify(err instanceof Error ? err.message : 'Failed to delete entry.');
+          }
+        }}
       />
     </div>
   );

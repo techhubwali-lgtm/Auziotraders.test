@@ -16,10 +16,13 @@ import {
   EXPORT_MAKES,
   PRICE_TIERS,
   type CatalogFilterState,
-} from './SearchFilterBanner';
+} from '../utils/catalogFilterUtils';
+
+import type { CatalogSourceMode } from '../types/portal';
 
 interface CatalogSidebarProps {
   filters: CatalogFilterState;
+  sourceMode?: CatalogSourceMode;
   onChange: (patch: Partial<CatalogFilterState>) => void;
   onSelectCuratedCategory?: (patch: Partial<CatalogFilterState>) => void;
   onSelectLiveAuctions?: () => void;
@@ -531,6 +534,7 @@ export function MakeBrandLogo({ make }: { make: string }) {
 
 export function CatalogSidebar({
   filters,
+  sourceMode = 'curated',
   onChange,
   onSelectCuratedCategory,
   onSelectLiveAuctions,
@@ -564,27 +568,34 @@ export function CatalogSidebar({
     }
   };
 
+  const hasAnyMakeCounts = Object.values(makeCounts).some((c) => c > 0);
+  const visibleMakes = EXPORT_MAKES.filter((make) => {
+    const count = lookupMakeCount(make);
+    const isActive = filters.make.toLowerCase() === make.toLowerCase();
+    return !hasAnyMakeCounts || count > 0 || isActive;
+  });
+
   return (
     <aside className="space-y-4">
       {/* 1. Shop By Make */}
-      <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden shadow-xs">
-        <div className="px-4 py-3 bg-[#0B1B33] border-b-2 border-[#C8102E] text-white text-[13px] font-bold tracking-tight flex items-center justify-between">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="px-4 py-3.5 bg-[#0B1B33] text-white text-[13px] font-semibold tracking-tight flex items-center justify-between">
           <span className="inline-flex items-center gap-2">
-            <Tag className="w-4 h-4 text-[#C8102E] shrink-0" />
+            <Tag className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
             <span>Shop By Make</span>
           </span>
           {filters.make !== 'ALL' && (
             <button
               type="button"
               onClick={() => onChange({ make: 'ALL', model: 'ALL' })}
-              className="text-xs font-semibold text-red-300 hover:text-white underline cursor-pointer"
+              className="text-[12px] font-semibold text-[#CBD5E1] hover:text-white cursor-pointer"
             >
               Reset
             </button>
           )}
         </div>
         <ul className="divide-y divide-[#E5E7EB] max-h-[410px] overflow-y-auto">
-          {EXPORT_MAKES.map((make) => {
+          {visibleMakes.map((make) => {
             const count = lookupMakeCount(make);
             const isActive = filters.make.toLowerCase() === make.toLowerCase();
             return (
@@ -597,29 +608,31 @@ export function CatalogSidebar({
                       model: 'ALL',
                     })
                   }
-                  className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-[13px] transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-red-50 text-[#0B1B33] font-bold'
-                      : 'text-[#111827] hover:bg-[#F7F8FA]'
+                      ? 'bg-[#C8102E]/5 text-[#C8102E] font-semibold'
+                      : 'text-[#111827] hover:bg-[#F9FAFB]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <span className="w-8 h-6 rounded-md bg-[#F7F8FA] border border-[#E5E7EB] inline-flex items-center justify-center shrink-0">
                       <MakeBrandLogo make={make} />
                     </span>
-                    <span className="truncate uppercase font-semibold tracking-tight">{make}</span>
+                    <span className="truncate font-semibold">{make}</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5 shrink-0">
                     {(countsVerified || count > 0) && (
                       <span
-                        className={`text-xs tabular-nums ${
-                          count > 0 ? 'text-[#0B1B33] font-semibold' : 'text-[#6B7280]'
+                        className={`auzio-badge tabular-nums ${
+                          isActive
+                            ? 'bg-[#C8102E] text-white'
+                            : 'bg-[#F3F4F6] text-[#6B7280]'
                         }`}
                       >
-                        ({count.toLocaleString()})
+                        {count.toLocaleString()}
                       </span>
                     )}
-                    <ChevronRight className="w-3.5 h-3.5 text-[#6B7280]" />
+                    <ChevronRight className="w-4 h-4 text-[#6B7280]" strokeWidth={1.75} />
                   </span>
                 </button>
               </li>
@@ -635,10 +648,10 @@ export function CatalogSidebar({
             <Coins className="w-4 h-4 text-[#C8102E] shrink-0" />
             <span>Shop By Price (FOB)</span>
           </span>
-          {filters.priceRange !== 'ALL' && (
+          {(filters.priceRange !== 'ALL' || filters.priceMin || filters.priceMax) && (
             <button
               type="button"
-              onClick={() => onChange({ priceRange: 'ALL' })}
+              onClick={() => onChange({ priceRange: 'ALL', priceMin: '', priceMax: '' })}
               className="text-xs font-semibold text-red-300 hover:text-white underline cursor-pointer"
             >
               Reset
@@ -653,7 +666,11 @@ export function CatalogSidebar({
                 <button
                   type="button"
                   onClick={() =>
-                    onChange({ priceRange: isActive ? 'ALL' : tier.id })
+                    onChange({
+                      priceRange: isActive ? 'ALL' : tier.id,
+                      priceMin: '',
+                      priceMax: '',
+                    })
                   }
                   className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
                     isActive
@@ -807,7 +824,7 @@ export function CatalogSidebar({
                 }
               }}
               className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                filters.listingType === 'auction_listing'
+                sourceMode === 'live_auctions' || filters.listingType === 'auction_listing'
                   ? 'bg-red-50 text-[#0B1B33] font-bold'
                   : 'text-[#111827] hover:bg-[#F7F8FA]'
               }`}
@@ -816,7 +833,7 @@ export function CatalogSidebar({
                 <Gavel className="w-4 h-4 text-[#C8102E] shrink-0" />
                 <span>Auction Lots</span>
               </span>
-              {filters.listingType === 'auction_listing' ? (
+              {sourceMode === 'live_auctions' || filters.listingType === 'auction_listing' ? (
                 <Check className="w-3.5 h-3.5 text-[#C8102E]" />
               ) : (
                 <ChevronRight className="w-3.5 h-3.5 text-[#6B7280]" />

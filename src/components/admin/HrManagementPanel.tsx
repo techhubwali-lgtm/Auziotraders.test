@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Calendar,
   CheckCircle2,
   Clock,
@@ -6,18 +7,24 @@ import {
   Edit3,
   Plus,
   Printer,
+  RotateCcw,
   Search,
+  Sparkles,
+  Trash2,
   Upload,
   UserCheck,
   UserX,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { COMPANY_DEPARTMENTS, ROLE_METADATA, canViewHrSalaries } from '../../data/permissions';
+import { canViewHrSalaries, isSuperAdminRole } from '../../data/permissions';
 import { saveHrLeaveRequest } from '../../services/firestoreService';
 import {
   createEmployeeWithRealLogin,
   deactivateEmployeeAndReassign,
+  generateNextEmployeeCode,
+  permanentlyDeleteEmployeeAndRevokeAccess,
   recordDailyAttendanceCheckIn,
   recordDailyAttendanceCheckOut,
   runMonthlyPayrollAndPostExpense,
@@ -31,9 +38,9 @@ import {
   SlideDrawer,
   StatusBadge,
 } from '../ui/DesignSystem';
+import { HrEmployeeProfileDrawer } from './HrEmployeeProfileDrawer';
 import {
   formatDate,
-  isValidEmail,
   isValidIntlPhone,
   parseCsvText,
 } from '../../utils/formatters';
@@ -65,16 +72,81 @@ interface HrManagementPanelProps {
   onToast: (msg: string) => void;
 }
 
-const STAFF_ROLE_OPTIONS: Array<{ value: PersistedUserRole; label: string }> = [
-  { value: 'sales', label: 'Sales Rep' },
-  { value: 'team_lead', label: 'Team Lead' },
-  { value: 'manager', label: 'Manager' },
-  { value: 'accounts', label: 'Finance' },
-  { value: 'operations', label: 'Logistics' },
-  { value: 'hr', label: 'HR' },
-  { value: 'marketing', label: 'Marketing (CMS)' },
-  { value: 'sub_admin', label: 'Admin' },
+const STRICT_DEPARTMENTS = [
+  'Sales',
+  'Operations & Logistics',
+  'Finance',
+  'Management',
+  'HR',
+] as const;
+
+type StrictDepartment = (typeof STRICT_DEPARTMENTS)[number];
+
+interface StrictRoleOption {
+  label: string;
+  role: PersistedUserRole;
+  defaultDepartment: StrictDepartment;
+  defaultCommissionPkr: number;
+}
+
+const STRICT_ROLE_OPTIONS: StrictRoleOption[] = [
+  { label: 'Sales Executive', role: 'sales', defaultDepartment: 'Sales', defaultCommissionPkr: 15000 },
+  { label: 'Senior Sales Manager', role: 'sales_manager', defaultDepartment: 'Sales', defaultCommissionPkr: 20000 },
+  { label: 'Logistics Coordinator', role: 'operations', defaultDepartment: 'Operations & Logistics', defaultCommissionPkr: 0 },
+  { label: 'Accountant', role: 'accounts', defaultDepartment: 'Finance', defaultCommissionPkr: 0 },
+  { label: 'HR Manager', role: 'hr', defaultDepartment: 'HR', defaultCommissionPkr: 0 },
+  { label: 'Super Admin', role: 'admin', defaultDepartment: 'Management', defaultCommissionPkr: 0 },
 ];
+
+const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+function normalizeStrictDepartment(raw?: string): StrictDepartment {
+  const s = (raw || '').trim().toLowerCase();
+  if (s === 'sales' || s.includes('sales')) return 'Sales';
+  if (s.includes('operation') || s.includes('logistic')) return 'Operations & Logistics';
+  if (s.includes('finance') || s.includes('account')) return 'Finance';
+  if (s === 'hr' || s.includes('human resource')) return 'HR';
+  if (s.includes('manage') || s.includes('executive') || s.includes('admin')) return 'Management';
+  return 'Sales';
+}
+
+function resolveStrictRoleOption(role?: PersistedUserRole, jobTitle?: string): StrictRoleOption {
+  const titleLower = (jobTitle || '').trim().toLowerCase();
+  const exactByLabel = STRICT_ROLE_OPTIONS.find((o) => o.label.toLowerCase() === titleLower);
+  if (exactByLabel) return exactByLabel;
+
+  switch (role) {
+    case 'sales':
+      return STRICT_ROLE_OPTIONS[0];
+    case 'sales_manager':
+    case 'team_lead':
+      return STRICT_ROLE_OPTIONS[1];
+    case 'operations':
+      return STRICT_ROLE_OPTIONS[2];
+    case 'accounts':
+      return STRICT_ROLE_OPTIONS[3];
+    case 'hr':
+      return STRICT_ROLE_OPTIONS[4];
+    case 'admin':
+    case 'owner':
+    case 'sub_admin':
+    case 'management':
+    case 'manager':
+      return STRICT_ROLE_OPTIONS[5];
+    default:
+      return STRICT_ROLE_OPTIONS[0];
+  }
+}
+
+function getEmployeeDisplayRole(emp: HrEmployee): string {
+  const matched = STRICT_ROLE_OPTIONS.find(
+    (o) =>
+      o.label.toLowerCase() === (emp.jobTitle || '').trim().toLowerCase() ||
+      (emp.role && o.role === emp.role)
+  );
+  if (matched) return matched.label;
+  return emp.jobTitle || 'Sales Executive';
+}
 
 export function HrManagementPanel({
   employees,
@@ -92,36 +164,55 @@ export function HrManagementPanel({
   onToast,
 }: HrManagementPanelProps) {
   const showSalaries = canViewHrSalaries(currentRole);
+  const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const isSelfOnly = !canEdit && !canApprove;
+
   const [activeTab, setActiveTab] = useState<'directory' | 'attendance' | 'leave' | 'payroll' | 'self'>(
     isSelfOnly ? 'self' : 'directory'
   );
+
+  // Search & Filters
   const [search, setSearch] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+
+  // Optimistic removal tracking for instant UI update on permanent delete
+  const [deletedEmployeeIds, setDeletedEmployeeIds] = useState<Set<string>>(() => new Set());
+
+  // Slide-Over Profile Drawer
+  const [profileEmpId, setProfileEmpId] = useState<string | null>(null);
 
   // Add / Edit Employee Drawer
   const [empDrawerOpen, setEmpDrawerOpen] = useState(false);
   const [editingEmp, setEditingEmp] = useState<HrEmployee | null>(null);
+  const [employeeCodeInput, setEmployeeCodeInput] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+92');
   const [cnic, setCnic] = useState('');
   const [homeAddress, setHomeAddress] = useState('');
   const [joinedDate, setJoinedDate] = useState(new Date().toISOString().slice(0, 10));
-  const [department, setDepartment] = useState('Sales & Export Advisory');
-  const [jobTitle, setJobTitle] = useState('Sales Executive');
-  const [role, setRole] = useState<PersistedUserRole>('sales');
+  const [department, setDepartment] = useState<StrictDepartment>('Sales');
+  const [selectedRoleLabel, setSelectedRoleLabel] = useState<string>('Sales Executive');
   const [teamLeadUid, setTeamLeadUid] = useState('');
-  const [baseSalaryPkr, setBaseSalaryPkr] = useState(120000);
-  const [commissionRatePct, setCommissionRatePct] = useState(3);
+  const [baseSalaryInput, setBaseSalaryInput] = useState<string>('120000');
+  const [perVehicleCommissionInput, setPerVehicleCommissionInput] = useState<string>('15000');
   const [bankName, setBankName] = useState('');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [empErrors, setEmpErrors] = useState<Record<string, string>>({});
   const [savingEmp, setSavingEmp] = useState(false);
 
-  // Deactivate + Reassignment Modal (Never Delete Employee!)
+  // Deactivate + Reassignment Modal
   const [deactivateTarget, setDeactivateTarget] = useState<HrEmployee | null>(null);
   const [reassignRepUid, setReassignRepUid] = useState('');
   const [deactivating, setDeactivating] = useState(false);
+
+  // Permanent Delete Modal (Super Admin Only)
+  const [deleteTarget, setDeleteTarget] = useState<HrEmployee | null>(null);
+  const [deletingEmp, setDeletingEmp] = useState(false);
+
+  // One-click dummy test data cleanup
+  const [cleaningTestData, setCleaningTestData] = useState(false);
 
   // Leave request drawer
   const [leaveDrawerOpen, setLeaveDrawerOpen] = useState(false);
@@ -136,19 +227,38 @@ export function HrManagementPanel({
 
   const fxPkrPerUsd = rates.PKR && rates.PKR > 0 ? rates.PKR : 278;
 
-  const activeEmployees = useMemo(
-    () => employees.filter((e) => !e.archived),
-    [employees]
+  const isProtectedEmployee = (emp: HrEmployee) => {
+    const lowerEmail = (emp.email || '').trim().toLowerCase();
+    return (
+      lowerEmail === 'techhub.wali@gmail.com' ||
+      (currentUser?.uid ? emp.authUid === currentUser.uid || emp.id === currentUser.uid : false)
+    );
+  };
+
+  // All non-deleted employees (includes active, on_leave, and deactivated/inactive so Status filter works cleanly)
+  const visibleRoster = useMemo(
+    () => employees.filter((e) => !deletedEmployeeIds.has(e.id)),
+    [employees, deletedEmployeeIds]
+  );
+
+  const activeOnlyEmployees = useMemo(
+    () => visibleRoster.filter((e) => e.status !== 'inactive' && !e.archived),
+    [visibleRoster]
+  );
+
+  const nextAutoEmployeeCode = useMemo(
+    () => generateNextEmployeeCode(visibleRoster),
+    [visibleRoster]
   );
 
   const myEmployee = useMemo(
     () =>
-      activeEmployees.find(
+      visibleRoster.find(
         (e) =>
           e.authUid === currentUser?.uid ||
           e.email.toLowerCase() === (currentUser?.email || '').toLowerCase()
       ) || null,
-    [activeEmployees, currentUser]
+    [visibleRoster, currentUser]
   );
 
   const todayKey = new Date().toISOString().slice(0, 10);
@@ -182,45 +292,140 @@ export function HrManagementPanel({
     [users]
   );
 
-  // Real performance metrics from delivered/active orders
-  const perfByEmp = useMemo(() => {
+  // Real performance metrics from orders (orders closed + revenue + earned PKR commission)
+  const perfByEmpId = useMemo(() => {
     const map: Record<string, { ordersCount: number; revenueUsd: number }> = {};
-    for (const o of orders) {
-      if (o.archived || !o.assignedRepUid) continue;
-      if (!map[o.assignedRepUid]) map[o.assignedRepUid] = { ordersCount: 0, revenueUsd: 0 };
-      map[o.assignedRepUid].ordersCount++;
-      map[o.assignedRepUid].revenueUsd += o.totalCifUsd || 0;
+    for (const emp of visibleRoster) {
+      const uid = emp.authUid || emp.id;
+      const lowerName = emp.fullName.trim().toLowerCase();
+      let ordersCount = 0;
+      let revenueUsd = 0;
+      for (const o of orders) {
+        if (o.archived) continue;
+        if (
+          o.assignedRepUid === uid ||
+          o.assignedRepUid === emp.id ||
+          (o.assignedRepName && o.assignedRepName.trim().toLowerCase() === lowerName)
+        ) {
+          ordersCount++;
+          revenueUsd += o.totalCifUsd || 0;
+        }
+      }
+      map[emp.id] = { ordersCount, revenueUsd };
     }
     return map;
-  }, [orders]);
+  }, [orders, visibleRoster]);
+
+  // 4-Card HR Summary KPI Metrics
+  const kpiSummary = useMemo(() => {
+    const activeCount = activeOnlyEmployees.length;
+    const deactivatedCount = visibleRoster.length - activeCount;
+
+    const presentTodayUids = new Set(
+      attendanceRecords
+        .filter((a) => a.date === todayKey && (a.status === 'present' || a.status === 'late'))
+        .map((a) => a.employeeUid || a.employeeId)
+    );
+    const presentTodayCount = presentTodayUids.size;
+
+    const pendingLeavesCount = leaveRequests.filter(
+      (l) => l.status === 'pending' || l.status === 'team_lead_approved'
+    ).length;
+
+    const monthlyBasePayrollPkr = activeOnlyEmployees.reduce((sum, emp) => {
+      const priv = hrPrivateMap[emp.id];
+      const sal = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
+      return sum + (Number.isFinite(sal) ? sal : 0);
+    }, 0);
+
+    return {
+      activeCount,
+      deactivatedCount,
+      presentTodayCount,
+      pendingLeavesCount,
+      monthlyBasePayrollPkr,
+    };
+  }, [activeOnlyEmployees, visibleRoster, attendanceRecords, todayKey, leaveRequests, hrPrivateMap]);
+
+  // Detect dummy test entries (Fawad / EMP-884, or Banjay needing EMP-001 & Sales Executive fix)
+  const detectedTestCleanup = useMemo(() => {
+    const fawadEntry = visibleRoster.find(
+      (e) =>
+        e.fullName.trim().toLowerCase().includes('fawad') ||
+        (e.employeeCode || '').trim().toUpperCase() === 'EMP-884'
+    );
+    const banjayEntry = visibleRoster.find((e) =>
+      e.fullName.trim().toLowerCase().includes('banjay')
+    );
+    const banjayNeedsFix = Boolean(
+      banjayEntry &&
+        (banjayEntry.employeeCode !== 'EMP-001' ||
+          banjayEntry.role !== 'sales' ||
+          banjayEntry.jobTitle !== 'Sales Executive' ||
+          normalizeStrictDepartment(banjayEntry.department) !== 'Sales')
+    );
+    return {
+      fawadEntry: fawadEntry || null,
+      banjayEntry: banjayNeedsFix ? banjayEntry || null : null,
+      hasIssues: Boolean(fawadEntry || banjayNeedsFix),
+    };
+  }, [visibleRoster]);
 
   const filteredEmployees = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return activeEmployees.filter((e) => {
+    return visibleRoster.filter((e) => {
+      const normalizedDept = normalizeStrictDepartment(e.department);
+      const isDeactivated = e.status === 'inactive' || Boolean(e.archived);
+
+      if (departmentFilter !== 'all' && normalizedDept !== departmentFilter) {
+        return false;
+      }
+      if (statusFilter === 'active' && isDeactivated) {
+        return false;
+      }
+      if (statusFilter === 'inactive' && !isDeactivated) {
+        return false;
+      }
       if (!q) return true;
+      const roleLabel = getEmployeeDisplayRole(e).toLowerCase();
       return (
         e.fullName.toLowerCase().includes(q) ||
         e.employeeCode.toLowerCase().includes(q) ||
         e.email.toLowerCase().includes(q) ||
-        e.department.toLowerCase().includes(q)
+        normalizedDept.toLowerCase().includes(q) ||
+        roleLabel.includes(q)
       );
     });
-  }, [activeEmployees, search]);
+  }, [visibleRoster, search, departmentFilter, statusFilter]);
+
+  const hasActiveFilters =
+    search.trim() !== '' || departmentFilter !== 'all' || statusFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearch('');
+    setDepartmentFilter('all');
+    setStatusFilter('all');
+  };
+
+  const selectedProfileEmp = useMemo(
+    () => visibleRoster.find((e) => e.id === profileEmpId) || null,
+    [visibleRoster, profileEmpId]
+  );
 
   const openAddEmployee = () => {
     setEditingEmp(null);
+    setEmployeeCodeInput(nextAutoEmployeeCode);
     setFullName('');
     setEmail('');
     setPhone('+92');
     setCnic('');
     setHomeAddress('');
     setJoinedDate(new Date().toISOString().slice(0, 10));
-    setDepartment('Sales & Export Advisory');
-    setJobTitle('Sales Executive');
-    setRole('sales');
+    setDepartment('Sales');
+    setSelectedRoleLabel('Sales Executive');
     setTeamLeadUid('');
-    setBaseSalaryPkr(120000);
-    setCommissionRatePct(3);
+    setBaseSalaryInput('120000');
+    setPerVehicleCommissionInput('15000');
     setBankName('');
     setBankAccountNumber('');
     setEmpErrors({});
@@ -229,56 +434,121 @@ export function HrManagementPanel({
 
   const openEditEmployee = (emp: HrEmployee) => {
     const priv = hrPrivateMap[emp.id];
+    const strictRole = resolveStrictRoleOption(emp.role, emp.jobTitle);
+    const salPkr =
+      priv?.baseSalaryPkr ??
+      emp.baseSalaryPkr ??
+      Math.round((emp.baseSalaryUsd || 0) * fxPkrPerUsd);
+
     setEditingEmp(emp);
+    setEmployeeCodeInput(emp.employeeCode || nextAutoEmployeeCode);
     setFullName(emp.fullName);
     setEmail(emp.email);
     setPhone(emp.phone || '+92');
     setCnic(priv?.cnic || '');
     setHomeAddress(priv?.homeAddress || '');
     setJoinedDate(emp.joinedDate || new Date().toISOString().slice(0, 10));
-    setDepartment(emp.department);
-    setJobTitle(emp.jobTitle);
-    setRole((emp.role as PersistedUserRole) || 'sales');
+    setDepartment(normalizeStrictDepartment(emp.department));
+    setSelectedRoleLabel(strictRole.label);
     setTeamLeadUid(emp.teamLeadUid || '');
-    setBaseSalaryPkr(priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? Math.round((emp.baseSalaryUsd || 0) * fxPkrPerUsd));
-    setCommissionRatePct(emp.commissionRatePct || 0);
+    setBaseSalaryInput(String(Math.max(0, Math.round(salPkr))));
+    setPerVehicleCommissionInput(
+      String(Math.max(0, Math.round(emp.perVehicleCommissionPkr ?? 0)))
+    );
     setBankName(priv?.bankName || '');
-    setBankAccountNumber(priv?.bankAccountNumber || '');
+    setBankAccountNumber(priv?.iban || priv?.bankAccountNumber || '');
     setEmpErrors({});
     setEmpDrawerOpen(true);
+  };
+
+  const handleRoleDropdownChange = (label: string) => {
+    setSelectedRoleLabel(label);
+    const opt = STRICT_ROLE_OPTIONS.find((o) => o.label === label);
+    if (opt && !editingEmp) {
+      setDepartment(opt.defaultDepartment);
+      setPerVehicleCommissionInput(String(opt.defaultCommissionPkr));
+    }
   };
 
   const handleSaveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
-    if (!fullName.trim()) errs.fullName = 'Full name is required.';
-    if (!isValidEmail(email)) errs.email = 'Enter a valid email address.';
-    if (!isValidIntlPhone(phone)) errs.phone = 'Enter phone with +country code (e.g. +92 300 1234567).';
-    if (!jobTitle.trim()) errs.jobTitle = 'Position / job title is required.';
-    if (showSalaries && baseSalaryPkr < 0) errs.salary = 'Salary cannot be negative.';
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedCode = employeeCodeInput.trim().toUpperCase();
+
+    if (trimmedName.length < 2) {
+      errs.fullName = 'Full name is required (min 2 characters).';
+    }
+    if (!STRICT_EMAIL_REGEX.test(trimmedEmail)) {
+      errs.email = 'Enter a valid email address (name@domain.com).';
+    } else if (
+      !editingEmp &&
+      visibleRoster.some((emp) => emp.email.trim().toLowerCase() === trimmedEmail)
+    ) {
+      errs.email = 'An employee with this email already exists.';
+    }
+    if (!isValidIntlPhone(phone)) {
+      errs.phone = 'Enter phone with +country code (e.g. +92 300 1234567).';
+    }
+    if (!STRICT_DEPARTMENTS.includes(department)) {
+      errs.department = 'Select a valid department.';
+    }
+    const roleOption = STRICT_ROLE_OPTIONS.find((o) => o.label === selectedRoleLabel);
+    if (!roleOption) {
+      errs.role = 'Select a valid role.';
+    }
+    if (editingEmp && isSuperAdmin && !/^EMP-\d{3,}$/i.test(trimmedCode)) {
+      errs.employeeCode = 'Employee ID must follow sequential format (e.g. EMP-001).';
+    }
+
+    const parsedSalary = Number(baseSalaryInput);
+    const parsedCommission = Number(perVehicleCommissionInput);
+
+    if (showSalaries) {
+      if (baseSalaryInput.trim() === '' || !Number.isFinite(parsedSalary) || parsedSalary <= 0) {
+        errs.baseSalaryPkr = 'Enter a valid numeric Base Salary (PKR) greater than 0.';
+      }
+      if (
+        perVehicleCommissionInput.trim() === '' ||
+        !Number.isFinite(parsedCommission) ||
+        parsedCommission < 0
+      ) {
+        errs.perVehicleCommissionPkr =
+          'Enter a valid numeric Per-Vehicle Commission (PKR) (0 or higher).';
+      }
+    }
+
     setEmpErrors(errs);
-    if (Object.keys(errs).length > 0) return;
+    if (Object.keys(errs).length > 0 || !roleOption) return;
 
     const lead = teamLeads.find((t) => t.uid === teamLeadUid);
+    const safeSalaryPkr = Math.max(0, Math.round(Number.isFinite(parsedSalary) ? parsedSalary : 0));
+    const safeCommissionPkr = Math.max(
+      0,
+      Math.round(Number.isFinite(parsedCommission) ? parsedCommission : 0)
+    );
+
     setSavingEmp(true);
     try {
       if (editingEmp) {
         await updateEmployeeAndSyncRole({
           employee: editingEmp,
           updates: {
-            fullName: fullName.trim(),
+            ...(isSuperAdmin ? { employeeCode: trimmedCode } : {}),
+            fullName: trimmedName,
             phone: phone.trim(),
             department,
-            jobTitle: jobTitle.trim(),
-            role,
+            jobTitle: roleOption.label,
+            role: roleOption.role,
             teamLeadUid: lead?.uid || '',
             teamLeadName: lead?.displayName || '',
             joinedDate,
-            commissionRatePct: Number(commissionRatePct) || 0,
             ...(showSalaries
               ? {
-                  baseSalaryPkr: Math.round(baseSalaryPkr),
-                  baseSalaryUsd: Math.round(baseSalaryPkr / fxPkrPerUsd),
+                  baseSalaryPkr: safeSalaryPkr,
+                  baseSalaryUsd: Math.round(safeSalaryPkr / fxPkrPerUsd),
+                  perVehicleCommissionPkr: safeCommissionPkr,
                 }
               : {}),
           },
@@ -286,39 +556,42 @@ export function HrManagementPanel({
             ? {
                 cnic: cnic.trim(),
                 homeAddress: homeAddress.trim(),
-                baseSalaryPkr: Math.round(baseSalaryPkr),
+                baseSalaryPkr: safeSalaryPkr,
                 bankName: bankName.trim(),
                 bankAccountNumber: bankAccountNumber.trim(),
+                iban: bankAccountNumber.trim(),
               }
             : undefined,
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
         });
-        onToast(`Updated ${fullName} — role & permissions synced immediately`);
+        onToast(`Updated ${trimmedName} — role & permissions synced with Users & Roles`);
       } else {
         const res = await createEmployeeWithRealLogin({
-          existingEmployees: employees,
-          fullName,
-          email,
-          phone,
+          existingEmployees: visibleRoster,
+          employeeCode: nextAutoEmployeeCode,
+          fullName: trimmedName,
+          email: trimmedEmail,
+          phone: phone.trim(),
           cnic,
           homeAddress,
           joinedDate,
           department,
-          jobTitle,
-          role,
+          jobTitle: roleOption.label,
+          role: roleOption.role,
           teamLeadUid: lead?.uid || '',
           teamLeadName: lead?.displayName || '',
-          baseSalaryPkr,
+          baseSalaryPkr: safeSalaryPkr,
           fxPkrPerUsd,
-          commissionRatePct,
+          perVehicleCommissionPkr: safeCommissionPkr,
           bankName,
           bankAccountNumber,
+          iban: bankAccountNumber,
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
         });
         onToast(
-          `Created ${res.employeeCode} (${fullName}) with active login${
+          `Created ${res.employeeCode} (${trimmedName}) with active login${
             res.resetEmailSent ? ' — password-set email dispatched' : ''
           }`
         );
@@ -348,8 +621,110 @@ export function HrManagementPanel({
         `Deactivated ${deactivateTarget.fullName}. Login suspended. Reassigned ${res.reassignedCustomers} customer(s) and ${res.reassignedOrders} open order(s).`
       );
       setDeactivateTarget(null);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to deactivate employee.');
     } finally {
       setDeactivating(false);
+    }
+  };
+
+  const handleReactivateEmployee = async (emp: HrEmployee) => {
+    try {
+      await updateEmployeeAndSyncRole({
+        employee: emp,
+        updates: { status: 'active', archived: false },
+        actorRole: currentRole,
+        actorName: currentUser?.displayName || 'HR',
+      });
+      onToast(`Reactivated ${emp.fullName} — portal login restored`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to reactivate employee.');
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!deleteTarget || !isSuperAdmin) return;
+    const target = deleteTarget;
+    setDeletingEmp(true);
+    // Optimistically remove from table state immediately
+    setDeletedEmployeeIds((prev) => {
+      const next = new Set(prev);
+      next.add(target.id);
+      return next;
+    });
+    if (profileEmpId === target.id) setProfileEmpId(null);
+    if (editingEmp?.id === target.id) setEmpDrawerOpen(false);
+
+    try {
+      const res = await permanentlyDeleteEmployeeAndRevokeAccess({
+        employee: target,
+        users,
+        orders,
+        actorRole: currentRole,
+        actorName: currentUser?.displayName || 'Super Admin',
+      });
+      setDeleteTarget(null);
+      onToast(
+        `Permanently deleted ${target.fullName} (${target.employeeCode}) & revoked login access.${
+          res.preservedOrdersCount > 0
+            ? ` ${res.preservedOrdersCount} historical order(s) preserved under 'Former Employee'.`
+            : ''
+        }`
+      );
+    } catch (err) {
+      // Roll back optimistic state if Firestore rejected the delete
+      setDeletedEmployeeIds((prev) => {
+        const next = new Set(prev);
+        next.delete(target.id);
+        return next;
+      });
+      onToast(err instanceof Error ? err.message : 'Failed to permanently delete employee.');
+    } finally {
+      setDeletingEmp(false);
+    }
+  };
+
+  const handleOneClickTestDataCleanup = async () => {
+    if (!isSuperAdmin || !detectedTestCleanup.hasIssues) return;
+    setCleaningTestData(true);
+    try {
+      const actions: string[] = [];
+      if (detectedTestCleanup.fawadEntry && !isProtectedEmployee(detectedTestCleanup.fawadEntry)) {
+        const target = detectedTestCleanup.fawadEntry;
+        setDeletedEmployeeIds((prev) => {
+          const next = new Set(prev);
+          next.add(target.id);
+          return next;
+        });
+        await permanentlyDeleteEmployeeAndRevokeAccess({
+          employee: target,
+          users,
+          orders,
+          actorRole: currentRole,
+          actorName: currentUser?.displayName || 'Super Admin',
+        });
+        actions.push(`deleted ${target.fullName} (${target.employeeCode})`);
+      }
+      if (detectedTestCleanup.banjayEntry) {
+        const banjay = detectedTestCleanup.banjayEntry;
+        await updateEmployeeAndSyncRole({
+          employee: banjay,
+          updates: {
+            employeeCode: 'EMP-001',
+            role: 'sales',
+            jobTitle: 'Sales Executive',
+            department: 'Sales',
+          },
+          actorRole: currentRole,
+          actorName: currentUser?.displayName || 'Super Admin',
+        });
+        actions.push(`updated ${banjay.fullName} to EMP-001 (Sales Executive)`);
+      }
+      onToast(`HR cleanup complete: ${actions.join(' & ')}.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to complete test data cleanup.');
+    } finally {
+      setCleaningTestData(false);
     }
   };
 
@@ -364,7 +739,7 @@ export function HrManagementPanel({
       employeeId: myEmployee?.id || currentUser.uid,
       employeeUid: currentUser.uid,
       employeeName: currentUser.displayName || currentUser.email,
-      department: myEmployee?.department || currentUser.department || 'General',
+      department: myEmployee?.department || currentUser.department || 'Sales',
       teamLeadUid: myEmployee?.teamLeadUid || currentUser.teamLeadUid || '',
       leaveType,
       startDate: leaveStart,
@@ -383,25 +758,48 @@ export function HrManagementPanel({
     if (!file) return;
     const rows = parseCsvText(await file.text());
     let created = 0;
+    const runningEmployees = [...visibleRoster];
     for (const r of rows.slice(0, 25)) {
-      if (!r.email || !isValidEmail(r.email) || !r.full_name) continue;
+      if (!r.email || !STRICT_EMAIL_REGEX.test(r.email.trim()) || !r.full_name) continue;
+      const strictRole = resolveStrictRoleOption(r.role as PersistedUserRole, r.position);
+      const strictDept = normalizeStrictDepartment(r.department || strictRole.defaultDepartment);
+      const nextCode = generateNextEmployeeCode(runningEmployees);
       try {
-        await createEmployeeWithRealLogin({
-          existingEmployees: employees,
+        const res = await createEmployeeWithRealLogin({
+          existingEmployees: runningEmployees,
+          employeeCode: nextCode,
           fullName: r.full_name,
           email: r.email,
           phone: r.phone || '+923000000000',
           cnic: r.cnic || '',
           homeAddress: r.address || '',
           joinedDate: r.joined_date || new Date().toISOString().slice(0, 10),
-          department: r.department || 'Sales & Export Advisory',
-          jobTitle: r.position || 'Sales Executive',
-          role: (r.role as PersistedUserRole) || 'sales',
-          baseSalaryPkr: Number(r.salary_pkr || 100000),
+          department: strictDept,
+          jobTitle: strictRole.label,
+          role: strictRole.role,
+          baseSalaryPkr: Math.max(1, Number(r.salary_pkr || 100000)),
           fxPkrPerUsd,
-          commissionRatePct: Number(r.commission_pct || 0),
+          perVehicleCommissionPkr: Math.max(0, Number(r.commission_pkr || strictRole.defaultCommissionPkr)),
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
+        });
+        runningEmployees.push({
+          id: res.employeeId,
+          employeeCode: res.employeeCode,
+          fullName: r.full_name,
+          email: r.email,
+          phone: r.phone || '+923000000000',
+          department: strictDept,
+          jobTitle: strictRole.label,
+          role: strictRole.role,
+          status: 'active',
+          baseSalaryUsd: 0,
+          commissionRatePct: 0,
+          attendanceDaysThisMonth: 0,
+          leaveDaysRemaining: 24,
+          performanceRating: 0,
+          joinedDate: r.joined_date || todayKey,
+          notes: '',
         });
         created++;
       } catch {
@@ -411,18 +809,22 @@ export function HrManagementPanel({
     onToast(`Imported ${created} employee(s) with logins from CSV`);
   };
 
+  const deleteTargetLinkedOrdersCount = deleteTarget
+    ? perfByEmpId[deleteTarget.id]?.ordersCount ?? 0
+    : 0;
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[24px] font-bold text-[#111827]">Human Resources</h1>
-          <p className="text-[14px] text-[#6B7280]">
-            Employee onboarding with automatic login provisioning, attendance, two-stage leave approval, and PKR payroll.
+          <h1 className="text-[24px] font-bold text-[#0F172A]">Human Resources</h1>
+          <p className="text-[14px] text-[#64748B]">
+            Staff onboarding with automatic login sync, per-vehicle PKR commissions, attendance, leave approvals, and payroll.
           </p>
         </div>
         {canEdit && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <label className="auzio-btn-secondary cursor-pointer">
               <Upload className="h-4 w-4" /> Import CSV
               <input
@@ -439,28 +841,132 @@ export function HrManagementPanel({
         )}
       </div>
 
+      {/* Super Admin One-Click Dummy Data Cleanup Banner (auto-hides once clean) */}
+      {isSuperAdmin && detectedTestCleanup.hasIssues && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3.5 shadow-sm">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FEF3C7] text-[#D97706]">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-[#92400E]">
+                Test HR Records Detected — Ready for 1-Click Cleanup
+              </div>
+              <p className="text-[12px] text-[#B45309] mt-0.5">
+                {detectedTestCleanup.fawadEntry &&
+                  `Permanently remove test entry "${detectedTestCleanup.fawadEntry.fullName}" (${detectedTestCleanup.fawadEntry.employeeCode})`}
+                {detectedTestCleanup.fawadEntry && detectedTestCleanup.banjayEntry ? ' and ' : ''}
+                {detectedTestCleanup.banjayEntry &&
+                  `standardize "${detectedTestCleanup.banjayEntry.fullName}" to EMP-001 (Sales Executive, Sales)`}
+                .
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={cleaningTestData}
+            onClick={() => void handleOneClickTestDataCleanup()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#DC2626] px-3.5 text-[12px] font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-50 cursor-pointer shrink-0"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {cleaningTestData ? 'Cleaning Up...' : 'Clean Up Test Records Now'}
+          </button>
+        </div>
+      )}
+
+      {/* 4-Card HR Summary KPI Row */}
+      {!isSelfOnly && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-[#64748B]">Active Employees</span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF6FF] text-[#2563EB]">
+                <Users className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-2 text-[26px] font-bold text-[#0F172A] tabular-nums">
+              {kpiSummary.activeCount}
+            </div>
+            <div className="mt-0.5 text-[12px] text-[#64748B]">
+              {kpiSummary.deactivatedCount > 0
+                ? `${kpiSummary.deactivatedCount} deactivated in archive`
+                : 'All roster accounts active'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-[#64748B]">Present Today</span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F0FDF4] text-[#16A34A]">
+                <UserCheck className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-2 text-[26px] font-bold text-[#0F172A] tabular-nums">
+              {kpiSummary.presentTodayCount}
+            </div>
+            <div className="mt-0.5 text-[12px] text-[#64748B] tabular-nums">
+              Out of {kpiSummary.activeCount} active staff · {formatDate(todayKey)}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-[#64748B]">Pending Leaves</span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FFFBEB] text-[#D97706]">
+                <Calendar className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-2 text-[26px] font-bold text-[#0F172A] tabular-nums">
+              {kpiSummary.pendingLeavesCount}
+            </div>
+            <div className="mt-0.5 text-[12px] text-[#64748B]">
+              {kpiSummary.pendingLeavesCount === 0
+                ? 'All leave requests reviewed'
+                : 'Awaiting manager / HR approval'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-[#64748B]">Monthly Base Payroll (PKR)</span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FEF2F2] text-[#DC2626]">
+                <Wallet className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-2 text-[24px] font-bold text-[#0F172A] tabular-nums truncate">
+              {showSalaries
+                ? `PKR ${kpiSummary.monthlyBasePayrollPkr.toLocaleString()}`
+                : 'Restricted'}
+            </div>
+            <div className="mt-0.5 text-[12px] text-[#64748B]">
+              Excludes variable per-vehicle commissions
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-[#E5E7EB] overflow-x-auto">
+      <div className="flex gap-1 border-b border-[#E2E8F0] overflow-x-auto">
         {!isSelfOnly && (
           <button
             type="button"
             onClick={() => setActiveTab('directory')}
-            className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap ${
+            className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'directory'
-                ? 'border-[#C8102E] text-[#C8102E]'
-                : 'border-transparent text-[#6B7280]'
+                ? 'border-[#DC2626] text-[#DC2626]'
+                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
-            Employees ({activeEmployees.length})
+            Employees ({visibleRoster.length})
           </button>
         )}
         <button
           type="button"
           onClick={() => setActiveTab('attendance')}
-          className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap ${
+          className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'attendance'
-              ? 'border-[#C8102E] text-[#C8102E]'
-              : 'border-transparent text-[#6B7280]'
+              ? 'border-[#DC2626] text-[#DC2626]'
+              : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
           }`}
         >
           Attendance
@@ -468,22 +974,22 @@ export function HrManagementPanel({
         <button
           type="button"
           onClick={() => setActiveTab('leave')}
-          className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap ${
+          className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'leave'
-              ? 'border-[#C8102E] text-[#C8102E]'
-              : 'border-transparent text-[#6B7280]'
+              ? 'border-[#DC2626] text-[#DC2626]'
+              : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
           }`}
         >
-          Leave & Calendar ({leaveRequests.filter((l) => l.status === 'pending').length})
+          Leave & Calendar ({kpiSummary.pendingLeavesCount})
         </button>
         {showSalaries && (
           <button
             type="button"
             onClick={() => setActiveTab('payroll')}
-            className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap ${
+            className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'payroll'
-                ? 'border-[#C8102E] text-[#C8102E]'
-                : 'border-transparent text-[#6B7280]'
+                ? 'border-[#DC2626] text-[#DC2626]'
+                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
             PKR Payroll
@@ -492,10 +998,10 @@ export function HrManagementPanel({
         <button
           type="button"
           onClick={() => setActiveTab('self')}
-          className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap ${
+          className={`px-4 py-2.5 text-[14px] font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
             activeTab === 'self'
-              ? 'border-[#C8102E] text-[#C8102E]'
-              : 'border-transparent text-[#6B7280]'
+              ? 'border-[#DC2626] text-[#DC2626]'
+              : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
           }`}
         >
           My Profile & Leave
@@ -505,95 +1011,201 @@ export function HrManagementPanel({
       {/* DIRECTORY TAB */}
       {activeTab === 'directory' && !isSelfOnly && (
         <div className="space-y-4">
-          <div className="auzio-card p-4">
-            <div className="relative max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search employee name, code, email, department..."
-                className="auzio-input pl-9"
-              />
+          {/* Search + Department + Status + Reset Filters Toolbar */}
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search employee name, EMP ID, email, role..."
+                  className="auzio-input pl-9"
+                />
+              </div>
+
+              <select
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                aria-label="Filter by Department"
+                className="auzio-input w-full sm:w-auto sm:min-w-[190px]"
+              >
+                <option value="all">All Departments</option>
+                {STRICT_DEPARTMENTS.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                aria-label="Filter by Status"
+                className="auzio-input w-full sm:w-auto sm:min-w-[150px]"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Deactivated</option>
+              </select>
+
+              <button
+                type="button"
+                disabled={!hasActiveFilters}
+                onClick={resetFilters}
+                className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-[#E2E8F0] bg-white px-3.5 text-[13px] font-medium text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Reset Filters
+              </button>
             </div>
           </div>
 
           {filteredEmployees.length === 0 ? (
             <EmptyState
               icon={<Users className="h-6 w-6" />}
-              title="No employees added yet"
-              description="Add your team members here to automatically provision their portal logins, assign roles, and track attendance and payroll."
-              actionLabel={canEdit ? 'Add First Employee' : undefined}
-              onAction={canEdit ? openAddEmployee : undefined}
+              title={hasActiveFilters ? 'No matching employees found' : 'No employees added yet'}
+              description={
+                hasActiveFilters
+                  ? 'Try adjusting your search query, department, or status filters.'
+                  : 'Add your team members here to automatically provision their portal logins, assign roles, and track attendance and payroll.'
+              }
+              actionLabel={
+                hasActiveFilters ? 'Reset Filters' : canEdit ? 'Add First Employee' : undefined
+              }
+              onAction={hasActiveFilters ? resetFilters : canEdit ? openAddEmployee : undefined}
             />
           ) : (
-            <div className="auzio-card overflow-hidden">
+            <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-sm overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[12px] text-[#64748B]">
+                <span>
+                  Showing <strong className="text-[#0F172A]">{filteredEmployees.length}</strong> of{' '}
+                  <strong className="text-[#0F172A]">{visibleRoster.length}</strong> staff records
+                </span>
+                <span>Click any employee row to view full profile, commissions & documents</span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
-                  <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
+                  <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[12px] font-semibold text-[#64748B]">
                     <tr>
                       <th className="px-4 py-3">Employee</th>
                       <th className="px-4 py-3">Role & Dept</th>
                       <th className="px-4 py-3">Reports To</th>
-                      <th className="px-4 py-3">Orders Closed</th>
-                      {showSalaries && <th className="px-4 py-3 text-right">Salary (PKR)</th>}
+                      <th className="px-4 py-3">Orders & Commission</th>
+                      {showSalaries && <th className="px-4 py-3 text-right">Base Salary (PKR)</th>}
                       <th className="px-4 py-3">Status</th>
-                      {canEdit && <th className="px-4 py-3 text-right">Actions</th>}
+                      {(canEdit || isSuperAdmin) && <th className="px-4 py-3 text-right">Actions</th>}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
+                  <tbody className="divide-y divide-[#E2E8F0] text-[14px]">
                     {filteredEmployees.map((emp) => {
                       const priv = hrPrivateMap[emp.id];
                       const salPkr = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
-                      const perf = perfByEmp[emp.authUid || emp.id];
+                      const perVehComm = emp.perVehicleCommissionPkr ?? 0;
+                      const perf = perfByEmpId[emp.id] || { ordersCount: 0, revenueUsd: 0 };
+                      const earnedCommPkr = perf.ordersCount * perVehComm;
+                      const isDeactivated = emp.status === 'inactive' || Boolean(emp.archived);
+                      const protectedAccount = isProtectedEmployee(emp);
+
                       return (
-                        <tr key={emp.id} className="hover:bg-[#F7F8FA]">
+                        <tr
+                          key={emp.id}
+                          onClick={() => setProfileEmpId(emp.id)}
+                          className="hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                        >
                           <td className="px-4 py-3.5">
-                            <div className="font-semibold text-[#111827]">{emp.fullName}</div>
-                            <div className="text-[12px] text-[#6B7280] tabular-nums">
-                              {emp.employeeCode} · {emp.email}
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-[#0F172A]">{emp.fullName}</span>
+                              <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-semibold text-[#475569] tabular-nums">
+                                {emp.employeeCode}
+                              </span>
                             </div>
+                            <div className="text-[12px] text-[#64748B] mt-0.5">{emp.email}</div>
                           </td>
                           <td className="px-4 py-3.5">
-                            <div className="font-medium text-[#111827]">
-                              {emp.role ? ROLE_METADATA[emp.role]?.label || emp.role : emp.jobTitle}
+                            <div className="font-medium text-[#0F172A]">
+                              {getEmployeeDisplayRole(emp)}
                             </div>
-                            <div className="text-[12px] text-[#6B7280]">{emp.department}</div>
+                            <div className="text-[12px] text-[#64748B]">
+                              {normalizeStrictDepartment(emp.department)}
+                            </div>
                           </td>
-                          <td className="px-4 py-3.5 text-[#6B7280]">{emp.teamLeadName || '—'}</td>
+                          <td className="px-4 py-3.5 text-[#64748B] text-[13px]">
+                            {emp.teamLeadName || '—'}
+                          </td>
                           <td className="px-4 py-3.5 tabular-nums">
-                            {perf ? `${perf.ordersCount} ($${perf.revenueUsd.toLocaleString()})` : '0'}
+                            <div className="font-medium text-[#0F172A]">
+                              {perf.ordersCount} closed
+                              {perf.revenueUsd > 0 ? ` ($${perf.revenueUsd.toLocaleString()})` : ''}
+                            </div>
+                            {showSalaries && (
+                              <div className="text-[12px] text-[#16A34A]">
+                                {perVehComm > 0
+                                  ? `PKR ${earnedCommPkr.toLocaleString()} earned (${perVehComm.toLocaleString()}/veh)`
+                                  : 'PKR 0 / vehicle'}
+                              </div>
+                            )}
                           </td>
                           {showSalaries && (
-                            <td className="px-4 py-3.5 text-right font-semibold tabular-nums">
+                            <td className="px-4 py-3.5 text-right font-semibold text-[#0F172A] tabular-nums">
                               PKR {salPkr.toLocaleString()}
                             </td>
                           )}
                           <td className="px-4 py-3.5">
-                            <StatusBadge tone={emp.status === 'active' ? 'green' : 'amber'}>
-                              {emp.status}
+                            <StatusBadge
+                              tone={
+                                isDeactivated ? 'red' : emp.status === 'on_leave' ? 'amber' : 'green'
+                              }
+                            >
+                              {isDeactivated ? 'Deactivated' : emp.status === 'on_leave' ? 'On Leave' : 'Active'}
                             </StatusBadge>
                           </td>
-                          {canEdit && (
-                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          {(canEdit || isSuperAdmin) && (
+                            <td
+                              className="px-4 py-3.5 text-right whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditEmployee(emp)}
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-[12px] font-medium text-[#111827] hover:bg-[#F7F8FA]"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" /> Edit
-                                </button>
-                                {emp.status !== 'inactive' && (
+                                {isSuperAdmin && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setDeactivateTarget(emp);
-                                      setReassignRepUid('');
-                                    }}
-                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FCA5A5] bg-white px-2.5 text-[12px] font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
+                                    onClick={() => openEditEmployee(emp)}
+                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-[12px] font-medium text-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer"
                                   >
-                                    <UserX className="h-3.5 w-3.5" /> Deactivate
+                                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                                  </button>
+                                )}
+                                {canEdit &&
+                                  (!isDeactivated ? (
+                                    <button
+                                      type="button"
+                                      disabled={protectedAccount}
+                                      onClick={() => {
+                                        setDeactivateTarget(emp);
+                                        setReassignRepUid('');
+                                      }}
+                                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#FDE68A] bg-white px-2.5 text-[12px] font-medium text-[#B45309] hover:bg-[#FFFBEB] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                    >
+                                      <UserX className="h-3.5 w-3.5" /> Deactivate
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleReactivateEmployee(emp)}
+                                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#BBF7D0] bg-white px-2.5 text-[12px] font-medium text-[#15803D] hover:bg-[#F0FDF4] cursor-pointer"
+                                    >
+                                      <UserCheck className="h-3.5 w-3.5" /> Reactivate
+                                    </button>
+                                  ))}
+                                {isSuperAdmin && !protectedAccount && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget(emp)}
+                                    title={`Permanently delete ${emp.fullName}`}
+                                    aria-label={`Delete ${emp.fullName}`}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
                                   </button>
                                 )}
                               </div>
@@ -613,10 +1225,10 @@ export function HrManagementPanel({
       {/* ATTENDANCE TAB */}
       {activeTab === 'attendance' && (
         <div className="space-y-4">
-          <div className="auzio-card p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="text-[16px] font-semibold text-[#111827]">Daily Check-In / Check-Out</h3>
-              <p className="text-[13px] text-[#6B7280]">
+              <h3 className="text-[16px] font-semibold text-[#0F172A]">Daily Check-In / Check-Out</h3>
+              <p className="text-[13px] text-[#64748B]">
                 Today: {formatDate(todayKey)} ·{' '}
                 {myTodayAttendance
                   ? `Checked in at ${new Date(myTodayAttendance.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${
@@ -662,9 +1274,9 @@ export function HrManagementPanel({
             </div>
           </div>
 
-          <div className="auzio-card overflow-hidden">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-sm overflow-hidden">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[12px] font-semibold text-[#64748B]">
                 <tr>
                   <th className="px-4 py-3">Employee</th>
                   <th className="px-4 py-3">Date</th>
@@ -673,10 +1285,10 @@ export function HrManagementPanel({
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
+              <tbody className="divide-y divide-[#E2E8F0] text-[14px]">
                 {attendanceRecords.slice(0, 50).map((a) => (
                   <tr key={a.id}>
-                    <td className="px-4 py-3 font-medium text-[#111827]">{a.employeeName}</td>
+                    <td className="px-4 py-3 font-medium text-[#0F172A]">{a.employeeName}</td>
                     <td className="px-4 py-3 tabular-nums">{formatDate(a.date)}</td>
                     <td className="px-4 py-3 tabular-nums">
                       {new Date(a.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -707,9 +1319,9 @@ export function HrManagementPanel({
               <Calendar className="h-4 w-4" /> Request Leave
             </button>
           </div>
-          <div className="auzio-card overflow-hidden">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-sm overflow-hidden">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[12px] font-semibold text-[#64748B]">
                 <tr>
                   <th className="px-4 py-3">Employee</th>
                   <th className="px-4 py-3">Type</th>
@@ -719,17 +1331,17 @@ export function HrManagementPanel({
                   {canApprove && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
+              <tbody className="divide-y divide-[#E2E8F0] text-[14px]">
                 {leaveRequests.map((lr) => {
-                  const emp = activeEmployees.find((e) => e.id === lr.employeeId);
+                  const emp = visibleRoster.find((e) => e.id === lr.employeeId);
                   return (
                     <tr key={lr.id}>
-                      <td className="px-4 py-3 font-medium text-[#111827]">{lr.employeeName}</td>
+                      <td className="px-4 py-3 font-medium text-[#0F172A]">{lr.employeeName}</td>
                       <td className="px-4 py-3 capitalize">{lr.leaveType} ({lr.days}d)</td>
                       <td className="px-4 py-3 tabular-nums">
                         {formatDate(lr.startDate)} – {formatDate(lr.endDate)}
                       </td>
-                      <td className="px-4 py-3 text-[#6B7280]">{lr.reason}</td>
+                      <td className="px-4 py-3 text-[#64748B]">{lr.reason}</td>
                       <td className="px-4 py-3">
                         <StatusBadge
                           tone={
@@ -760,7 +1372,7 @@ export function HrManagementPanel({
                                 });
                                 onToast('Leave approval updated');
                               }}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[12px] font-semibold text-white mr-1.5"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[12px] font-semibold text-white mr-1.5 cursor-pointer"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               {currentRole === 'team_lead' ? 'Team Lead OK' : 'Approve'}
@@ -779,7 +1391,7 @@ export function HrManagementPanel({
                                 });
                                 onToast('HR final leave approval completed');
                               }}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[12px] font-semibold text-white mr-1.5"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[12px] font-semibold text-white mr-1.5 cursor-pointer"
                             >
                               <UserCheck className="h-3.5 w-3.5" /> HR Final Approve
                             </button>
@@ -797,7 +1409,7 @@ export function HrManagementPanel({
                                 });
                                 onToast('Leave request rejected');
                               }}
-                              className="inline-flex h-8 items-center rounded-lg border border-[#FCA5A5] px-2.5 text-[12px] font-medium text-[#DC2626]"
+                              className="inline-flex h-8 items-center rounded-lg border border-[#FCA5A5] px-2.5 text-[12px] font-medium text-[#DC2626] cursor-pointer"
                             >
                               Reject
                             </button>
@@ -816,9 +1428,9 @@ export function HrManagementPanel({
       {/* PKR PAYROLL TAB (HR & Owner Only) */}
       {activeTab === 'payroll' && showSalaries && (
         <div className="space-y-4">
-          <div className="auzio-card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <label className="text-[13px] font-semibold text-[#111827]">Payroll Month:</label>
+              <label className="text-[13px] font-semibold text-[#0F172A]">Payroll Month:</label>
               <input
                 type="month"
                 value={payrollMonth}
@@ -826,87 +1438,91 @@ export function HrManagementPanel({
                 className="auzio-input w-auto"
               />
             </div>
-            <div className="text-[12px] text-[#6B7280] tabular-nums">
+            <div className="text-[12px] text-[#64748B] tabular-nums">
               FX Rate Used: 1 USD = PKR {Math.round(fxPkrPerUsd)}
             </div>
           </div>
 
-          <div className="auzio-card overflow-hidden">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-sm overflow-hidden">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-[#F7F8FA] border-b border-[#E5E7EB] text-[12px] font-semibold text-[#6B7280]">
+              <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[12px] font-semibold text-[#64748B]">
                 <tr>
                   <th className="px-4 py-3">Employee</th>
                   <th className="px-4 py-3 text-right">Base Salary (PKR)</th>
-                  <th className="px-4 py-3 text-right">Est. Commission (PKR)</th>
+                  <th className="px-4 py-3 text-right">Vehicle Commission (PKR)</th>
                   <th className="px-4 py-3 text-right">Net Pay (PKR)</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
-                {activeEmployees
-                  .filter((e) => e.status === 'active')
-                  .map((emp) => {
-                    const priv = hrPrivateMap[emp.id];
-                    const basePkr = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
-                    const perf = perfByEmp[emp.authUid || emp.id];
-                    const commPkr = Math.round(
-                      ((perf?.revenueUsd || 0) * ((emp.commissionRatePct || 0) / 100)) * fxPkrPerUsd
-                    );
-                    const existingRun = payrollRuns.find(
-                      (r) => r.employeeId === emp.id && r.month === payrollMonth
-                    );
-                    return (
-                      <tr key={emp.id}>
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-[#111827]">{emp.fullName}</div>
-                          <div className="text-[12px] text-[#6B7280]">{emp.employeeCode}</div>
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">PKR {basePkr.toLocaleString()}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">PKR {commPkr.toLocaleString()}</td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                          PKR {(basePkr + commPkr).toLocaleString()}
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusBadge tone={existingRun ? 'green' : 'neutral'}>
-                            {existingRun ? existingRun.status : 'Not Processed'}
-                          </StatusBadge>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          {existingRun ? (
-                            <button
-                              type="button"
-                              onClick={() => setPayslipPreview(existingRun)}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5 text-[12px] font-medium text-[#111827]"
-                            >
-                              <Printer className="h-3.5 w-3.5" /> Payslip PDF
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await runMonthlyPayrollAndPostExpense({
-                                  month: payrollMonth,
-                                  employee: emp,
-                                  baseSalaryPkr: basePkr,
-                                  commissionPkr: commPkr,
-                                  deductionsPkr: 0,
-                                  fxPkrPerUsd,
-                                  postToAccounts: true,
-                                  actorRole: currentRole,
-                                  actorName: currentUser?.displayName || 'HR',
-                                });
-                                onToast(`Processed ${payrollMonth} PKR payroll & posted to Accounts`);
-                              }}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#C8102E] px-3 text-[12px] font-semibold text-white"
-                            >
-                              <DollarSign className="h-3.5 w-3.5" /> Process & Post
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+              <tbody className="divide-y divide-[#E2E8F0] text-[14px]">
+                {activeOnlyEmployees.map((emp) => {
+                  const priv = hrPrivateMap[emp.id];
+                  const basePkr = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
+                  const perf = perfByEmpId[emp.id] || { ordersCount: 0, revenueUsd: 0 };
+                  const perVehComm = emp.perVehicleCommissionPkr ?? 0;
+                  const commPkr =
+                    perVehComm > 0
+                      ? perf.ordersCount * perVehComm
+                      : Math.round(
+                          perf.revenueUsd * ((emp.commissionRatePct || 0) / 100) * fxPkrPerUsd
+                        );
+                  const existingRun = payrollRuns.find(
+                    (r) => r.employeeId === emp.id && r.month === payrollMonth
+                  );
+                  return (
+                    <tr key={emp.id}>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-[#0F172A]">{emp.fullName}</div>
+                        <div className="text-[12px] text-[#64748B]">
+                          {emp.employeeCode} · {perf.ordersCount} closed order{perf.ordersCount === 1 ? '' : 's'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">PKR {basePkr.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">PKR {commPkr.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                        PKR {(basePkr + commPkr).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge tone={existingRun ? 'green' : 'neutral'}>
+                          {existingRun ? existingRun.status : 'Not Processed'}
+                        </StatusBadge>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {existingRun ? (
+                          <button
+                            type="button"
+                            onClick={() => setPayslipPreview(existingRun)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 text-[12px] font-medium text-[#0F172A] cursor-pointer"
+                          >
+                            <Printer className="h-3.5 w-3.5" /> Payslip PDF
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await runMonthlyPayrollAndPostExpense({
+                                month: payrollMonth,
+                                employee: emp,
+                                baseSalaryPkr: basePkr,
+                                commissionPkr: commPkr,
+                                deductionsPkr: 0,
+                                fxPkrPerUsd,
+                                postToAccounts: true,
+                                actorRole: currentRole,
+                                actorName: currentUser?.displayName || 'HR',
+                              });
+                              onToast(`Processed ${payrollMonth} PKR payroll & posted to Accounts`);
+                            }}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#DC2626] px-3 text-[12px] font-semibold text-white hover:bg-[#B91C1C] cursor-pointer"
+                          >
+                            <DollarSign className="h-3.5 w-3.5" /> Process & Post
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -916,17 +1532,23 @@ export function HrManagementPanel({
       {/* EMPLOYEE SELF-SERVICE TAB */}
       {activeTab === 'self' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="auzio-card p-5 space-y-2 md:col-span-2">
-            <h3 className="text-[16px] font-semibold text-[#111827]">My Employment Profile</h3>
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm space-y-2 md:col-span-2">
+            <h3 className="text-[16px] font-semibold text-[#0F172A]">My Employment Profile</h3>
             <div className="grid grid-cols-2 gap-3 text-[13px] pt-2">
-              <div><span className="text-[#6B7280]">Name:</span> <strong>{currentUser?.displayName}</strong></div>
-              <div><span className="text-[#6B7280]">Email:</span> <strong>{currentUser?.email}</strong></div>
-              <div><span className="text-[#6B7280]">Department:</span> {myEmployee?.department || currentUser?.department || '—'}</div>
-              <div><span className="text-[#6B7280]">Role:</span> {ROLE_METADATA[currentRole as PersistedUserRole]?.label || currentRole}</div>
+              <div><span className="text-[#64748B]">Name:</span> <strong>{currentUser?.displayName}</strong></div>
+              <div><span className="text-[#64748B]">Email:</span> <strong>{currentUser?.email}</strong></div>
+              <div>
+                <span className="text-[#64748B]">Department:</span>{' '}
+                {myEmployee ? normalizeStrictDepartment(myEmployee.department) : currentUser?.department || '—'}
+              </div>
+              <div>
+                <span className="text-[#64748B]">Role:</span>{' '}
+                {myEmployee ? getEmployeeDisplayRole(myEmployee) : resolveStrictRoleOption(currentRole as PersistedUserRole).label}
+              </div>
             </div>
           </div>
-          <div className="auzio-card p-5 space-y-3">
-            <h3 className="text-[16px] font-semibold text-[#111827]">Leave Balances</h3>
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm space-y-3">
+            <h3 className="text-[16px] font-semibold text-[#0F172A]">Leave Balances</h3>
             <div className="space-y-1.5 text-[13px] tabular-nums">
               <div className="flex justify-between"><span>Annual Leave:</span> <strong>{myEmployee?.annualLeaveBalance ?? 14} days</strong></div>
               <div className="flex justify-between"><span>Sick Leave:</span> <strong>{myEmployee?.sickLeaveBalance ?? 6} days</strong></div>
@@ -939,116 +1561,268 @@ export function HrManagementPanel({
         </div>
       )}
 
-      {/* Add/Edit Employee Drawer */}
+      {/* Slide-Over Employee Profile Drawer */}
+      <HrEmployeeProfileDrawer
+        employee={selectedProfileEmp}
+        privateRecord={selectedProfileEmp ? hrPrivateMap[selectedProfileEmp.id] : undefined}
+        orders={orders}
+        attendanceRecords={attendanceRecords}
+        leaveRequests={leaveRequests}
+        payrollRuns={payrollRuns}
+        showSalaries={showSalaries}
+        canEdit={canEdit}
+        isSuperAdmin={isSuperAdmin}
+        isProtected={selectedProfileEmp ? isProtectedEmployee(selectedProfileEmp) : true}
+        currentRole={currentRole}
+        actorName={currentUser?.displayName || 'HR'}
+        roleDisplayLabel={selectedProfileEmp ? getEmployeeDisplayRole(selectedProfileEmp) : ''}
+        departmentDisplayLabel={
+          selectedProfileEmp ? normalizeStrictDepartment(selectedProfileEmp.department) : ''
+        }
+        onClose={() => setProfileEmpId(null)}
+        onEdit={(emp) => openEditEmployee(emp)}
+        onRequestDelete={(emp) => setDeleteTarget(emp)}
+        onToast={onToast}
+      />
+
+      {/* Add/Edit Employee Drawer (Strict Dropdowns & Validation) */}
       <SlideDrawer
         open={empDrawerOpen}
         onClose={() => setEmpDrawerOpen(false)}
         widthClass="max-w-xl"
-        title={editingEmp ? `Edit Employee — ${editingEmp.employeeCode}` : 'Add Employee & Create Login'}
+        title={
+          editingEmp
+            ? `Edit Employee — ${editingEmp.employeeCode}`
+            : `Add Employee & Login (${nextAutoEmployeeCode})`
+        }
         subtitle={
           editingEmp
-            ? 'Updating role immediately syncs their access permissions across the app.'
-            : 'Creates a real Firebase Auth login, sends password-set email, and adds to Users & Roles.'
+            ? 'Strict department & role changes sync immediately with Users & Roles.'
+            : 'Auto-assigns sequential Employee ID, creates Firebase Auth login, and syncs Users & Roles.'
         }
         footer={
-          <>
-            <button type="button" onClick={() => setEmpDrawerOpen(false)} className="auzio-btn-secondary">
-              Cancel
-            </button>
-            <button type="submit" form="hr-emp-form" disabled={savingEmp} className="auzio-btn-primary">
-              {savingEmp ? 'Saving...' : editingEmp ? 'Save Employee' : 'Create Employee & Login'}
-            </button>
-          </>
+          <div className="flex w-full items-center justify-between gap-3">
+            <div>
+              {editingEmp && isSuperAdmin && !isProtectedEmployee(editingEmp) && (
+                <button
+                  type="button"
+                  disabled={savingEmp}
+                  onClick={() => setDeleteTarget(editingEmp)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 text-[13px] font-semibold text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" /> Delete Employee
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEmpDrawerOpen(false)}
+                className="auzio-btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" form="hr-emp-form" disabled={savingEmp} className="auzio-btn-primary">
+                {savingEmp ? 'Saving...' : editingEmp ? 'Save Employee' : 'Create Employee & Login'}
+              </button>
+            </div>
+          </div>
         }
       >
-        <form id="hr-emp-form" onSubmit={handleSaveEmployee} className="space-y-4">
+        <form id="hr-emp-form" onSubmit={handleSaveEmployee} noValidate className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Full Name *</label>
-              <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="auzio-input" />
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Employee ID (Sequential)
+              </label>
+              <input
+                type="text"
+                value={editingEmp ? employeeCodeInput : nextAutoEmployeeCode}
+                disabled={!editingEmp || !isSuperAdmin}
+                onChange={(e) => setEmployeeCodeInput(e.target.value.toUpperCase())}
+                placeholder="EMP-001"
+                className="auzio-input font-mono font-semibold disabled:bg-[#F8FAFC] disabled:text-[#475569]"
+              />
+              <FieldError error={empErrors.employeeCode} />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">Full Name *</label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Bilal Ahmed"
+                className="auzio-input"
+              />
               <FieldError error={empErrors.fullName} />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Work Email *</label>
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Work Email (name@domain.com) *
+              </label>
               <input
                 type="email"
                 value={email}
                 disabled={Boolean(editingEmp)}
                 onChange={(e) => setEmail(e.target.value)}
-                className="auzio-input disabled:bg-[#F7F8FA]"
+                placeholder="name@auziotraders.com"
+                className="auzio-input disabled:bg-[#F8FAFC]"
               />
               <FieldError error={empErrors.email} />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Phone (+country code) *</label>
-              <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+92 300 1234567" className="auzio-input" />
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Phone (+country code) *
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+92 300 1234567"
+                className="auzio-input"
+              />
               <FieldError error={empErrors.phone} />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Joining Date</label>
-              <input type="date" value={joinedDate} onChange={(e) => setJoinedDate(e.target.value)} className="auzio-input" />
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Department</label>
-              <select value={department} onChange={(e) => setDepartment(e.target.value)} className="auzio-input">
-                {COMPANY_DEPARTMENTS.map((d) => (
-                  <option key={d} value={d}>{d}</option>
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Department *
+              </label>
+              <select
+                value={department}
+                onChange={(e) => setDepartment(e.target.value as StrictDepartment)}
+                className="auzio-input"
+              >
+                {STRICT_DEPARTMENTS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
                 ))}
               </select>
+              <FieldError error={empErrors.department} />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Position / Title *</label>
-              <input type="text" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} className="auzio-input" />
-              <FieldError error={empErrors.jobTitle} />
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">System Role *</label>
-              <select value={role} onChange={(e) => setRole(e.target.value as PersistedUserRole)} className="auzio-input">
-                {STAFF_ROLE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Role (Synced with Users & Roles) *
+              </label>
+              <select
+                value={selectedRoleLabel}
+                onChange={(e) => handleRoleDropdownChange(e.target.value)}
+                className="auzio-input"
+              >
+                {STRICT_ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.label}>
+                    {opt.label}
+                  </option>
                 ))}
               </select>
+              <FieldError error={empErrors.role} />
             </div>
             <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Reports To (Team Lead)</label>
-              <select value={teamLeadUid} onChange={(e) => setTeamLeadUid(e.target.value)} className="auzio-input">
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">Joining Date</label>
+              <input
+                type="date"
+                value={joinedDate}
+                onChange={(e) => setJoinedDate(e.target.value)}
+                className="auzio-input"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Reports To (Manager / Lead)
+              </label>
+              <select
+                value={teamLeadUid}
+                onChange={(e) => setTeamLeadUid(e.target.value)}
+                className="auzio-input"
+              >
                 <option value="">None / Direct to Owner</option>
                 {teamLeads.map((t) => (
-                  <option key={t.uid} value={t.uid}>{t.displayName} ({t.role})</option>
+                  <option key={t.uid} value={t.uid}>
+                    {t.displayName} ({t.role})
+                  </option>
                 ))}
               </select>
             </div>
           </div>
 
           {showSalaries && (
-            <div className="rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4 space-y-3">
-              <div className="text-[12px] font-semibold text-[#111827]">
-                Confidential HR Details (Visible to HR & Owner Only)
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
+              <div className="text-[12px] font-semibold text-[#0F172A]">
+                Compensation, Commissions & Banking (HR & Owner Only)
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">CNIC / National ID</label>
-                  <input type="text" value={cnic} onChange={(e) => setCnic(e.target.value)} placeholder="35202-1234567-1" className="auzio-input" />
+                  <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                    Base Salary (PKR) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={500}
+                    required
+                    value={baseSalaryInput}
+                    onChange={(e) => setBaseSalaryInput(e.target.value)}
+                    placeholder="120000"
+                    className="auzio-input tabular-nums"
+                  />
+                  <FieldError error={empErrors.baseSalaryPkr} />
                 </div>
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Monthly Base Salary (PKR)</label>
-                  <input type="number" min={0} value={baseSalaryPkr} onChange={(e) => setBaseSalaryPkr(Number(e.target.value))} className="auzio-input tabular-nums" />
+                  <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                    Per-Vehicle Commission (PKR) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    required
+                    value={perVehicleCommissionInput}
+                    onChange={(e) => setPerVehicleCommissionInput(e.target.value)}
+                    placeholder="15000"
+                    className="auzio-input tabular-nums"
+                  />
+                  <FieldError error={empErrors.perVehicleCommissionPkr} />
                 </div>
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Sales Commission (%)</label>
-                  <input type="number" step="0.5" min={0} max={25} value={commissionRatePct} onChange={(e) => setCommissionRatePct(Number(e.target.value))} className="auzio-input tabular-nums" />
+                  <label className="block text-[12px] text-[#64748B] mb-1">CNIC / National ID</label>
+                  <input
+                    type="text"
+                    value={cnic}
+                    onChange={(e) => setCnic(e.target.value)}
+                    placeholder="35202-1234567-1"
+                    className="auzio-input"
+                  />
                 </div>
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Bank Name</label>
-                  <input type="text" value={bankName} onChange={(e) => setBankName(e.target.value)} className="auzio-input" />
+                  <label className="block text-[12px] text-[#64748B] mb-1">Bank Name</label>
+                  <input
+                    type="text"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="e.g. Meezan Bank / HBL"
+                    className="auzio-input"
+                  />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Bank Account / IBAN</label>
-                  <input type="text" value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} className="auzio-input" />
+                  <label className="block text-[12px] text-[#64748B] mb-1">
+                    Bank Account / IBAN
+                  </label>
+                  <input
+                    type="text"
+                    value={bankAccountNumber}
+                    onChange={(e) => setBankAccountNumber(e.target.value)}
+                    placeholder="PK36 MEZN 0002 1201 0123 4567"
+                    className="auzio-input font-mono"
+                  />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Home Address</label>
-                  <input type="text" value={homeAddress} onChange={(e) => setHomeAddress(e.target.value)} className="auzio-input" />
+                  <label className="block text-[12px] text-[#64748B] mb-1">Home Address</label>
+                  <input
+                    type="text"
+                    value={homeAddress}
+                    onChange={(e) => setHomeAddress(e.target.value)}
+                    className="auzio-input"
+                  />
                 </div>
               </div>
             </div>
@@ -1056,11 +1830,60 @@ export function HrManagementPanel({
         </form>
       </SlideDrawer>
 
-      {/* Deactivate Employee + Reassignment Modal (Rule 5: Never Delete) */}
+      {/* Super Admin Permanent Delete Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title={`Permanently delete ${deleteTarget?.fullName || 'Employee'}?`}
+        description="Permanent deletion will remove this employee from the HR directory and immediately revoke their login access in Users & Roles. This action cannot be undone."
+        confirmLabel="Delete Permanently"
+        danger={true}
+        busy={deletingEmp}
+        onCancel={() => {
+          if (!deletingEmp) setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleConfirmPermanentDelete()}
+      >
+        {deleteTarget && (
+          <div className="space-y-3 text-[13px]">
+            <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-3 text-[#991B1B]">
+              <div className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {deleteTarget.fullName} ({deleteTarget.employeeCode})
+              </div>
+              <p className="mt-1 text-[12px]">
+                {deleteTargetLinkedOrdersCount > 0
+                  ? `${deleteTargetLinkedOrdersCount} linked historical order(s) will remain intact and display "Former Employee" as the assignee so financial reports stay accurate.`
+                  : 'All linked Users & Roles login credentials and private HR records will be removed.'}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="text-[12px] text-[#475569]">
+                Want to preserve active payroll & attendance history instead?
+              </div>
+              <button
+                type="button"
+                disabled={deletingEmp}
+                onClick={() => {
+                  const emp = deleteTarget;
+                  setDeleteTarget(null);
+                  setDeactivateTarget(emp);
+                  setReassignRepUid('');
+                }}
+                className="shrink-0 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-[12px] font-semibold text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+              >
+                Use Deactivate
+              </button>
+            </div>
+          </div>
+        )}
+      </ConfirmModal>
+
+      {/* Deactivate Employee + Reassignment Modal */}
       <ConfirmModal
         open={Boolean(deactivateTarget)}
         title={`Deactivate ${deactivateTarget?.fullName || 'Employee'}?`}
-        description="This immediately suspends their login while preserving all historical sales, messages, and audit records. Move their leads, customers, and open orders to another rep:"
+        description="This immediately suspends their login while keeping their HR, payroll, and attendance history under the Deactivated filter. Move their leads, customers, and open orders to another rep:"
         confirmLabel="Deactivate & Reassign"
         danger={true}
         busy={deactivating}
@@ -1068,7 +1891,7 @@ export function HrManagementPanel({
         onConfirm={handleConfirmDeactivate}
       >
         <div>
-          <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+          <label className="block text-[12px] font-medium text-[#64748B] mb-1">
             Reassign leads, customers & open orders to:
           </label>
           <select
@@ -1102,7 +1925,7 @@ export function HrManagementPanel({
       >
         <form id="leave-form" onSubmit={handleSubmitLeave} className="space-y-4">
           <div>
-            <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Leave Type</label>
+            <label className="block text-[12px] font-medium text-[#64748B] mb-1">Leave Type</label>
             <select value={leaveType} onChange={(e) => setLeaveType(e.target.value as 'annual' | 'sick' | 'casual')} className="auzio-input">
               <option value="annual">Annual Leave</option>
               <option value="sick">Sick Leave</option>
@@ -1111,17 +1934,17 @@ export function HrManagementPanel({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[12px] text-[#6B7280] mb-1">Start Date</label>
+              <label className="block text-[12px] text-[#64748B] mb-1">Start Date</label>
               <input type="date" value={leaveStart} onChange={(e) => setLeaveStart(e.target.value)} className="auzio-input" required />
             </div>
             <div>
-              <label className="block text-[12px] text-[#6B7280] mb-1">End Date</label>
+              <label className="block text-[12px] text-[#64748B] mb-1">End Date</label>
               <input type="date" value={leaveEnd} onChange={(e) => setLeaveEnd(e.target.value)} className="auzio-input" required />
             </div>
           </div>
           <div>
-            <label className="block text-[12px] text-[#6B7280] mb-1">Reason *</label>
-            <textarea rows={3} value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} className="w-full rounded-lg border border-[#E5E7EB] p-3 text-[14px]" required />
+            <label className="block text-[12px] font-medium text-[#64748B] mb-1">Reason *</label>
+            <textarea rows={3} value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} className="w-full rounded-lg border border-[#E2E8F0] p-3 text-[14px]" required />
           </div>
         </form>
       </SlideDrawer>
@@ -1139,16 +1962,16 @@ export function HrManagementPanel({
       >
         {payslipPreview && (
           <div className="print-only-container space-y-4 text-[14px]">
-            <div className="border-b border-[#E5E7EB] pb-3">
-              <div className="text-[18px] font-bold text-[#0B1B33]">Auzio Traders — Monthly Payslip</div>
-              <div className="text-[12px] text-[#6B7280]">Period: {payslipPreview.month}</div>
+            <div className="border-b border-[#E2E8F0] pb-3">
+              <div className="text-[18px] font-bold text-[#0F172A]">Auzio Traders — Monthly Payslip</div>
+              <div className="text-[12px] text-[#64748B]">Period: {payslipPreview.month}</div>
             </div>
             <div className="space-y-2">
               <div className="flex justify-between"><span>Employee:</span> <strong>{payslipPreview.employeeName} ({payslipPreview.employeeCode})</strong></div>
               <div className="flex justify-between"><span>Base Salary:</span> <span className="tabular-nums">PKR {payslipPreview.baseSalaryPkr.toLocaleString()}</span></div>
-              <div className="flex justify-between"><span>Sales Commission:</span> <span className="tabular-nums">PKR {payslipPreview.commissionPkr.toLocaleString()}</span></div>
+              <div className="flex justify-between"><span>Vehicle Commission:</span> <span className="tabular-nums">PKR {payslipPreview.commissionPkr.toLocaleString()}</span></div>
               <div className="flex justify-between"><span>Deductions:</span> <span className="tabular-nums">PKR {payslipPreview.deductionsPkr.toLocaleString()}</span></div>
-              <div className="flex justify-between border-t border-[#E5E7EB] pt-2 text-[16px] font-bold">
+              <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-[16px] font-bold">
                 <span>Net Payable (PKR):</span>
                 <span className="tabular-nums text-[#16A34A]">PKR {payslipPreview.netPayPkr.toLocaleString()}</span>
               </div>
