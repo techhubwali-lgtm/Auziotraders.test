@@ -305,6 +305,11 @@ export interface UserProfile {
   country: string;
   defaultPortId: string;
   phone: string;
+  secondaryPhone?: string;
+  city?: string;
+  preferredCurrency?: RepOrderCurrency;
+  paymentTerms?: string;
+  preferredCars?: string;
   consigneeName?: string;
   consigneeAddress: string;
   notifyParty?: string;
@@ -313,6 +318,7 @@ export interface UserProfile {
   companyRegNumber?: string;
   kycStatus?: 'not_submitted' | 'pending' | 'under_review' | 'approved' | 'rejected';
   kycNote?: string;
+  repNotes?: string;
   savedVehicleIds?: string[];
   assignedRepUid?: string;
   assignedRepName: string;
@@ -379,6 +385,8 @@ export interface SourcingRequest {
   destinationCountry: string;
   destinationPortId: string;
   sourcingChannel: 'auction' | 'stock' | 'either';
+  carSourceType?: 'auction_car' | 'custom_car';
+  vendorSource?: 'AA Japan' | 'Apex Traders';
   referenceLinks: string;
   notes: string;
   maxBidAcknowledged: boolean;
@@ -423,6 +431,26 @@ export interface Quotation {
   createdByUid?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type RepOrderStatus = 'booked' | 'purchased' | 'shipped' | 'arrived' | 'delivered';
+
+export type RepOrderCurrency = 'GBP' | 'USD' | 'EUR' | 'JPY' | 'PKR';
+
+export type RepPaymentMethod = 'Bank transfer' | 'Cash' | 'Other';
+
+export interface RepOrderPayment {
+  id: string;
+  date: string;
+  amount: number;
+  currency: RepOrderCurrency;
+  method: RepPaymentMethod;
+  reference: string;
+  proofUrl?: string;
+  proofFileName?: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt: string;
 }
 
 export interface ExportOrder {
@@ -481,6 +509,25 @@ export interface ExportOrder {
   lockedExchangeRate?: number;
   lockedCurrency?: CurrencyCode;
   lockedRateDate?: string;
+  // Sales Rep Orders Tracker fields (native currency, car specs, shipping, payments)
+  repStatus?: RepOrderStatus;
+  repStageDates?: Partial<Record<RepOrderStatus, string>>;
+  orderCurrency?: RepOrderCurrency;
+  cnfPriceNative?: number;
+  paidAmountNative?: number;
+  balanceAmountNative?: number;
+  paymentDueDate?: string;
+  vehicleMake?: string;
+  vehicleModel?: string;
+  vehicleYear?: number;
+  vehicleColour?: string;
+  vehicleMileageKm?: number;
+  supplierName?: string;
+  auctionAndLot?: string;
+  loadingPort?: string;
+  buyerType?: 'dealer' | 'customer';
+  repPayments?: RepOrderPayment[];
+  repNotes?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -532,6 +579,7 @@ export interface ExportDocument {
   fileSizeBytes?: number;
   mimeType?: string;
   isCustomerVisible: boolean;
+  uploadedByUid?: string;
   uploadedByName: string;
   notes: string;
   version?: number;
@@ -670,6 +718,13 @@ export interface Inquiry {
   vesselName: string;
   etaDate: string;
   adminNotes: string;
+  callStatus?:
+    | 'called_no_answer'
+    | 'interested'
+    | 'send_stock_list'
+    | 'quote_requested'
+    | 'converted_customer';
+  convertedCustomerId?: string;
   nextFollowUpDate?: string;
   followUpHistory?: Array<{
     note: string;

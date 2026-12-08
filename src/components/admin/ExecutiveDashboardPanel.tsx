@@ -35,6 +35,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { OFFICIAL_LOGO_URL } from '../../data/landingDefaults';
 import { canViewCompanyProfit, hasModulePermission, ROLE_METADATA } from '../../data/permissions';
+import { CenteredModal } from '../ui/DesignSystem';
 import type {
   AisServiceStatusResponse,
   ApiIntegrationConfig,
@@ -1240,79 +1241,76 @@ export function ExecutiveDashboardPanel({
       {/* ===================================================================== */}
       {/* PRINTABLE / SAVE-AS-PDF EXECUTIVE REPORT MODAL */}
       {/* ===================================================================== */}
-      {printReportOpen && (
-        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs overflow-y-auto p-4 sm:p-8 flex justify-center">
-          <div className="bg-white text-[#0F172A] rounded-2xl max-w-4xl w-full p-6 sm:p-8 space-y-6 shadow-2xl border border-[#E2E8F0] h-fit">
-            <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
-              <div className="flex items-center gap-3">
-                <span className="h-12 w-[112px] flex items-center justify-center overflow-hidden shrink-0">
-                  <img
-                    src={OFFICIAL_LOGO_URL}
-                    alt="Auzio Traders"
-                    className="w-[106px] max-w-none h-auto object-contain"
-                  />
-                </span>
-                <div>
-                  <h3 className="text-lg font-bold text-[#0F172A]">
-                    {settings.companyName || 'AUZIO TRADERS'} — Executive Dashboard Report
-                  </h3>
-                  <div className="text-xs text-[#64748B]">
-                    Date Range: <strong className="text-[#0F172A]">{resolvedRange.label}</strong> · Currency:{' '}
-                    <strong className="text-[#0F172A]">{dashCurrency}</strong> · Generated:{' '}
-                    {new Date().toLocaleString()} · By: {staffProfile?.displayName || 'Super Admin'}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 no-print">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Print / Save PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintReportOpen(false)}
-                  className="p-2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {kpiGroups.map((g) => (
-                <div key={g.key} className="border border-[#E2E8F0] rounded-xl p-4 space-y-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-[#64748B] border-b border-[#E2E8F0] pb-1.5">
-                    {g.label} Overview
-                  </div>
-                  <div className="space-y-1.5 text-xs">
-                    {g.items
-                      .filter((k) => !k.restricted)
-                      .map((k) => (
-                        <div key={k.id} className="flex items-center justify-between gap-2">
-                          <span className="text-[#64748B]">{k.label}</span>
-                          <span className="font-bold tabular-nums text-[#0F172A]">
-                            {k.formattedValue}
-                          </span>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-[#64748B] border-t border-[#E2E8F0] pt-3">
-              <span className="inline-flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Verified live Firestore telemetry · Confidential management document
-              </span>
-              <span>{settings.officeAddress}</span>
+      <CenteredModal
+        open={printReportOpen}
+        onClose={() => setPrintReportOpen(false)}
+        widthClass="max-w-4xl"
+        title={`${settings.companyName || 'AUZIO TRADERS'} — Executive Dashboard Report`}
+        subtitle={`Date Range: ${resolvedRange.label} · Currency: ${dashCurrency} · By: ${staffProfile?.displayName || 'Super Admin'}`}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPrintReportOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer no-print"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg cursor-pointer no-print"
+            >
+              <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-6 text-[#0F172A]">
+          <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
+            <span className="h-12 w-[112px] flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src={OFFICIAL_LOGO_URL}
+                alt="Auzio Traders"
+                className="w-[106px] max-w-none h-auto object-contain"
+              />
+            </span>
+            <div className="text-right text-xs text-[#64748B]">
+              Generated: <strong className="text-[#0F172A]">{new Date().toLocaleString()}</strong>
             </div>
           </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {kpiGroups.map((g) => (
+              <div key={g.key} className="border border-[#E2E8F0] rounded-xl p-4 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#64748B] border-b border-[#E2E8F0] pb-1.5">
+                  {g.label} Overview
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {g.items
+                    .filter((k) => !k.restricted)
+                    .map((k) => (
+                      <div key={k.id} className="flex items-center justify-between gap-2">
+                        <span className="text-[#64748B]">{k.label}</span>
+                        <span className="font-bold tabular-nums text-[#0F172A]">
+                          {k.formattedValue}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] border-t border-[#E2E8F0] pt-3">
+            <span className="inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              Verified live Firestore telemetry · Confidential management document
+            </span>
+            <span>{settings.officeAddress}</span>
+          </div>
         </div>
-      )}
+      </CenteredModal>
     </div>
   );
 }

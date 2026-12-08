@@ -9,7 +9,7 @@ import type {
   Vehicle,
 } from '../types/portal';
 import { calculateUkLandedEstimate, isValidEmail, isValidIntlPhone } from '../utils/formatters';
-import { FieldError } from './ui/DesignSystem';
+import { FieldError, useModalEscapeAndLock } from './ui/DesignSystem';
 
 interface QuickQuoteModalProps {
   vehicles: Vehicle[];
@@ -172,15 +172,20 @@ export function QuickQuoteModal({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  useModalEscapeAndLock(true, onClose);
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs overflow-y-auto p-4 sm:p-6 flex items-center justify-center"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs p-4 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Request Export Quote or Reserve Vehicle"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-xl bg-white rounded-xl border border-[#E5E7EB] shadow-2xl overflow-hidden">
-        <div className="px-6 py-4 bg-[#0B1B33] text-white flex items-center justify-between border-b-2 border-[#C8102E]">
+      <div className="auzio-modal-in relative w-full max-w-xl max-h-[90vh] flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+        <div className="shrink-0 px-6 py-4 bg-[#0B1B33] text-white flex items-center justify-between border-b-2 border-[#C8102E]">
           <div>
             <h2 className="text-base font-bold">
               {createdCode ? 'Export Request Logged' : 'Request Export Quote & Reservation'}
@@ -200,7 +205,7 @@ export function QuickQuoteModal({
         </div>
 
         {createdCode ? (
-          <div className="p-6 sm:p-8 space-y-6">
+          <div className="flex-1 min-h-0 overflow-y-auto p-6 sm:p-8 space-y-6">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="w-6 h-6 text-[#16A34A] shrink-0 mt-0.5" />
               <div>
@@ -265,7 +270,7 @@ export function QuickQuoteModal({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-6 space-y-4" noValidate>
+          <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4" noValidate>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[#111827] mb-1">

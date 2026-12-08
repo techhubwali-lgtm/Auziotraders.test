@@ -1,5 +1,6 @@
 import { FileText, Shield, Ship, X } from 'lucide-react';
 import type { CompanySettings } from '../types/portal';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 
 export type LegalPolicyType = 'privacy' | 'terms' | 'shipping';
 
@@ -37,13 +38,18 @@ export function LegalPolicyModal({
     },
   };
 
+  useModalEscapeAndLock(true, onClose);
+
   return (
     <div
-      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-white rounded-xl max-w-2xl w-full border border-[#E5E7EB] shadow-2xl overflow-hidden my-8">
+      <div className="auzio-modal-in relative bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
         <div className="bg-[#0B1B33] text-white px-6 py-4 flex items-center justify-between gap-4 border-b-2 border-[#C8102E]">
           <div className="flex items-center gap-3">
             {policy === 'privacy' && <Shield className="w-5 h-5 text-[#C8102E]" />}

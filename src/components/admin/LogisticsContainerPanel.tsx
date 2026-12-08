@@ -892,7 +892,7 @@ export function LogisticsContainerPanel({
       <SlideDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        widthClass="max-w-2xl"
+        widthClass="max-w-3xl"
         title={
           editing
             ? `Shipment ${editing.containerNumber}`

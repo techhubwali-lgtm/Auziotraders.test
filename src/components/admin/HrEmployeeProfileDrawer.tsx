@@ -228,7 +228,7 @@ export function HrEmployeeProfileDrawer({
     <SlideDrawer
       open={Boolean(employee)}
       onClose={onClose}
-      widthClass="max-w-2xl"
+      widthClass="max-w-3xl"
       title={employee.fullName}
       subtitle={`${employee.employeeCode} · ${roleDisplayLabel} · ${departmentDisplayLabel}`}
       footer={

@@ -13,6 +13,7 @@ import { OFFICIAL_LOGO_URL } from '../data/landingDefaults';
 import { WORLD_COUNTRIES } from '../data/worldCountriesPorts';
 import type { UserProfile } from '../types/portal';
 import { isValidEmail, isValidIntlPhone } from '../utils/formatters';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 
 interface UniversalLoginModalProps {
   initialMode?: 'login' | 'signup';
@@ -228,15 +229,20 @@ export function UniversalLoginModal({
     }
   };
 
+  useModalEscapeAndLock(true, onClose);
+
   return (
     <div
-      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="universal-login-title"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-white rounded-xl max-w-md w-full border border-[#E5E7EB] shadow-2xl overflow-hidden my-8">
-        <div className="px-6 py-4 flex items-center justify-between border-b border-[#E5E7EB] bg-[#0B1B33] text-white">
+      <div className="auzio-modal-in relative bg-white rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
+        <div className="shrink-0 px-6 py-4 flex items-center justify-between border-b border-[#E5E7EB] bg-[#0B1B33] text-white">
           <span className="h-9 px-2 rounded-md bg-white flex items-center justify-center">
             <img
               src={OFFICIAL_LOGO_URL}
@@ -254,7 +260,7 @@ export function UniversalLoginModal({
           </button>
         </div>
 
-        <div className="px-6 py-6">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
           {combinedError && (
             <div className="mb-4 px-3.5 py-3 rounded-lg border border-red-200 bg-red-50 text-[#DC2626] text-xs flex items-start gap-2.5">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />

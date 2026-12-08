@@ -235,81 +235,133 @@ export const KpiCard: React.FC<{
   </div>
 );
 
-export const SlideDrawer: React.FC<{
+// Shared top-most Escape key stack & body scroll lock so stacked modals behave cleanly
+const modalCloseStack: Array<() => void> = [];
+let globalModalKeyListenerAttached = false;
+let savedBodyOverflow: string | null = null;
+
+function handleGlobalModalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && modalCloseStack.length > 0) {
+    const topClose = modalCloseStack[modalCloseStack.length - 1];
+    e.stopPropagation();
+    topClose();
+  }
+}
+
+export function useModalEscapeAndLock(open: boolean, onClose: () => void) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const handler = () => onCloseRef.current();
+    modalCloseStack.push(handler);
+
+    if (modalCloseStack.length === 1) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+
+    if (!globalModalKeyListenerAttached) {
+      window.addEventListener('keydown', handleGlobalModalKeydown);
+      globalModalKeyListenerAttached = true;
+    }
+
+    return () => {
+      const idx = modalCloseStack.lastIndexOf(handler);
+      if (idx !== -1) {
+        modalCloseStack.splice(idx, 1);
+      }
+      if (modalCloseStack.length === 0) {
+        document.body.style.overflow = savedBodyOverflow ?? '';
+        savedBodyOverflow = null;
+        if (globalModalKeyListenerAttached) {
+          window.removeEventListener('keydown', handleGlobalModalKeydown);
+          globalModalKeyListenerAttached = false;
+        }
+      }
+    };
+  }, [open]);
+}
+
+export interface CenteredModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
   subtitle?: string;
   widthClass?: string;
+  zIndexClass?: string;
   footer?: React.ReactNode;
   children: React.ReactNode;
-}> = ({
+}
+
+export const CenteredModal: React.FC<CenteredModalProps> = ({
   open,
   onClose,
   title,
   subtitle,
-  widthClass = 'max-w-[480px]',
+  widthClass = 'max-w-2xl',
+  zIndexClass = 'z-50',
   footer,
   children,
 }) => {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, onClose]);
+  useModalEscapeAndLock(open, onClose);
 
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] overflow-hidden">
+    <div
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div
-        className="fixed inset-0 bg-[#0F172A]/50 backdrop-blur-[1px]"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <aside
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`auzio-drawer-in fixed inset-y-0 right-0 z-[75] flex flex-col max-h-screen h-[100dvh] w-full ${widthClass} bg-white shadow-2xl border-l border-[#E2E8F0]`}
+        className={`auzio-modal-in relative w-full ${widthClass} max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden`}
       >
-        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-[#E2E8F0] bg-white px-6 py-4">
+        {/* Sticky Header */}
+        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
           <div className="min-w-0">
-            <h2 className="text-[18px] font-semibold text-[#0F172A] truncate">{title}</h2>
+            <h2 className="text-[18px] font-semibold text-slate-900 leading-snug truncate">
+              {title}
+            </h2>
             {subtitle && (
-              <p className="mt-0.5 text-[13px] text-[#64748B]">{subtitle}</p>
+              <p className="mt-0.5 text-[13px] text-slate-500 leading-relaxed">{subtitle}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#E2E8F0] text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A] cursor-pointer"
-            aria-label="Close panel"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            aria-label="Close modal"
           >
             <X className="h-5 w-5" strokeWidth={1.75} />
           </button>
         </div>
 
+        {/* Scrollable Content Body */}
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">{children}</div>
 
+        {/* Sticky Action Footer */}
         {footer && (
-          <div className="shrink-0 flex items-center justify-end gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
+          <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-6 py-4 flex items-center justify-end gap-3">
             {footer}
           </div>
         )}
-      </aside>
+      </div>
     </div>,
     document.body
   );
 };
+
+// Backwards-compatible export so all existing modal call sites render as centered viewport modals
+export const SlideDrawer = CenteredModal;
 
 export const EmptyState: React.FC<{
   icon?: React.ReactNode;
@@ -448,25 +500,56 @@ export const ConfirmModal: React.FC<{
   onCancel,
   children,
 }) => {
-  if (!open || typeof document === 'undefined') return null;
   const isBusy = busy || loading;
+  useModalEscapeAndLock(open, () => {
+    if (!isBusy) onCancel();
+  });
+
+  if (!open || typeof document === 'undefined') return null;
   const bodyText = description || message || '';
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[#0F172A]/55 backdrop-blur-[1px] p-4">
-      <div className="auzio-modal-in w-full max-w-md rounded-[16px] border border-[#E2E8F0] bg-white p-6 shadow-2xl">
-        <div className="flex items-start gap-3">
-          {danger && (
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#DC2626]/10 text-[#DC2626]">
-              <AlertTriangle className="h-5 w-5" strokeWidth={1.75} />
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !isBusy) {
+          onCancel();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="auzio-modal-in relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+      >
+        <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
+          <div className="flex items-start gap-3 min-w-0">
+            {danger && (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#DC2626]/10 text-[#DC2626]">
+                <AlertTriangle className="h-5 w-5" strokeWidth={1.75} />
+              </div>
+            )}
+            <div className="min-w-0">
+              <h3 className="text-[18px] font-semibold text-slate-900 leading-snug">{title}</h3>
+              {bodyText && <p className="mt-1 text-[13px] text-slate-500 leading-relaxed">{bodyText}</p>}
             </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <h3 className="text-[18px] font-semibold text-[#0F172A]">{title}</h3>
-            {bodyText && <p className="mt-1 text-[14px] text-[#64748B]">{bodyText}</p>}
           </div>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={onCancel}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
+            aria-label="Close modal"
+          >
+            <X className="h-5 w-5" strokeWidth={1.75} />
+          </button>
         </div>
-        {children && <div className="mt-4">{children}</div>}
-        <div className="mt-6 flex items-center justify-end gap-3">
+
+        {children && (
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">{children}</div>
+        )}
+
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-6 py-4 flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onCancel}

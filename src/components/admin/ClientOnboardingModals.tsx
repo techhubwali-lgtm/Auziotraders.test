@@ -6,7 +6,7 @@ import {
   createManualClientProfile,
   type ManualClientInput,
 } from '../../services/enterpriseService';
-import { FieldError, SlideDrawer } from '../ui/DesignSystem';
+import { FieldError, SlideDrawer, useModalEscapeAndLock } from '../ui/DesignSystem';
 import type { UserProfile, UserRole } from '../../types/portal';
 
 const STAFF_REP_ROLES = new Set([
@@ -410,6 +410,10 @@ export function QuickAddClientsModal({
   const [saving, setSaving] = useState(false);
   const [validationMsg, setValidationMsg] = useState('');
 
+  useModalEscapeAndLock(open, () => {
+    if (!saving) onClose();
+  });
+
   if (!open) return null;
 
   const updateRow = <K extends keyof QuickClientRow>(
@@ -490,8 +494,18 @@ export function QuickAddClientsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 backdrop-blur-xs p-3 sm:p-6">
-      <div className="flex max-h-[92vh] w-full max-w-[1380px] flex-col rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick Add Multiple Clients & Dealers"
+        className="auzio-modal-in relative flex max-h-[90vh] w-full max-w-[1380px] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
           <div className="flex items-center gap-3">

@@ -151,9 +151,29 @@
         "paidUsd": { "type": "number" },
         "balanceUsd": { "type": "number" },
         "dealDate": { "type": "string", "maxLength": 24 },
-        "milestone": { "type": "string", "maxLength": 40 }
+        "milestone": { "type": "string", "maxLength": 40 },
+        "repStatus": { "type": "string", "enum": ["booked", "purchased", "shipped", "arrived", "delivered"] },
+        "orderCurrency": { "type": "string", "maxLength": 8 },
+        "cnfPriceNative": { "type": "number" },
+        "paidAmountNative": { "type": "number" },
+        "balanceAmountNative": { "type": "number" },
+        "paymentDueDate": { "type": "string", "maxLength": 24 },
+        "supplierName": { "type": "string", "maxLength": 80 },
+        "auctionAndLot": { "type": "string", "maxLength": 80 },
+        "loadingPort": { "type": "string", "maxLength": 80 }
       },
       "required": ["orderNumber", "trackingCode", "customerName", "vehicleTitle", "totalCifUsd", "milestone"]
+    },
+    "ChassisIndex": {
+      "title": "ChassisIndex",
+      "description": "Lightweight global chassis number uniqueness index preventing duplicate chassis entries across all orders",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 32 },
+        "createdByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["orderId", "orderNumber", "createdByUid"]
     },
     "ClientProfile": {
       "title": "ClientProfile",
@@ -242,6 +262,7 @@
     "/vehicles/{vehicleId}": { "schema": "Vehicle", "description": "Public vehicle inventory" },
     "/vehicleInternal/{vehicleId}": { "schema": "VehicleInternalCost", "description": "Private vehicle cost & supplier data" },
     "/orders/{orderId}": { "schema": "ExportOrder", "description": "Vehicle export orders (delete restricted to Super Admin)" },
+    "/chassisIndex/{chassisKey}": { "schema": "ChassisIndex", "description": "Global chassis number uniqueness index (delete restricted to Super Admin)" },
     "/containers/{containerId}": { "schema": "ContainerShipment", "description": "Container shipping records" },
     "/documents/{docId}": { "schema": "ExportDocument", "description": "Documents Vault files with flexible linking and Super Admin delete" },
     "/hrEmployees/{empId}": { "schema": "HrEmployee", "description": "Staff HR roster records (permanent delete restricted to Super Admin)" },

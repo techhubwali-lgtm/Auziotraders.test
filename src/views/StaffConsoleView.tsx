@@ -1330,6 +1330,70 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     .map((p) => p[0]?.toUpperCase() || '')
     .join('') || 'AT';
 
+  // Sales Executive / Sales Rep: Zero-sidebar single-page workspace with clean top header bar
+  if (role === 'sales') {
+    const repDisplayName = staffProfile?.displayName || 'Sales Rep';
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E2E8F0]">
+          <div className="max-w-[1360px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+            {/* Left: Auzio Traders Logo — click to return to public website */}
+            <button
+              type="button"
+              onClick={onExitConsole}
+              title={`Return to ${settings.companyName || 'Auzio Traders'} website`}
+              className="flex items-center gap-3 min-w-0 cursor-pointer hover:opacity-80 transition-opacity text-left bg-transparent border-0 p-0"
+            >
+              <img
+                src={settings.logoUrl || OFFICIAL_LOGO_URL}
+                alt={settings.companyName || 'Auzio Traders'}
+                className="h-9 w-auto max-w-[140px] object-contain shrink-0"
+              />
+              <span className="text-[16px] font-bold tracking-tight text-[#0B1B33] whitespace-nowrap shrink-0 hidden sm:inline">
+                {settings.companyName || 'Auzio Traders'}
+              </span>
+            </button>
+
+            {/* Right: Welcome Greeting + Logout Button */}
+            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+              <span className="text-[14px] font-semibold text-[#0F172A] truncate max-w-[180px] sm:max-w-none">
+                Welcome, {repDisplayName}
+              </span>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#FEF2F2] hover:border-[#FECACA] hover:text-[#DC2626] text-[13px] font-semibold text-[#334155] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span>Log out</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 py-6">
+          <SalesRepDashboardPanel
+            role={role}
+            staffProfile={staffProfile}
+            currency={currency}
+            fxRates={fxRates}
+            settings={settings}
+            users={users}
+            vehicles={vehicles}
+            orders={orders}
+            documents={documents}
+            quotations={quotations}
+            inquiries={inquiries}
+            sourcingRequests={sourcingRequests}
+            salesTargets={salesTargets}
+            financeRecords={financeRecords}
+            onNotify={onNotify}
+          />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
       {mobileSidebarOpen && (
@@ -1505,9 +1569,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                 </>
               )}
               <h1 className="text-[16px] sm:text-[18px] font-semibold text-[#0F172A] leading-tight truncate">
-                {role === 'sales' && activeSection === 'dashboard'
-                  ? 'Sales Representative Dashboard'
-                  : activeNavMeta?.label || 'Dashboard'}
+                {activeNavMeta?.label || 'Dashboard'}
               </h1>
             </div>
           </div>
@@ -1521,11 +1583,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
               onChange={(e) => setUniversalSearch(e.target.value)}
-              placeholder={
-                role === 'sales'
-                  ? 'Search my customers, sales, stock codes...'
-                  : 'Search orders, stock codes, leads, invoices...'
-              }
+              placeholder="Search orders, stock codes, leads, invoices..."
               className="auzio-input h-10 w-full pl-10 bg-[#F7F8FA]"
             />
             {searchFocused && universalSearch.trim().length >= 2 && (
@@ -1687,34 +1745,32 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             </div>
 
             {/* Subtle System Status (Dot + Text) */}
-            {role !== 'sales' && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (can('api_integrations', 'view') || can('settings', 'view')) {
-                    setActiveSection('integrations');
-                  }
-                }}
-                className="hidden xl:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-[10px] text-[13px] font-medium text-[#6B7280] hover:text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    healthOverall === 'online'
-                      ? 'bg-[#16A34A]'
-                      : healthOverall === 'degraded'
-                        ? 'bg-[#D97706]'
-                        : 'bg-[#DC2626]'
-                  }`}
-                />
-                <span>
-                  {healthOverall === 'online'
-                    ? 'Online'
+            <button
+              type="button"
+              onClick={() => {
+                if (can('api_integrations', 'view') || can('settings', 'view')) {
+                  setActiveSection('integrations');
+                }
+              }}
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-[10px] text-[13px] font-medium text-[#6B7280] hover:text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  healthOverall === 'online'
+                    ? 'bg-[#16A34A]'
                     : healthOverall === 'degraded'
-                      ? 'Degraded'
-                      : 'Offline'}
-                </span>
-              </button>
-            )}
+                      ? 'bg-[#D97706]'
+                      : 'bg-[#DC2626]'
+                }`}
+              />
+              <span>
+                {healthOverall === 'online'
+                  ? 'Online'
+                  : healthOverall === 'degraded'
+                    ? 'Degraded'
+                    : 'Offline'}
+              </span>
+            </button>
 
             {/* User Avatar Menu */}
             <div className="relative">
@@ -1784,28 +1840,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         {/* Main Workspace (Full-width max-w-[1600px], balanced 24px padding, #F8FAFC canvas) */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
           {/* 1. DASHBOARD */}
-          {activeSection === 'dashboard' && role === 'sales' && (
-            <SalesRepDashboardPanel
-              role={role}
-              staffProfile={staffProfile}
-              currency={currency}
-              fxRates={fxRates}
-              settings={settings}
-              users={users}
-              vehicles={vehicles}
-              orders={orders}
-              quotations={quotations}
-              inquiries={inquiries}
-              sourcingRequests={sourcingRequests}
-              salesTargets={salesTargets}
-              financeRecords={financeRecords}
-              previousWork={salesPreviousWork}
-              onNavigateSection={(sec) => setActiveSection(sec as ConsoleSection)}
-              onNotify={onNotify}
-            />
-          )}
-
-          {activeSection === 'dashboard' && role !== 'sales' && (
+          {activeSection === 'dashboard' && (
             <ExecutiveDashboardPanel
               role={role}
               staffProfile={staffProfile}
@@ -1950,6 +1985,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               sourcingRequests={sourcingRequests}
               quotations={quotations}
               orders={orders}
+              documents={documents}
               vehicles={vehicles}
               salesTargets={salesTargets}
               financeRecords={financeRecords}
@@ -2241,23 +2277,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                     <Copy className="w-4 h-4" />
                                   </button>
 
-                                  {role === 'sales' && v.status === 'available' && !pendingRes && (
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        await requestVehicleReservation({
-                                          vehicle: v,
-                                          repUid: staffProfile?.uid || '',
-                                          repName: staffProfile?.displayName || 'Sales Rep',
-                                          actorRole: role,
-                                        });
-                                        onNotify(`Reservation request submitted for ${v.stockCode}.`);
-                                      }}
-                                      className="auzio-btn-secondary h-7 px-2.5 text-[11px]"
-                                    >
-                                      Request Hold
-                                    </button>
-                                  )}
+                                  {/* Reservation holds for sales reps are handled inside the dedicated Sales Rep workspace */}
 
                                   {pendingRes && isManagerPlusRole(role) && (
                                     <>

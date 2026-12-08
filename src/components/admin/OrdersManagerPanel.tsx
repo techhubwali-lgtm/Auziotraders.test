@@ -1269,7 +1269,7 @@ export function OrdersManagerPanel({
         onClose={() => {
           if (!importingCsv) setShowImportCsv(false);
         }}
-        widthClass="max-w-2xl"
+        widthClass="max-w-3xl"
         title="Import Historical Export Orders (CSV)"
         subtitle="Bulk upload past orders with Order ID, Customer, Vehicle/VIN, Destination Port, FOB/CIF Amount, Paid Amount, Container Number, and Stage."
         footer={
@@ -1418,7 +1418,7 @@ export function OrdersManagerPanel({
         onClose={() => {
           if (!creatingOrder) setShowNewOrder(false);
         }}
-        widthClass="max-w-2xl"
+        widthClass="max-w-3xl"
         title="New Export Order / Historical Shipment"
         subtitle="Enter a new deal or existing historical shipment. Supports inline client creation, JPY paid balances, and container linking."
         footer={

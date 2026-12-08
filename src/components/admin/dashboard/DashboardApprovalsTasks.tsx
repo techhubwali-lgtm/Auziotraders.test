@@ -24,6 +24,7 @@ import type {
   TeamTask,
   UserProfile,
 } from '../../../types/portal';
+import { CenteredModal } from '../../ui/DesignSystem';
 import { parseRecordDateMs } from './dashboardMetrics';
 
 export interface ApprovalActionHandlers {
@@ -785,248 +786,221 @@ export function DashboardApprovalsTasks({
       )}
 
       {/* Reject Reason Confirmation Modal */}
-      {rejectModalItem && (
-        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-[#0F172A]">
-                Confirm Rejection — {rejectModalItem.reference}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setRejectModalItem(null)}
-                className="text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#64748B]">
-              A mandatory rejection reason is required and will be permanently logged in the Audit Trail.
-            </p>
-            <textarea
-              rows={3}
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="Enter specific reason for rejecting this request..."
-              className="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/20 focus:border-[#DC2626]"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRejectModalItem(null)}
-                className="px-3 py-1.5 text-xs font-semibold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!rejectReason.trim() || busyApprovalId === rejectModalItem.id}
-                onClick={() => void handleConfirmReject()}
-                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
-              >
-                Confirm Reject
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CenteredModal
+        open={Boolean(rejectModalItem)}
+        onClose={() => setRejectModalItem(null)}
+        widthClass="max-w-lg"
+        title={rejectModalItem ? `Confirm Rejection — ${rejectModalItem.reference}` : 'Confirm Rejection'}
+        subtitle="A mandatory rejection reason is required and will be permanently logged in the Audit Trail."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setRejectModalItem(null)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!rejectReason.trim() || !rejectModalItem || busyApprovalId === rejectModalItem.id}
+              onClick={() => void handleConfirmReject()}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
+            >
+              Confirm Reject
+            </button>
+          </>
+        }
+      >
+        <textarea
+          rows={4}
+          value={rejectReason}
+          onChange={(e) => setRejectReason(e.target.value)}
+          placeholder="Enter specific reason for rejecting this request..."
+          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#DC2626]/20 focus:border-[#DC2626]"
+        />
+      </CenteredModal>
 
       {/* Approval Details Modal */}
-      {detailModalItem && (
-        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-[#0F172A]">{detailModalItem.typeLabel}</h4>
-              <button
-                type="button"
-                onClick={() => setDetailModalItem(null)}
-                className="text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <CenteredModal
+        open={Boolean(detailModalItem)}
+        onClose={() => setDetailModalItem(null)}
+        widthClass="max-w-lg"
+        title={detailModalItem?.typeLabel || 'Approval Details'}
+        subtitle={detailModalItem ? `Reference: ${detailModalItem.reference}` : undefined}
+        footer={
+          <button
+            type="button"
+            onClick={() => setDetailModalItem(null)}
+            className="px-4 py-2 text-xs font-semibold bg-[#0F172A] text-white hover:bg-[#1E293B] rounded-lg cursor-pointer"
+          >
+            Close
+          </button>
+        }
+      >
+        {detailModalItem && (
+          <div className="text-xs space-y-2.5 text-[#0F172A]">
+            <div>
+              <span className="text-[#64748B]">Reference:</span>{' '}
+              <strong>{detailModalItem.reference}</strong>
             </div>
-            <div className="text-xs space-y-2 text-[#0F172A]">
-              <div>
-                <span className="text-[#64748B]">Reference:</span>{' '}
-                <strong>{detailModalItem.reference}</strong>
-              </div>
-              <div>
-                <span className="text-[#64748B]">Requested By:</span>{' '}
-                <strong>{detailModalItem.requestedBy}</strong>
-              </div>
-              <div>
-                <span className="text-[#64748B]">Department:</span>{' '}
-                <strong>{detailModalItem.department}</strong>
-              </div>
-              <div>
-                <span className="text-[#64748B]">Date:</span>{' '}
-                <strong>{detailModalItem.dateLabel}</strong>
-              </div>
-              {typeof detailModalItem.amountUsd === 'number' && (
-                <div>
-                  <span className="text-[#64748B]">Amount:</span>{' '}
-                  <strong className="tabular-nums">{fmt(detailModalItem.amountUsd)}</strong>
-                </div>
-              )}
-              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A]">
-                {detailModalItem.details}
-              </div>
+            <div>
+              <span className="text-[#64748B]">Requested By:</span>{' '}
+              <strong>{detailModalItem.requestedBy}</strong>
             </div>
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setDetailModalItem(null)}
-                className="px-3.5 py-1.5 text-xs font-semibold bg-[#0F172A] text-white rounded-lg cursor-pointer"
-              >
-                Close
-              </button>
+            <div>
+              <span className="text-[#64748B]">Department:</span>{' '}
+              <strong>{detailModalItem.department}</strong>
+            </div>
+            <div>
+              <span className="text-[#64748B]">Date:</span>{' '}
+              <strong>{detailModalItem.dateLabel}</strong>
+            </div>
+            {typeof detailModalItem.amountUsd === 'number' && (
+              <div>
+                <span className="text-[#64748B]">Amount:</span>{' '}
+                <strong className="tabular-nums">{fmt(detailModalItem.amountUsd)}</strong>
+              </div>
+            )}
+            <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A]">
+              {detailModalItem.details}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </CenteredModal>
 
       {/* Create / Edit / Reschedule Task Modal */}
-      {taskModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveTask}
-            className="bg-white border border-[#E2E8F0] rounded-2xl max-w-md w-full p-5 space-y-3.5 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-[#0F172A]">
-                {editingTask ? 'Edit / Reschedule Task' : 'Create & Assign Task'}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setTaskModalOpen(false)}
-                className="text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      <CenteredModal
+        open={taskModalOpen}
+        onClose={() => setTaskModalOpen(false)}
+        widthClass="max-w-lg"
+        title={editingTask ? 'Edit / Reschedule Task' : 'Create & Assign Task'}
+        subtitle="Assign work items with priority, department, and due date."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setTaskModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="dashboard-task-form"
+              disabled={savingTask}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
+            >
+              {savingTask ? 'Saving...' : editingTask ? 'Save Changes' : 'Create Task'}
+            </button>
+          </>
+        }
+      >
+        <form id="dashboard-task-form" onSubmit={handleSaveTask} className="space-y-3 text-xs">
+          <div>
+            <label className="block font-semibold text-[#0F172A] mb-1">Task Title</label>
+            <input
+              required
+              type="text"
+              value={taskDraft.title}
+              onChange={(e) => setTaskDraft((d) => ({ ...d, title: e.target.value }))}
+              placeholder="e.g., Verify TT remittance for ORD-AUZ-2026-712"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-[#0F172A] mb-1">Description</label>
+            <textarea
+              rows={2}
+              value={taskDraft.description}
+              onChange={(e) => setTaskDraft((d) => ({ ...d, description: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block font-semibold text-[#0F172A] mb-1">Assign To</label>
+              <input
+                type="text"
+                value={taskDraft.assignedToName}
+                onChange={(e) =>
+                  setTaskDraft((d) => ({ ...d, assignedToName: e.target.value }))
+                }
+                list="staff-assignee-list"
+                className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
+              />
+              <datalist id="staff-assignee-list">
+                {hrEmployees.map((e) => (
+                  <option key={e.id} value={e.fullName} />
+                ))}
+              </datalist>
             </div>
-            <div className="space-y-2.5 text-xs">
-              <div>
-                <label className="block font-semibold text-[#0F172A] mb-1">Task Title</label>
-                <input
-                  required
-                  type="text"
-                  value={taskDraft.title}
-                  onChange={(e) => setTaskDraft((d) => ({ ...d, title: e.target.value }))}
-                  placeholder="e.g., Verify TT remittance for ORD-AUZ-2026-712"
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#0F172A] mb-1">Description</label>
-                <textarea
-                  rows={2}
-                  value={taskDraft.description}
-                  onChange={(e) => setTaskDraft((d) => ({ ...d, description: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-[#0F172A] mb-1">Assign To</label>
-                  <input
-                    type="text"
-                    value={taskDraft.assignedToName}
-                    onChange={(e) =>
-                      setTaskDraft((d) => ({ ...d, assignedToName: e.target.value }))
-                    }
-                    list="staff-assignee-list"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                  />
-                  <datalist id="staff-assignee-list">
-                    {hrEmployees.map((e) => (
-                      <option key={e.id} value={e.fullName} />
-                    ))}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#0F172A] mb-1">Department</label>
-                  <select
-                    value={taskDraft.department}
-                    onChange={(e) => setTaskDraft((d) => ({ ...d, department: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                  >
-                    {['Management', 'Sales', 'Operations', 'Accounts', 'Logistics', 'HR', 'IT'].map(
-                      (dep) => (
-                        <option key={dep} value={dep}>
-                          {dep}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-[#0F172A] mb-1">Priority</label>
-                  <select
-                    value={taskDraft.priority}
-                    onChange={(e) =>
-                      setTaskDraft((d) => ({
-                        ...d,
-                        priority: e.target.value as TeamTask['priority'],
-                      }))
-                    }
-                    className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#0F172A] mb-1">Status</label>
-                  <select
-                    value={taskDraft.status}
-                    onChange={(e) =>
-                      setTaskDraft((d) => ({
-                        ...d,
-                        status: e.target.value as TeamTask['status'],
-                      }))
-                    }
-                    className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                  >
-                    <option value="todo">To Do</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="review">Review</option>
-                    <option value="done">Done</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#0F172A] mb-1">Due Date</label>
-                  <input
-                    type="date"
-                    value={taskDraft.dueDate}
-                    onChange={(e) => setTaskDraft((d) => ({ ...d, dueDate: e.target.value }))}
-                    className="w-full px-2 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
-                  />
-                </div>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setTaskModalOpen(false)}
-                className="px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
+            <div>
+              <label className="block font-semibold text-[#0F172A] mb-1">Department</label>
+              <select
+                value={taskDraft.department}
+                onChange={(e) => setTaskDraft((d) => ({ ...d, department: e.target.value }))}
+                className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
               >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingTask}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
-              >
-                {savingTask ? 'Saving...' : editingTask ? 'Save Changes' : 'Create Task'}
-              </button>
+                {['Management', 'Sales', 'Operations', 'Accounts', 'Logistics', 'HR', 'IT'].map(
+                  (dep) => (
+                    <option key={dep} value={dep}>
+                      {dep}
+                    </option>
+                  )
+                )}
+              </select>
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <label className="block font-semibold text-[#0F172A] mb-1">Priority</label>
+              <select
+                value={taskDraft.priority}
+                onChange={(e) =>
+                  setTaskDraft((d) => ({
+                    ...d,
+                    priority: e.target.value as TeamTask['priority'],
+                  }))
+                }
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-[#0F172A] mb-1">Status</label>
+              <select
+                value={taskDraft.status}
+                onChange={(e) =>
+                  setTaskDraft((d) => ({
+                    ...d,
+                    status: e.target.value as TeamTask['status'],
+                  }))
+                }
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
+              >
+                <option value="todo">To Do</option>
+                <option value="in_progress">In Progress</option>
+                <option value="review">Review</option>
+                <option value="done">Done</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-[#0F172A] mb-1">Due Date</label>
+              <input
+                type="date"
+                value={taskDraft.dueDate}
+                onChange={(e) => setTaskDraft((d) => ({ ...d, dueDate: e.target.value }))}
+                className="w-full px-2 py-2 rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A]"
+              />
+            </div>
+          </div>
+        </form>
+      </CenteredModal>
     </div>
   );
 }

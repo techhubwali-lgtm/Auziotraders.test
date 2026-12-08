@@ -29,6 +29,7 @@ import type {
   ShippingMethod,
   Vehicle,
 } from '../types/portal';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 import { AuctionSheetPanel } from './AuctionSheetPanel';
 import { VehicleImage } from './VehicleImage';
 
@@ -199,16 +200,27 @@ export function VehicleDetailModal({
   const currentMediumImg = liveGallery[photoIdx] || liveGallery[0] || activeVehicle.images[0];
   const currentBigImg = liveFullGallery[photoIdx] || liveFullGallery[0] || currentMediumImg;
 
+  useModalEscapeAndLock(true, () => {
+    if (zoomImageUrl) {
+      setZoomImageUrl(null);
+    } else {
+      onClose();
+    }
+  });
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs overflow-y-auto p-3 sm:p-6 flex items-start justify-center"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs p-4 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-label={`${activeVehicle.year} ${activeVehicle.make} ${activeVehicle.model} specifications`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-[1180px] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden my-4">
+      <div className="auzio-modal-in relative w-full max-w-[1180px] max-h-[90vh] flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
         {/* Modal Header */}
-        <div className="px-6 py-4 bg-slate-950 text-white flex items-center justify-between gap-4">
+        <div className="shrink-0 px-6 py-4 bg-slate-950 text-white flex items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="text-xs tabular-nums text-red-400 truncate">
               {activeVehicle.stockCode} ·{' '}
@@ -248,7 +260,7 @@ export function VehicleDetailModal({
 
         {/* Honest Auction Listing Warning Banner */}
         {activeVehicle.listingType === 'auction_listing' && (
-          <div className="px-6 py-3 bg-red-50 border-b border-red-200 flex items-start gap-2.5 text-xs text-red-950">
+          <div className="shrink-0 px-6 py-3 bg-red-50 border-b border-red-200 flex items-start gap-2.5 text-xs text-red-950">
             <AlertTriangle className="w-4 h-4 text-[#c8102e] shrink-0 mt-0.5" />
             <div>
               {isSoldStat ? (
@@ -272,7 +284,7 @@ export function VehicleDetailModal({
           </div>
         )}
 
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8 max-h-[82vh] overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left: Gallery + Specs + Auction Inspection */}
           <div className="lg:col-span-7 space-y-6">
             <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-100">

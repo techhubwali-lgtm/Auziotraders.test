@@ -2,6 +2,7 @@ import { Building2, Printer, X } from 'lucide-react';
 import { useState } from 'react';
 import { formatMoney, SHIPPING_METHOD_LABELS } from '../data/ports';
 import type { CompanySettings, ProformaDraft } from '../types/portal';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 
 interface ProformaInvoiceModalProps {
   draft: ProformaDraft;
@@ -33,16 +34,21 @@ export function ProformaInvoiceModal({
     draft.currency === 'USD' ? 1 : effectiveRates[draft.currency] || null;
   const fmt = (usd: number) => formatMoney(usd, draft.currency, effectiveRates);
 
+  useModalEscapeAndLock(true, onClose);
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs overflow-y-auto p-4 sm:p-6 flex items-start justify-center"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs p-4 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Proforma Invoice"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-[920px] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden my-4 print-only-container">
+      <div className="auzio-modal-in relative w-full max-w-[920px] max-h-[90vh] flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden print-only-container">
         {/* Interactive Toolbar (hidden when printing) */}
-        <div className="no-print px-6 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
+        <div className="no-print shrink-0 px-6 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-sm font-semibold">Proforma Invoice Preview</h2>
             <p className="text-xs text-slate-300 mt-0.5">
@@ -70,7 +76,7 @@ export function ProformaInvoiceModal({
         </div>
 
         {/* Editable Consignee Fields (hidden when printing) */}
-        <div className="no-print px-6 py-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="no-print shrink-0 px-6 py-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Consignee / Buyer Name
@@ -120,7 +126,7 @@ export function ProformaInvoiceModal({
         </div>
 
         {/* Printable A4 Commercial Invoice Body */}
-        <div className="p-8 sm:p-10 space-y-8 text-slate-900 bg-white">
+        <div className="flex-1 min-h-0 overflow-y-auto p-8 sm:p-10 space-y-8 text-slate-900 bg-white">
           {/* Letterhead */}
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b-2 border-[#0B1B33]">
             <div>

@@ -6,6 +6,7 @@ import {
   bulkImportHistoricalOrders,
   type HistoricalOrderCsvInput,
 } from '../../services/enterpriseService';
+import { useModalEscapeAndLock } from '../ui/DesignSystem';
 import type {
   ContainerShipment,
   ExportOrder,
@@ -95,6 +96,10 @@ export function ManualOrdersGridModal({
   );
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useModalEscapeAndLock(open, () => {
+    if (!saving) onClose();
+  });
 
   if (!open) return null;
 
@@ -255,8 +260,18 @@ export function ManualOrdersGridModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 backdrop-blur-xs p-3 sm:p-5">
-      <div className="flex max-h-[92vh] w-full max-w-[1520px] flex-col rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Manual Multi-Row Order Entry"
+        className="auzio-modal-in relative flex max-h-[90vh] w-full max-w-[1520px] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
           <div className="flex items-center gap-3">

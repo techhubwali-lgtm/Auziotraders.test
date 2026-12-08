@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -20,6 +21,7 @@ import {
   OperationType,
   provisionEmployeeAuthAccount,
   reauthenticateCurrentUser,
+  uploadFileAsset,
 } from '../lib/firebase';
 import {
   generateDocumentId,
@@ -52,6 +54,10 @@ import type {
   OrderMilestone,
   PersistedUserRole,
   Quotation,
+  RepOrderCurrency,
+  RepOrderPayment,
+  RepOrderStatus,
+  RepPaymentMethod,
   SalesPreviousWork,
   ShippingMethod,
   SourcingRequest,
@@ -1484,6 +1490,7 @@ export async function createVaultDocument(input: {
     fileSizeBytes: Math.max(0, Math.round(Number(input.fileSizeBytes) || 0)),
     mimeType: (input.mimeType || '').trim().slice(0, 120),
     isCustomerVisible: false,
+    uploadedByUid: auth.currentUser?.uid || '',
     uploadedByName: input.uploadedByName.trim().slice(0, 100),
     notes: input.notes.trim().slice(0, 500),
     version: 1,
@@ -2875,9 +2882,20 @@ export async function createSalesRepCustomer(params: {
   companyName: string;
   email: string;
   phone: string;
+  secondaryPhone?: string;
   country: string;
+  city?: string;
   defaultPortId: string;
+  preferredCurrency?: RepOrderCurrency;
+  paymentTerms?: string;
+  preferredCars?: string;
+  consigneeName?: string;
   consigneeAddress?: string;
+  notifyParty?: string;
+  dhlAddress?: string;
+  vatNumber?: string;
+  companyRegNumber?: string;
+  repNotes?: string;
   accountType: 'customer' | 'dealer';
   repUid: string;
   repName: string;
@@ -2887,25 +2905,39 @@ export async function createSalesRepCustomer(params: {
 }): Promise<string> {
   const uid = generateDocumentId('cust');
   const path = `users/${uid}`;
+  const cleanNotes = (params.repNotes || '').trim().slice(0, 1000);
+  const cleanEmail = params.email.trim().toLowerCase().slice(0, 120);
   try {
     await setDoc(doc(db, 'users', uid), {
       uid,
-      email: params.email.trim().toLowerCase().slice(0, 120),
+      email: cleanEmail,
       displayName: params.displayName.trim().slice(0, 100),
       role: params.accountType,
       accountStatus: 'active',
-      companyName: params.companyName.trim().slice(0, 120),
+      companyName: (params.companyName || params.displayName).trim().slice(0, 120),
       country: params.country.trim().slice(0, 80) || 'United Kingdom',
+      city: (params.city || '').trim().slice(0, 80),
       defaultPortId: params.defaultPortId.trim().slice(0, 64) || 'southampton-uk',
       phone: params.phone.trim().slice(0, 40),
-      consigneeAddress: (params.consigneeAddress || '').trim().slice(0, 240),
+      secondaryPhone: (params.secondaryPhone || '').trim().slice(0, 40),
+      preferredCurrency: params.preferredCurrency || 'GBP',
+      paymentTerms: (params.paymentTerms || '').trim().slice(0, 140),
+      preferredCars: (params.preferredCars || '').trim().slice(0, 240),
+      consigneeName: (params.consigneeName || params.companyName || params.displayName).trim().slice(0, 120),
+      consigneeAddress: (params.consigneeAddress || '').trim().slice(0, 300),
+      notifyParty: (params.notifyParty || '').trim().slice(0, 180),
+      dhlAddress: (params.dhlAddress || '').trim().slice(0, 300),
+      vatNumber: (params.vatNumber || '').trim().slice(0, 60),
+      companyRegNumber: (params.companyRegNumber || '').trim().slice(0, 60),
+      repNotes: cleanNotes,
+      kycNote: cleanNotes,
       assignedRepUid: params.repUid,
       assignedRepName: params.repName.trim().slice(0, 100),
       assignedRepEmail: params.repEmail.trim().toLowerCase().slice(0, 120),
       ...(params.teamLeadUid ? { teamLeadUid: params.teamLeadUid } : {}),
-      kycStatus: 'not_submitted',
+      kycStatus: 'approved',
       savedVehicleIds: [],
-      verified: false,
+      verified: true,
       archived: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -2925,6 +2957,342 @@ export async function createSalesRepCustomer(params: {
       },
     });
     return uid;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSalesRepCustomerProfile(params: {
+  customer: UserProfile;
+  updates: {
+    displayName: string;
+    companyName: string;
+    accountType: 'customer' | 'dealer';
+    phone: string;
+    secondaryPhone?: string;
+    email?: string;
+    country: string;
+    city?: string;
+    defaultPortId: string;
+    preferredCurrency?: RepOrderCurrency;
+    paymentTerms?: string;
+    preferredCars?: string;
+    consigneeName?: string;
+    consigneeAddress?: string;
+    notifyParty?: string;
+    dhlAddress?: string;
+    vatNumber?: string;
+    companyRegNumber?: string;
+    repNotes?: string;
+  };
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const { customer, updates } = params;
+  const path = `users/${customer.uid}`;
+  const cleanNotes = (updates.repNotes || '').trim().slice(0, 1000);
+  const cleanEmail = (updates.email || '').trim().toLowerCase().slice(0, 120);
+
+  try {
+    await updateDoc(doc(db, 'users', customer.uid), {
+      displayName: updates.displayName.trim().slice(0, 100),
+      companyName: (updates.companyName || updates.displayName).trim().slice(0, 120),
+      role: updates.accountType === 'dealer' ? 'dealer' : 'customer',
+      phone: updates.phone.trim().slice(0, 40),
+      secondaryPhone: (updates.secondaryPhone || '').trim().slice(0, 40),
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      country: updates.country.trim().slice(0, 80) || 'United Kingdom',
+      city: (updates.city || '').trim().slice(0, 80),
+      defaultPortId: updates.defaultPortId.trim().slice(0, 64) || 'southampton-uk',
+      preferredCurrency: updates.preferredCurrency || 'GBP',
+      paymentTerms: (updates.paymentTerms || '').trim().slice(0, 140),
+      preferredCars: (updates.preferredCars || '').trim().slice(0, 240),
+      consigneeName: (updates.consigneeName || '').trim().slice(0, 120),
+      consigneeAddress: (updates.consigneeAddress || '').trim().slice(0, 300),
+      notifyParty: (updates.notifyParty || '').trim().slice(0, 180),
+      dhlAddress: (updates.dhlAddress || '').trim().slice(0, 300),
+      vatNumber: (updates.vatNumber || '').trim().slice(0, 60),
+      companyRegNumber: (updates.companyRegNumber || '').trim().slice(0, 60),
+      repNotes: cleanNotes,
+      kycNote: cleanNotes,
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sales_customer_updated',
+      targetType: 'user',
+      targetId: customer.uid,
+      summary: `${params.actorName} updated profile details for customer ${updates.displayName.trim()}.`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSalesRepCustomerNote(params: {
+  customer: UserProfile;
+  repNotes: string;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const path = `users/${params.customer.uid}`;
+  const cleanNotes = params.repNotes.trim().slice(0, 1000);
+  try {
+    await updateDoc(doc(db, 'users', params.customer.uid), {
+      repNotes: cleanNotes,
+      kycNote: cleanNotes,
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sales_customer_note_updated',
+      targetType: 'user',
+      targetId: params.customer.uid,
+      summary: `${params.actorName} updated notes for customer ${params.customer.displayName}.`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function createSalesRepDailyLead(params: {
+  dealerName: string;
+  whatsappPhone: string;
+  email?: string;
+  country: string;
+  destinationPortId: string;
+  destinationPortName: string;
+  carWanted: string;
+  callStatus: 'called_no_answer' | 'interested' | 'send_stock_list' | 'quote_requested';
+  nextFollowUpDate?: string;
+  notes?: string;
+  currency: CurrencyCode;
+  repUid: string;
+  repName: string;
+  repEmail: string;
+  teamLeadUid?: string;
+  actorRole: UserRole;
+}): Promise<{ id: string; trackingCode: string }> {
+  const id = generateDocumentId('inq');
+  const trackingCode = generateTrackingCode();
+  const path = `inquiries/${id}`;
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.notes || '').trim().slice(0, 1000);
+  const cleanFollowUpDate = (params.nextFollowUpDate || '').trim().slice(0, 24);
+  const mappedStage: OrderMilestone =
+    params.callStatus === 'quote_requested' ? 'proforma_issued' : 'received';
+
+  try {
+    await setDoc(doc(db, 'inquiries', id), {
+      trackingCode,
+      type: 'inquiry',
+      vehicleId: '',
+      vehicleStockCode: 'DAILY-LEAD',
+      vehicleTitle: params.carWanted.trim().slice(0, 160) || 'General Car Inquiry',
+      buyerName: params.dealerName.trim().slice(0, 120),
+      buyerEmail: (params.email || '').trim().toLowerCase().slice(0, 120),
+      buyerPhone: params.whatsappPhone.trim().slice(0, 48),
+      buyerCountry: params.country.trim().slice(0, 80) || 'United Kingdom',
+      destinationPortId: params.destinationPortId.trim().slice(0, 64) || 'southampton-uk',
+      destinationPortName: params.destinationPortName.trim().slice(0, 100) || 'Southampton Port',
+      shippingMethod: 'roro',
+      includeInsurance: true,
+      fobPriceUsd: 0,
+      freightUsd: 0,
+      inspectionUsd: 0,
+      insuranceUsd: 0,
+      quotedCifUsd: 0,
+      currency: params.currency || 'GBP',
+      message: cleanNote || `Daily call logged for ${params.carWanted.trim() || 'vehicle stock'}.`,
+      status: mappedStage,
+      callStatus: params.callStatus,
+      vesselName: '',
+      etaDate: '',
+      adminNotes: cleanNote,
+      ...(cleanFollowUpDate ? { nextFollowUpDate: cleanFollowUpDate } : {}),
+      followUpHistory: [
+        {
+          note: cleanNote || `Call status: ${params.callStatus.replace(/_/g, ' ')}`,
+          stage: mappedStage,
+          ...(cleanFollowUpDate ? { nextFollowUpDate: cleanFollowUpDate } : {}),
+          actorName: params.repName,
+          actorUid: params.repUid,
+          timestamp: nowIso,
+        },
+      ],
+      assignedRepUid: params.repUid,
+      assignedRepName: params.repName.trim().slice(0, 100),
+      assignedRepEmail: params.repEmail.trim().toLowerCase().slice(0, 120),
+      ...(params.teamLeadUid ? { teamLeadUid: params.teamLeadUid } : {}),
+      archived: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.repName,
+      action: 'sales_daily_lead_logged',
+      targetType: 'inquiry',
+      targetId: id,
+      summary: `${params.repName} logged daily lead for ${params.dealerName} (${params.carWanted || 'General Inquiry'}).`,
+      after: { trackingCode, buyerName: params.dealerName, callStatus: params.callStatus },
+    });
+    return { id, trackingCode };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSalesRepLeadNote(params: {
+  inquiry: Inquiry;
+  callStatus:
+    | 'called_no_answer'
+    | 'interested'
+    | 'send_stock_list'
+    | 'quote_requested'
+    | 'converted_customer';
+  notes: string;
+  nextFollowUpDate?: string;
+  convertedCustomerId?: string;
+  actorRole: UserRole;
+  actorName: string;
+  actorUid?: string;
+}): Promise<void> {
+  const path = `inquiries/${params.inquiry.id}`;
+  const nowIso = new Date().toISOString();
+  const cleanNote = params.notes.trim().slice(0, 1000);
+  const cleanDate = (params.nextFollowUpDate || '').trim().slice(0, 24);
+  const mappedStage: OrderMilestone =
+    params.callStatus === 'quote_requested'
+      ? 'proforma_issued'
+      : params.callStatus === 'converted_customer'
+        ? 'deposit_confirmed'
+        : params.inquiry.status || 'received';
+
+  const prevHistory = Array.isArray(params.inquiry.followUpHistory)
+    ? params.inquiry.followUpHistory
+    : [];
+
+  const nextEntry = {
+    note: cleanNote || `Call status updated to ${params.callStatus.replace(/_/g, ' ')}`,
+    stage: mappedStage,
+    ...(cleanDate ? { nextFollowUpDate: cleanDate } : {}),
+    actorName: params.actorName,
+    actorUid: params.actorUid || auth.currentUser?.uid || '',
+    timestamp: nowIso,
+  };
+
+  try {
+    await updateDoc(doc(db, 'inquiries', params.inquiry.id), {
+      status: mappedStage,
+      callStatus: params.callStatus,
+      adminNotes: cleanNote,
+      nextFollowUpDate: cleanDate,
+      ...(params.convertedCustomerId ? { convertedCustomerId: params.convertedCustomerId } : {}),
+      followUpHistory: [nextEntry, ...prevHistory].slice(0, 30),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'sales_lead_updated',
+      targetType: 'inquiry',
+      targetId: params.inquiry.id,
+      summary: `${params.actorName} updated lead ${params.inquiry.buyerName} to "${params.callStatus.replace(/_/g, ' ')}".`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function createSalesRepQuoteRequest(params: {
+  customerId: string;
+  customerName: string;
+  customerCompany: string;
+  carSourceType: 'auction_car' | 'custom_car';
+  vendorSource: 'AA Japan' | 'Apex Traders';
+  make: string;
+  model: string;
+  yearMin?: number;
+  yearMax?: number;
+  maxBudgetUsd: number;
+  budgetCurrency: CurrencyCode;
+  destinationCountry: string;
+  destinationPortId: string;
+  referenceLinks?: string;
+  notes?: string;
+  repUid: string;
+  repName: string;
+  teamLeadUid?: string;
+  actorRole: UserRole;
+}): Promise<{ id: string; requestCode: string }> {
+  const id = generateDocumentId('sr');
+  const requestCode = `QT-AUZ-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+  const path = `sourcingRequests/${id}`;
+  const yMin = Math.max(1985, Math.min(2027, Math.round(params.yearMin || 2018)));
+  const yMax = Math.max(yMin, Math.min(2027, Math.round(params.yearMax || yMin)));
+  const budgetUsd = Math.max(1000, Math.min(2000000, Math.round(params.maxBudgetUsd || 10000)));
+  const carTypeLabel = params.carSourceType === 'auction_car' ? 'Auction Car' : 'Custom Car';
+  const combinedNotes = [
+    `[Car Type: ${carTypeLabel} | Supplier: ${params.vendorSource}]`,
+    (params.notes || '').trim(),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 1000);
+
+  try {
+    await setDoc(doc(db, 'sourcingRequests', id), {
+      requestCode,
+      customerId: params.customerId.trim().slice(0, 128) || params.repUid,
+      customerName: params.customerName.trim().slice(0, 100),
+      customerCompany: (params.customerCompany || params.customerName).trim().slice(0, 120),
+      assignedStaffId: params.repUid,
+      assignedStaffName: params.repName.trim().slice(0, 100),
+      ...(params.teamLeadUid ? { teamLeadUid: params.teamLeadUid } : {}),
+      make: params.make.trim().slice(0, 40) || 'Any Make',
+      model: params.model.trim().slice(0, 60) || 'Any Model',
+      yearMin: yMin,
+      yearMax: yMax,
+      mileageMaxKm: 120000,
+      gradePref: '4+',
+      engineCc: 'Any',
+      transmission: 'Automatic',
+      fuelType: 'Any',
+      colorPref: 'Any',
+      quantity: 1,
+      maxBudgetUsd: budgetUsd,
+      budgetCurrency: params.budgetCurrency || 'GBP',
+      destinationCountry: params.destinationCountry.trim().slice(0, 80) || 'United Kingdom',
+      destinationPortId: params.destinationPortId.trim().slice(0, 64) || 'southampton-uk',
+      sourcingChannel: params.carSourceType === 'auction_car' ? 'auction' : 'either',
+      carSourceType: params.carSourceType,
+      vendorSource: params.vendorSource,
+      referenceLinks: (params.referenceLinks || '').trim().slice(0, 500),
+      notes: combinedNotes,
+      maxBidAcknowledged: true,
+      status: 'new',
+      options: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.repName,
+      action: 'sales_quote_request_created',
+      targetType: 'sourcingRequest',
+      targetId: id,
+      summary: `${params.repName} requested price (${carTypeLabel} via ${params.vendorSource}) for ${params.customerName}: ${params.make} ${params.model}.`,
+      after: {
+        requestCode,
+        carSourceType: params.carSourceType,
+        vendorSource: params.vendorSource,
+        maxBudgetUsd: budgetUsd,
+      },
+    });
+    return { id, requestCode };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -3999,6 +4367,1054 @@ export async function permanentlyDeleteSalesPreviousWork(params: {
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
+}
+
+// =============================================================================
+// Sales Representative Orders Tracker (Multi-Currency, Chassis Uniqueness,
+// Payments, Papers Vault Sync, and Bulk Excel Import)
+// =============================================================================
+
+export const REP_ORDER_CURRENCIES: RepOrderCurrency[] = ['GBP', 'USD', 'EUR', 'JPY', 'PKR'];
+
+export const REP_CURRENCY_SYMBOLS: Record<RepOrderCurrency, string> = {
+  GBP: '£',
+  USD: '$',
+  EUR: '€',
+  JPY: '¥',
+  PKR: 'Rs ',
+};
+
+export const DEFAULT_REP_FX_FROM_USD: Record<RepOrderCurrency, number> = {
+  USD: 1,
+  GBP: 0.79,
+  EUR: 0.92,
+  JPY: 154,
+  PKR: 278,
+};
+
+export const REP_STATUS_ORDER: RepOrderStatus[] = [
+  'booked',
+  'purchased',
+  'shipped',
+  'arrived',
+  'delivered',
+];
+
+export function normalizeRepCurrency(raw?: string): RepOrderCurrency {
+  const upper = (raw || 'GBP').trim().toUpperCase();
+  if (upper === 'GBP' || upper === '£' || upper === 'POUND' || upper === 'POUNDS') return 'GBP';
+  if (upper === 'USD' || upper === '$' || upper === 'US$' || upper === 'DOLLAR') return 'USD';
+  if (upper === 'EUR' || upper === '€' || upper === 'EURO') return 'EUR';
+  if (upper === 'JPY' || upper === '¥' || upper === 'YEN') return 'JPY';
+  if (upper === 'PKR' || upper === 'RS' || upper === 'RS.' || upper === 'RUPEE') return 'PKR';
+  return 'GBP';
+}
+
+export function getRepFxRateFromUsd(
+  curr: RepOrderCurrency,
+  fxRates?: Record<string, number>
+): number {
+  const live = fxRates?.[curr];
+  if (typeof live === 'number' && Number.isFinite(live) && live > 0) {
+    return live;
+  }
+  return DEFAULT_REP_FX_FROM_USD[curr] || 1;
+}
+
+export function formatRepMoney(amount: number, curr: RepOrderCurrency): string {
+  const sym = REP_CURRENCY_SYMBOLS[curr] || '£';
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  const sign = safe < 0 ? '-' : '';
+  return `${sign}${sym}${Math.abs(safe).toLocaleString('en-US')}`;
+}
+
+export function convertRepMoney(
+  amount: number,
+  fromCurr: RepOrderCurrency,
+  toCurr: RepOrderCurrency,
+  fxRates?: Record<string, number>
+): number {
+  if (!Number.isFinite(amount) || amount === 0) return 0;
+  if (fromCurr === toCurr) return amount;
+  const fromRate = getRepFxRateFromUsd(fromCurr, fxRates);
+  const toRate = getRepFxRateFromUsd(toCurr, fxRates);
+  const usd = amount / fromRate;
+  return usd * toRate;
+}
+
+export function normalizeChassisKey(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+}
+
+export function mapRepStatusToMilestone(status: RepOrderStatus): TradeOrderMilestone {
+  switch (status) {
+    case 'booked':
+      return 'customer_approved';
+    case 'purchased':
+      return 'vehicle_purchased';
+    case 'shipped':
+      return 'shipped';
+    case 'arrived':
+      return 'arrived_port';
+    case 'delivered':
+      return 'completed';
+  }
+}
+
+export function deriveRepStatusFromOrder(order: ExportOrder): RepOrderStatus {
+  if (order.repStatus && REP_STATUS_ORDER.includes(order.repStatus)) {
+    return order.repStatus;
+  }
+  switch (order.milestone) {
+    case 'completed':
+      return 'delivered';
+    case 'arrived_port':
+      return 'arrived';
+    case 'shipped':
+      return 'shipped';
+    case 'vehicle_purchased':
+    case 'payment_pending':
+    case 'payment_received':
+    case 'vehicle_in_yard':
+    case 'export_docs_ready':
+    case 'shipment_booked':
+      return 'purchased';
+    default:
+      return 'booked';
+  }
+}
+
+export function getOrderNativePricing(
+  order: ExportOrder,
+  fxRates?: Record<string, number>
+): {
+  currency: RepOrderCurrency;
+  cnf: number;
+  paid: number;
+  balance: number;
+} {
+  const curr = normalizeRepCurrency(order.orderCurrency || order.currency || 'GBP');
+  const rate =
+    order.lockedExchangeRate && order.lockedExchangeRate > 0 && order.lockedCurrency === curr
+      ? order.lockedExchangeRate
+      : getRepFxRateFromUsd(curr, fxRates);
+
+  const cnf =
+    typeof order.cnfPriceNative === 'number' && Number.isFinite(order.cnfPriceNative)
+      ? Math.max(0, Math.round(order.cnfPriceNative))
+      : Math.max(0, Math.round((order.totalCifUsd || 0) * rate));
+
+  const paidFromList = Array.isArray(order.repPayments)
+    ? order.repPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+    : null;
+
+  const paid =
+    paidFromList !== null && paidFromList > 0
+      ? Math.round(paidFromList)
+      : typeof order.paidAmountNative === 'number' && Number.isFinite(order.paidAmountNative)
+        ? Math.max(0, Math.round(order.paidAmountNative))
+        : Math.max(0, Math.round((order.paidUsd || 0) * rate));
+
+  const balance = Math.max(0, cnf - paid);
+  return { currency: curr, cnf, paid, balance };
+}
+
+export async function checkGlobalChassisExists(
+  chassis: string,
+  localOrders: ExportOrder[],
+  excludeOrderId?: string
+): Promise<{ exists: boolean; existingOrderNumber?: string }> {
+  const key = normalizeChassisKey(chassis);
+  if (!key) return { exists: false };
+
+  const localMatch = localOrders.find(
+    (o) =>
+      !o.archived &&
+      o.id !== excludeOrderId &&
+      normalizeChassisKey(o.chassisCode) === key
+  );
+  if (localMatch) {
+    return { exists: true, existingOrderNumber: localMatch.orderNumber };
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'chassisIndex', key));
+    if (snap.exists()) {
+      const data = snap.data() as { orderId?: string; orderNumber?: string };
+      if (!excludeOrderId || data.orderId !== excludeOrderId) {
+        return { exists: true, existingOrderNumber: data.orderNumber || 'an existing order' };
+      }
+    }
+  } catch {
+    // Fallback gracefully to local match check if offline or unindexed
+  }
+  return { exists: false };
+}
+
+export interface CreateSalesRepOrderInput {
+  existingOrders: ExportOrder[];
+  customerId: string;
+  customerName: string;
+  customerCompany: string;
+  buyerType: 'dealer' | 'customer';
+  orderCurrency: RepOrderCurrency;
+  make: string;
+  model: string;
+  year: number;
+  colour: string;
+  mileageKm: number;
+  chassisCode: string;
+  supplierName: string;
+  auctionAndLot: string;
+  cnfPriceNative: number;
+  initialPaidNative?: number;
+  paymentDueDate: string;
+  loadingPort: string;
+  destinationPortId: string;
+  destinationPortName: string;
+  destinationCountry: string;
+  repStatus: RepOrderStatus;
+  vesselName?: string;
+  blNumber?: string;
+  etdDate?: string;
+  etaDate?: string;
+  repNotes?: string;
+  fxRates?: Record<string, number>;
+  repUid: string;
+  repName: string;
+  teamLeadUid?: string;
+  actorRole: UserRole;
+}
+
+export async function createSalesRepOrder(
+  input: CreateSalesRepOrderInput
+): Promise<{ orderId: string; orderNumber: string }> {
+  const cleanChassis = input.chassisCode.trim().toUpperCase().slice(0, 40);
+  const chassisKey = normalizeChassisKey(cleanChassis);
+  if (!chassisKey) {
+    throw new Error('Please enter a valid Chassis Number.');
+  }
+
+  const dup = await checkGlobalChassisExists(cleanChassis, input.existingOrders);
+  if (dup.exists) {
+    throw new Error(
+      `Chassis number "${cleanChassis}" is already on ${dup.existingOrderNumber || 'another order'}. Duplicate chassis numbers are blocked.`
+    );
+  }
+
+  const orderId = generateDocumentId('ord');
+  const orderNumber = generateNextOrderNumber(input.existingOrders);
+  const trackingCode = generateTrackingCode();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const nowIso = new Date().toISOString();
+
+  const curr = normalizeRepCurrency(input.orderCurrency);
+  const rate = getRepFxRateFromUsd(curr, input.fxRates);
+  const cnfNative = Math.max(0, Math.round(Number(input.cnfPriceNative) || 0));
+  const initialPaidNative = Math.max(0, Math.round(Number(input.initialPaidNative) || 0));
+  const balanceNative = Math.max(0, cnfNative - initialPaidNative);
+
+  const totalCifUsd = Math.max(0, Math.round(cnfNative / rate));
+  const paidUsd = Math.max(0, Math.round(initialPaidNative / rate));
+  const balanceUsd = Math.max(0, totalCifUsd - paidUsd);
+
+  const milestone = mapRepStatusToMilestone(input.repStatus);
+  const stageIdx = REP_STATUS_ORDER.indexOf(input.repStatus);
+  const repStageDates: Partial<Record<RepOrderStatus, string>> = {};
+  for (let i = 0; i <= stageIdx; i++) {
+    repStageDates[REP_STATUS_ORDER[i]] = todayStr;
+  }
+
+  const cleanMake = input.make.trim().slice(0, 48);
+  const cleanModel = input.model.trim().slice(0, 64);
+  const safeYear = Math.max(1970, Math.min(2035, Math.round(Number(input.year) || new Date().getFullYear())));
+  const vehicleTitle = `${safeYear} ${cleanMake} ${cleanModel}`.trim().slice(0, 140);
+
+  const repPayments: RepOrderPayment[] =
+    initialPaidNative > 0
+      ? [
+          {
+            id: generateDocumentId('pay'),
+            date: todayStr,
+            amount: initialPaidNative,
+            currency: curr,
+            method: 'Bank transfer',
+            reference: `INITIAL-${orderNumber}`,
+            recordedByUid: input.repUid,
+            recordedByName: input.repName,
+            createdAt: nowIso,
+          },
+        ]
+      : [];
+
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'orders', orderId), {
+    orderNumber,
+    trackingCode,
+    quotationId: '',
+    customerId: input.customerId.trim().slice(0, 128),
+    customerName: input.customerName.trim().slice(0, 120),
+    customerCompany: (input.customerCompany || input.customerName).trim().slice(0, 120),
+    buyerType: input.buyerType,
+    vehicleId: '',
+    vehicleStockCode: cleanChassis,
+    chassisCode: cleanChassis,
+    vehicleTitle,
+    vehicleMake: cleanMake,
+    vehicleModel: cleanModel,
+    vehicleYear: safeYear,
+    vehicleColour: (input.colour || '').trim().slice(0, 48),
+    vehicleMileageKm: Math.max(0, Math.round(Number(input.mileageKm) || 0)),
+    supplierName: (input.supplierName || 'AA Japan').trim().slice(0, 80),
+    auctionAndLot: (input.auctionAndLot || '').trim().slice(0, 80),
+    loadingPort: (input.loadingPort || 'Yokohama').trim().slice(0, 80),
+    listingType: 'auzio_stock',
+    destinationCountry: (input.destinationCountry || 'United Kingdom').trim().slice(0, 80),
+    destinationPortId: (input.destinationPortId || 'southampton-uk').trim().slice(0, 64),
+    destinationPortName: input.destinationPortName.trim().slice(0, 100),
+    shippingMethod: 'roro',
+    fobUsd: totalCifUsd,
+    freightUsd: 0,
+    inspectionUsd: 0,
+    insuranceUsd: 0,
+    totalCifUsd,
+    paidUsd,
+    balanceUsd,
+    currency: curr,
+    orderCurrency: curr,
+    cnfPriceNative: cnfNative,
+    paidAmountNative: initialPaidNative,
+    balanceAmountNative: balanceNative,
+    paymentDueDate: (input.paymentDueDate || '').trim().slice(0, 24),
+    lockedExchangeRate: rate,
+    lockedCurrency: curr,
+    lockedRateDate: todayStr,
+    dealDate: todayStr,
+    authorizedMaxBidUsd: 0,
+    placedBidUsd: 0,
+    milestone,
+    repStatus: input.repStatus,
+    repStageDates,
+    repPayments,
+    repNotes: (input.repNotes || '').trim().slice(0, 1000),
+    milestoneHistory: [
+      {
+        milestone,
+        actorName: input.repName,
+        actorUid: input.repUid,
+        timestamp: nowIso,
+        note: `Order created by ${input.repName} (${formatRepMoney(cnfNative, curr)} C&F)`,
+      },
+    ],
+    assignedRepUid: input.repUid,
+    assignedRepName: input.repName,
+    teamLeadUid: input.teamLeadUid || '',
+    vesselName: (input.vesselName || '').trim().slice(0, 100),
+    voyageNumber: '',
+    blNumber: (input.blNumber || '').trim().slice(0, 48),
+    etdDate: (input.etdDate || '').trim().slice(0, 24),
+    etaDate: (input.etaDate || '').trim().slice(0, 24),
+    scheduleIsEstimate: true,
+    archived: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'orderStatus', trackingCode), {
+    trackingCode,
+    inquiryId: orderId,
+    vehicleStockCode: cleanChassis,
+    vehicleTitle,
+    destinationPortName: input.destinationPortName.trim().slice(0, 100),
+    shippingMethod: 'roro',
+    quotedCifUsd: totalCifUsd,
+    currency: curr,
+    milestone,
+    vesselName: (input.vesselName || '').trim().slice(0, 100),
+    etaDate: (input.etaDate || '').trim().slice(0, 24),
+    publicNote: `Order ${orderNumber} is currently ${input.repStatus}.`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'chassisIndex', chassisKey), {
+    orderId,
+    orderNumber,
+    createdByUid: auth.currentUser?.uid || input.repUid,
+    createdAt: serverTimestamp(),
+  });
+
+  if (initialPaidNative > 0) {
+    const finId = generateDocumentId('fin');
+    batch.set(doc(db, 'financeRecords', finId), {
+      type: 'payment',
+      referenceCode: `PAY-${orderNumber}`.slice(0, 32),
+      orderId,
+      orderNumber,
+      counterpartyName: (input.customerCompany || input.customerName).trim().slice(0, 120),
+      category: 'Customer Vehicle Payment',
+      amountUsd: paidUsd,
+      nativeAmount: initialPaidNative,
+      lockedExchangeRate: rate,
+      currency: curr,
+      status: 'reconciled',
+      reconciled: true,
+      transactionDate: todayStr,
+      notes: `Initial payment recorded by ${input.repName} for ${orderNumber}`,
+      archived: false,
+      createdByUid: auth.currentUser?.uid || input.repUid,
+      createdByName: input.repName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: input.actorRole,
+    actorName: input.repName,
+    action: 'sales_rep_order_created',
+    targetType: 'order',
+    targetId: orderId,
+    summary: `${input.repName} created order ${orderNumber} (${vehicleTitle}, Chassis ${cleanChassis}) for ${input.customerName}.`,
+  });
+
+  return { orderId, orderNumber };
+}
+
+export async function updateSalesRepOrder(params: {
+  order: ExportOrder;
+  allOrders: ExportOrder[];
+  updates: {
+    repStatus?: RepOrderStatus;
+    vehicleMake?: string;
+    vehicleModel?: string;
+    vehicleYear?: number;
+    vehicleColour?: string;
+    vehicleMileageKm?: number;
+    chassisCode?: string;
+    supplierName?: string;
+    auctionAndLot?: string;
+    loadingPort?: string;
+    destinationPortId?: string;
+    destinationPortName?: string;
+    destinationCountry?: string;
+    vesselName?: string;
+    blNumber?: string;
+    etdDate?: string;
+    etaDate?: string;
+    paymentDueDate?: string;
+    repNotes?: string;
+  };
+  actorRole: UserRole;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const { order, updates } = params;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  let newChassisKey = '';
+  if (updates.chassisCode !== undefined) {
+    const cleanChassis = updates.chassisCode.trim().toUpperCase().slice(0, 40);
+    const oldKey = normalizeChassisKey(order.chassisCode);
+    const nextKey = normalizeChassisKey(cleanChassis);
+    if (!nextKey) {
+      throw new Error('Chassis Number cannot be empty.');
+    }
+    if (nextKey !== oldKey) {
+      const dup = await checkGlobalChassisExists(cleanChassis, params.allOrders, order.id);
+      if (dup.exists) {
+        throw new Error(
+          `Chassis number "${cleanChassis}" is already used on ${dup.existingOrderNumber || 'another order'}.`
+        );
+      }
+      newChassisKey = nextKey;
+    }
+    payload.chassisCode = cleanChassis;
+    payload.vehicleStockCode = cleanChassis;
+  }
+
+  const nextMake = updates.vehicleMake !== undefined ? updates.vehicleMake.trim().slice(0, 48) : order.vehicleMake;
+  const nextModel = updates.vehicleModel !== undefined ? updates.vehicleModel.trim().slice(0, 64) : order.vehicleModel;
+  const nextYear =
+    updates.vehicleYear !== undefined
+      ? Math.max(1970, Math.min(2035, Math.round(Number(updates.vehicleYear) || new Date().getFullYear())))
+      : order.vehicleYear;
+
+  if (updates.vehicleMake !== undefined) payload.vehicleMake = nextMake;
+  if (updates.vehicleModel !== undefined) payload.vehicleModel = nextModel;
+  if (updates.vehicleYear !== undefined) payload.vehicleYear = nextYear;
+  if (nextMake || nextModel || nextYear) {
+    const rebuiltTitle = `${nextYear || ''} ${nextMake || ''} ${nextModel || ''}`.trim();
+    if (rebuiltTitle) payload.vehicleTitle = rebuiltTitle.slice(0, 140);
+  }
+  if (updates.vehicleColour !== undefined) payload.vehicleColour = updates.vehicleColour.trim().slice(0, 48);
+  if (updates.vehicleMileageKm !== undefined) {
+    payload.vehicleMileageKm = Math.max(0, Math.round(Number(updates.vehicleMileageKm) || 0));
+  }
+  if (updates.supplierName !== undefined) payload.supplierName = updates.supplierName.trim().slice(0, 80);
+  if (updates.auctionAndLot !== undefined) payload.auctionAndLot = updates.auctionAndLot.trim().slice(0, 80);
+  if (updates.loadingPort !== undefined) payload.loadingPort = updates.loadingPort.trim().slice(0, 80);
+  if (updates.destinationPortId !== undefined) payload.destinationPortId = updates.destinationPortId.trim().slice(0, 64);
+  if (updates.destinationPortName !== undefined) {
+    payload.destinationPortName = updates.destinationPortName.trim().slice(0, 100);
+  }
+  if (updates.destinationCountry !== undefined) {
+    payload.destinationCountry = updates.destinationCountry.trim().slice(0, 80);
+  }
+  if (updates.vesselName !== undefined) payload.vesselName = updates.vesselName.trim().slice(0, 100);
+  if (updates.blNumber !== undefined) payload.blNumber = updates.blNumber.trim().slice(0, 48);
+  if (updates.etdDate !== undefined) payload.etdDate = updates.etdDate.trim().slice(0, 24);
+  if (updates.etaDate !== undefined) payload.etaDate = updates.etaDate.trim().slice(0, 24);
+  if (updates.paymentDueDate !== undefined) payload.paymentDueDate = updates.paymentDueDate.trim().slice(0, 24);
+  if (updates.repNotes !== undefined) payload.repNotes = updates.repNotes.trim().slice(0, 1000);
+
+  let nextMilestone = order.milestone;
+  if (updates.repStatus) {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const nextIdx = REP_STATUS_ORDER.indexOf(updates.repStatus);
+    const stageDates: Partial<Record<RepOrderStatus, string>> = {
+      ...(order.repStageDates || {}),
+    };
+    for (let i = 0; i <= nextIdx; i++) {
+      const st = REP_STATUS_ORDER[i];
+      if (!stageDates[st]) stageDates[st] = todayStr;
+    }
+    // Clear future stage dates if moving backwards
+    for (let i = nextIdx + 1; i < REP_STATUS_ORDER.length; i++) {
+      delete stageDates[REP_STATUS_ORDER[i]];
+    }
+    nextMilestone = mapRepStatusToMilestone(updates.repStatus);
+    payload.repStatus = updates.repStatus;
+    payload.repStageDates = stageDates;
+    payload.milestone = nextMilestone;
+    payload.milestoneHistory = [
+      ...(order.milestoneHistory || []).slice(-25),
+      {
+        milestone: nextMilestone,
+        actorName: params.actorName,
+        actorUid: params.actorUid,
+        timestamp: new Date().toISOString(),
+        note: `Status updated to ${updates.repStatus}`,
+      },
+    ];
+  }
+
+  try {
+    await updateDoc(doc(db, 'orders', order.id), payload);
+    if (newChassisKey) {
+      await setDoc(doc(db, 'chassisIndex', newChassisKey), {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        createdByUid: auth.currentUser?.uid || params.actorUid,
+        createdAt: serverTimestamp(),
+      });
+    }
+    if (order.trackingCode) {
+      await setDoc(
+        doc(db, 'orderStatus', order.trackingCode),
+        {
+          milestone: nextMilestone,
+          vesselName: (updates.vesselName ?? order.vesselName ?? '').trim().slice(0, 100),
+          etaDate: (updates.etaDate ?? order.etaDate ?? '').trim().slice(0, 24),
+          destinationPortName: (updates.destinationPortName ?? order.destinationPortName ?? '').trim().slice(0, 100),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'sales_rep_order_updated',
+    targetType: 'order',
+    targetId: order.id,
+    summary: `${params.actorName} updated order ${order.orderNumber}.`,
+  });
+}
+
+export async function addSalesRepOrderPayment(params: {
+  order: ExportOrder;
+  date: string;
+  amount: number;
+  method: RepPaymentMethod;
+  reference: string;
+  proofFile?: File | null;
+  fxRates?: Record<string, number>;
+  actorRole: UserRole;
+  actorUid: string;
+  actorName: string;
+}): Promise<RepOrderPayment> {
+  const { order } = params;
+  const pricing = getOrderNativePricing(order, params.fxRates);
+  const amount = Math.max(0, Math.round(Number(params.amount) || 0));
+  if (amount <= 0) {
+    throw new Error('Payment amount must be greater than zero.');
+  }
+
+  let proofUrl = '';
+  let proofFileName = '';
+  if (params.proofFile) {
+    const uploaded = await uploadFileAsset(`payment-proofs/${order.id}`, params.proofFile);
+    proofUrl = uploaded.url;
+    proofFileName = uploaded.fileName;
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanDate = (params.date || nowIso.slice(0, 10)).trim().slice(0, 24);
+  const cleanRef = params.reference.trim().slice(0, 80) || `PAY-${Date.now().toString().slice(-6)}`;
+
+  const newPayment: RepOrderPayment = {
+    id: generateDocumentId('pay'),
+    date: cleanDate,
+    amount,
+    currency: pricing.currency,
+    method: params.method,
+    reference: cleanRef,
+    ...(proofUrl ? { proofUrl, proofFileName } : {}),
+    recordedByUid: params.actorUid,
+    recordedByName: params.actorName,
+    createdAt: nowIso,
+  };
+
+  const existingList = Array.isArray(order.repPayments) ? order.repPayments : [];
+  // If order had an existing legacy paid amount with no repPayments entries yet, preserve it as prior balance paid
+  const priorLegacyPaid =
+    existingList.length === 0 && pricing.paid > 0 ? pricing.paid : 0;
+  const nextPayments = [...existingList, newPayment].slice(-50);
+  const nextPaidNative =
+    priorLegacyPaid + nextPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const nextBalanceNative = Math.max(0, pricing.cnf - nextPaidNative);
+
+  const rate = getRepFxRateFromUsd(pricing.currency, params.fxRates);
+  const amountUsd = Math.max(1, Math.round(amount / rate));
+  const nextPaidUsd = Math.max(0, Math.round(nextPaidNative / rate));
+  const nextBalanceUsd = Math.max(0, (order.totalCifUsd || Math.round(pricing.cnf / rate)) - nextPaidUsd);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'orders', order.id), {
+    orderCurrency: pricing.currency,
+    cnfPriceNative: pricing.cnf,
+    paidAmountNative: nextPaidNative,
+    balanceAmountNative: nextBalanceNative,
+    paidUsd: nextPaidUsd,
+    balanceUsd: nextBalanceUsd,
+    repPayments: nextPayments,
+    updatedAt: serverTimestamp(),
+  });
+
+  const finId = generateDocumentId('fin');
+  batch.set(doc(db, 'financeRecords', finId), {
+    type: 'payment',
+    referenceCode: cleanRef.slice(0, 32),
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    counterpartyName: (order.customerCompany || order.customerName).trim().slice(0, 120),
+    category: 'Customer Vehicle Payment',
+    amountUsd,
+    nativeAmount: amount,
+    lockedExchangeRate: rate,
+    currency: pricing.currency,
+    status: 'reconciled',
+    reconciled: true,
+    verifiedByName: params.actorName,
+    verifiedAt: nowIso,
+    transactionDate: cleanDate,
+    notes: `${params.method} · Ref: ${cleanRef}${proofFileName ? ` · Proof: ${proofFileName}` : ''}`,
+    archived: false,
+    createdByUid: auth.currentUser?.uid || params.actorUid,
+    createdByName: params.actorName,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'sales_rep_payment_recorded',
+    targetType: 'order',
+    targetId: order.id,
+    summary: `${params.actorName} recorded ${formatRepMoney(amount, pricing.currency)} (${params.method}) on ${order.orderNumber}.`,
+  });
+
+  return newPayment;
+}
+
+export async function uploadSalesRepOrderPaper(params: {
+  order: ExportOrder;
+  docType: 'commercial_invoice' | 'export_certificate' | 'bill_of_lading';
+  file: File;
+  actorRole: UserRole;
+  actorUid: string;
+  actorName: string;
+}): Promise<string> {
+  const { order, docType, file } = params;
+  const labelMap: Record<typeof docType, string> = {
+    commercial_invoice: 'Invoice',
+    export_certificate: 'Export Certificate',
+    bill_of_lading: 'Bill of Lading',
+  };
+
+  const uploaded = await uploadFileAsset(`export-documents/${order.id}`, file);
+  const docId = generateDocumentId('doc');
+  const title = `${labelMap[docType]} — ${order.orderNumber}`.slice(0, 140);
+
+  try {
+    await setDoc(doc(db, 'documents', docId), {
+      linkType: 'order',
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      customerId: order.customerId || '',
+      clientName: order.customerCompany || order.customerName,
+      chassisCode: (order.chassisCode || order.vehicleStockCode || '').toUpperCase().slice(0, 60),
+      containerId: order.containerId || '',
+      containerNumber: order.containerNumber || '',
+      title,
+      docType,
+      fileName: uploaded.fileName.slice(0, 160),
+      fileUrl: uploaded.url,
+      fileSizeBytes: Math.max(0, Math.round(file.size || 0)),
+      mimeType: (file.type || 'application/octet-stream').slice(0, 120),
+      isCustomerVisible: false,
+      uploadedByUid: auth.currentUser?.uid || params.actorUid,
+      uploadedByName: params.actorName.trim().slice(0, 100),
+      notes: `Uploaded from Sales Rep Orders tab for ${order.vehicleTitle}.`,
+      version: 1,
+      previousVersions: [],
+      viewLogs: [],
+      archived: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `documents/${docId}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'sales_rep_paper_uploaded',
+    targetType: 'document',
+    targetId: docId,
+    summary: `${params.actorName} uploaded ${labelMap[docType]} (${uploaded.fileName}) for ${order.orderNumber}.`,
+  });
+
+  return docId;
+}
+
+export interface BulkRepOrderImportRow {
+  customerName: string;
+  customerId?: string;
+  customerCompany?: string;
+  buyerType?: 'dealer' | 'customer';
+  make: string;
+  model: string;
+  year: number;
+  chassisCode: string;
+  supplierName: string;
+  cnfPriceNative: number;
+  currency: RepOrderCurrency;
+  paidAmountNative: number;
+  destinationPortName: string;
+  repStatus: RepOrderStatus;
+}
+
+export async function bulkImportSalesRepOrders(params: {
+  rows: BulkRepOrderImportRow[];
+  existingOrders: ExportOrder[];
+  fxRates?: Record<string, number>;
+  repUid: string;
+  repName: string;
+  teamLeadUid?: string;
+  actorRole: UserRole;
+}): Promise<{ importedCount: number; skippedDuplicates: number }> {
+  const runningOrders = [...params.existingOrders];
+  const seenKeys = new Set<string>(
+    params.existingOrders
+      .filter((o) => !o.archived && o.chassisCode)
+      .map((o) => normalizeChassisKey(o.chassisCode))
+  );
+
+  const validRows: Array<BulkRepOrderImportRow & { chassisKey: string; cleanChassis: string }> = [];
+  let skippedDuplicates = 0;
+
+  for (const row of params.rows) {
+    const cleanChassis = row.chassisCode.trim().toUpperCase().slice(0, 40);
+    const key = normalizeChassisKey(cleanChassis);
+    if (!key || !row.customerName.trim() || !row.make.trim()) {
+      skippedDuplicates++;
+      continue;
+    }
+    if (seenKeys.has(key)) {
+      skippedDuplicates++;
+      continue;
+    }
+    const globalCheck = await checkGlobalChassisExists(cleanChassis, runningOrders);
+    if (globalCheck.exists) {
+      skippedDuplicates++;
+      continue;
+    }
+    seenKeys.add(key);
+    validRows.push({ ...row, chassisKey: key, cleanChassis });
+  }
+
+  if (validRows.length === 0) {
+    return { importedCount: 0, skippedDuplicates };
+  }
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const nowIso = new Date().toISOString();
+  let importedCount = 0;
+  const CHUNK_SIZE = 70; // up to 4 writes per row = 280 ops (< 500 Firestore batch cap)
+
+  for (let start = 0; start < validRows.length; start += CHUNK_SIZE) {
+    const chunk = validRows.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+
+    for (const row of chunk) {
+      const orderId = generateDocumentId('ord');
+      const orderNumber = generateNextOrderNumber(runningOrders);
+      const trackingCode = generateTrackingCode();
+      const curr = normalizeRepCurrency(row.currency);
+      const rate = getRepFxRateFromUsd(curr, params.fxRates);
+      const cnfNative = Math.max(0, Math.round(Number(row.cnfPriceNative) || 0));
+      const paidNative = Math.max(0, Math.round(Number(row.paidAmountNative) || 0));
+      const balanceNative = Math.max(0, cnfNative - paidNative);
+      const totalCifUsd = Math.max(0, Math.round(cnfNative / rate));
+      const paidUsd = Math.max(0, Math.round(paidNative / rate));
+      const balanceUsd = Math.max(0, totalCifUsd - paidUsd);
+
+      const safeYear = Math.max(1970, Math.min(2035, Math.round(Number(row.year) || new Date().getFullYear())));
+      const cleanMake = row.make.trim().slice(0, 48);
+      const cleanModel = row.model.trim().slice(0, 64);
+      const vehicleTitle = `${safeYear} ${cleanMake} ${cleanModel}`.trim().slice(0, 140);
+      const milestone = mapRepStatusToMilestone(row.repStatus);
+      const stageIdx = REP_STATUS_ORDER.indexOf(row.repStatus);
+      const repStageDates: Partial<Record<RepOrderStatus, string>> = {};
+      for (let i = 0; i <= stageIdx; i++) {
+        repStageDates[REP_STATUS_ORDER[i]] = todayStr;
+      }
+
+      const repPayments: RepOrderPayment[] =
+        paidNative > 0
+          ? [
+              {
+                id: generateDocumentId('pay'),
+                date: todayStr,
+                amount: paidNative,
+                currency: curr,
+                method: 'Bank transfer',
+                reference: `IMPORT-${orderNumber}`,
+                recordedByUid: params.repUid,
+                recordedByName: params.repName,
+                createdAt: nowIso,
+              },
+            ]
+          : [];
+
+      batch.set(doc(db, 'orders', orderId), {
+        orderNumber,
+        trackingCode,
+        quotationId: '',
+        customerId: row.customerId || '',
+        customerName: row.customerName.trim().slice(0, 120),
+        customerCompany: (row.customerCompany || row.customerName).trim().slice(0, 120),
+        buyerType: row.buyerType || 'dealer',
+        vehicleId: '',
+        vehicleStockCode: row.cleanChassis,
+        chassisCode: row.cleanChassis,
+        vehicleTitle,
+        vehicleMake: cleanMake,
+        vehicleModel: cleanModel,
+        vehicleYear: safeYear,
+        vehicleColour: '',
+        vehicleMileageKm: 0,
+        supplierName: (row.supplierName || 'AA Japan').trim().slice(0, 80),
+        auctionAndLot: '',
+        loadingPort: 'Yokohama',
+        listingType: 'auzio_stock',
+        destinationCountry: '',
+        destinationPortId: 'custom-port',
+        destinationPortName: (row.destinationPortName || 'Southampton').trim().slice(0, 100),
+        shippingMethod: 'roro',
+        fobUsd: totalCifUsd,
+        freightUsd: 0,
+        inspectionUsd: 0,
+        insuranceUsd: 0,
+        totalCifUsd,
+        paidUsd,
+        balanceUsd,
+        currency: curr,
+        orderCurrency: curr,
+        cnfPriceNative: cnfNative,
+        paidAmountNative: paidNative,
+        balanceAmountNative: balanceNative,
+        paymentDueDate: '',
+        lockedExchangeRate: rate,
+        lockedCurrency: curr,
+        lockedRateDate: todayStr,
+        dealDate: todayStr,
+        authorizedMaxBidUsd: 0,
+        placedBidUsd: 0,
+        milestone,
+        repStatus: row.repStatus,
+        repStageDates,
+        repPayments,
+        repNotes: 'Imported from Excel spreadsheet.',
+        milestoneHistory: [
+          {
+            milestone,
+            actorName: params.repName,
+            actorUid: params.repUid,
+            timestamp: nowIso,
+            note: `Imported from Excel by ${params.repName}`,
+          },
+        ],
+        assignedRepUid: params.repUid,
+        assignedRepName: params.repName,
+        teamLeadUid: params.teamLeadUid || '',
+        vesselName: '',
+        voyageNumber: '',
+        blNumber: '',
+        etdDate: '',
+        etaDate: '',
+        scheduleIsEstimate: true,
+        archived: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'orderStatus', trackingCode), {
+        trackingCode,
+        inquiryId: orderId,
+        vehicleStockCode: row.cleanChassis,
+        vehicleTitle,
+        destinationPortName: (row.destinationPortName || 'Southampton').trim().slice(0, 100),
+        shippingMethod: 'roro',
+        quotedCifUsd: totalCifUsd,
+        currency: curr,
+        milestone,
+        vesselName: '',
+        etaDate: '',
+        publicNote: `Order ${orderNumber} imported.`,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'chassisIndex', row.chassisKey), {
+        orderId,
+        orderNumber,
+        createdByUid: auth.currentUser?.uid || params.repUid,
+        createdAt: serverTimestamp(),
+      });
+
+      if (paidNative > 0) {
+        const finId = generateDocumentId('fin');
+        batch.set(doc(db, 'financeRecords', finId), {
+          type: 'payment',
+          referenceCode: `IMP-${orderNumber}`.slice(0, 32),
+          orderId,
+          orderNumber,
+          counterpartyName: (row.customerCompany || row.customerName).trim().slice(0, 120),
+          category: 'Customer Vehicle Payment',
+          amountUsd: paidUsd,
+          nativeAmount: paidNative,
+          lockedExchangeRate: rate,
+          currency: curr,
+          status: 'reconciled',
+          reconciled: true,
+          transactionDate: todayStr,
+          notes: `Imported paid amount for ${orderNumber}`,
+          archived: false,
+          createdByUid: auth.currentUser?.uid || params.repUid,
+          createdByName: params.repName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      runningOrders.push({
+        id: orderId,
+        orderNumber,
+        trackingCode,
+        quotationId: '',
+        customerId: row.customerId || '',
+        customerName: row.customerName,
+        customerCompany: row.customerCompany || row.customerName,
+        vehicleId: '',
+        vehicleStockCode: row.cleanChassis,
+        chassisCode: row.cleanChassis,
+        vehicleTitle,
+        listingType: 'auzio_stock',
+        destinationCountry: '',
+        destinationPortId: 'custom-port',
+        destinationPortName: row.destinationPortName || 'Southampton',
+        shippingMethod: 'roro',
+        fobUsd: totalCifUsd,
+        freightUsd: 0,
+        inspectionUsd: 0,
+        insuranceUsd: 0,
+        totalCifUsd,
+        paidUsd,
+        balanceUsd,
+        currency: curr,
+        orderCurrency: curr,
+        cnfPriceNative: cnfNative,
+        paidAmountNative: paidNative,
+        balanceAmountNative: balanceNative,
+        authorizedMaxBidUsd: 0,
+        placedBidUsd: 0,
+        milestone,
+        repStatus: row.repStatus,
+        vesselName: '',
+        voyageNumber: '',
+        blNumber: '',
+        etdDate: '',
+        etaDate: '',
+        scheduleIsEstimate: true,
+      });
+
+      importedCount++;
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'orders');
+    }
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.repName,
+    action: 'sales_rep_orders_excel_imported',
+    targetType: 'order',
+    targetId: 'excel_import',
+    summary: `${params.repName} imported ${importedCount} order(s) from Excel (${skippedDuplicates} duplicate/invalid skipped).`,
+  });
+
+  return { importedCount, skippedDuplicates };
 }
 
 // Re-export recordAuditLog for convenience

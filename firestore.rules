@@ -194,7 +194,7 @@ service cloud.firestore {
         (hasSalesRole() &&
           resource.data.get('role', 'customer') in ['customer', 'dealer'] &&
           resource.data.get('assignedRepUid', '') == request.auth.uid &&
-          request.resource.data.get('role', 'customer') == resource.data.get('role', 'customer') &&
+          request.resource.data.get('role', 'customer') in ['customer', 'dealer'] &&
           request.resource.data.get('assignedRepUid', '') == resource.data.get('assignedRepUid', '') &&
           request.resource.data.get('accountStatus', 'active') == resource.data.get('accountStatus', 'active'));
       allow delete: if isValidId(uid) && hasOwnerRole() && request.auth.uid != uid;
@@ -293,6 +293,23 @@ service cloud.firestore {
       allow delete: if isValidId(orderId) && hasOwnerRole();
     }
 
+    // Lightweight global chassis uniqueness index (prevents duplicate chassis numbers across all reps without exposing PII)
+    match /chassisIndex/{chassisKey} {
+      allow get: if isValidId(chassisKey) && hasAnyStaffRole();
+      allow list: if false;
+      allow create: if isValidId(chassisKey) &&
+        hasSalesRole() &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        request.resource.data.orderId is string &&
+        request.resource.data.orderId.size() >= 1 &&
+        request.resource.data.orderId.size() <= 128 &&
+        request.resource.data.orderNumber is string &&
+        request.resource.data.orderNumber.size() >= 1 &&
+        request.resource.data.orderNumber.size() <= 32;
+      allow update: if false;
+      allow delete: if isValidId(chassisKey) && hasOwnerRole();
+    }
+
     match /orderStatus/{trackingCode} {
       allow read: if true; // Public tracking lookup by tracking code
       allow create, update: if isAuthenticated();
@@ -325,11 +342,27 @@ service cloud.firestore {
           resource.data.customerId == request.auth.uid &&
           resource.data.isCustomerVisible == true &&
           !(resource.data.docType in ['internal_cost_sheet', 'auction_purchase_invoice']));
-      allow create, update: if isValidId(docId) && (
+      allow create: if isValidId(docId) && (
         hasActiveRole([
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
           'operations', 'accounts'
         ]) ||
+        (hasActiveRole(['team_lead', 'sales']) &&
+          request.resource.data.uploadedByUid == request.auth.uid &&
+          request.resource.data.title is string &&
+          request.resource.data.title.size() >= 1 &&
+          request.resource.data.title.size() <= 140 &&
+          !(request.resource.data.docType in ['internal_cost_sheet', 'auction_purchase_invoice']))
+      );
+      allow update: if isValidId(docId) && (
+        hasActiveRole([
+          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
+          'operations', 'accounts'
+        ]) ||
+        (hasActiveRole(['team_lead', 'sales']) &&
+          resource.data.get('uploadedByUid', '') == request.auth.uid &&
+          request.resource.data.get('uploadedByUid', '') == request.auth.uid &&
+          !(request.resource.data.docType in ['internal_cost_sheet', 'auction_purchase_invoice'])) ||
         (isAuthenticated() &&
           resource.data.customerId is string &&
           resource.data.customerId.size() > 0 &&

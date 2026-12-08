@@ -8,6 +8,7 @@ import type {
   Vehicle,
 } from '../types/portal';
 import { VehicleImage } from './VehicleImage';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 
 interface ComparisonModalProps {
   vehicles: Vehicle[];
@@ -45,15 +46,20 @@ export function ComparisonModal({
     }),
   }));
 
+  useModalEscapeAndLock(true, onClose);
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs overflow-y-auto p-4 sm:p-6 flex items-center justify-center"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs p-4 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Vehicle Comparison Matrix"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-[1160px] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden my-4">
-        <div className="px-6 py-4 bg-slate-950 text-white flex items-center justify-between">
+      <div className="auzio-modal-in relative w-full max-w-[1160px] max-h-[90vh] flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+        <div className="shrink-0 px-6 py-4 bg-slate-950 text-white flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold">
               Side-by-Side Vehicle Comparison ({vehicles.length}/4)
@@ -81,7 +87,7 @@ export function ComparisonModal({
           </div>
         </div>
 
-        <div className="overflow-x-auto p-6">
+        <div className="flex-1 min-h-0 overflow-auto p-6">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 align-top">

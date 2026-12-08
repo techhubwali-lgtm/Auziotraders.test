@@ -39,6 +39,7 @@ import {
   submitJpDirectInquiry,
   triggerJpDirectManualSync,
 } from '../services/jpDirectDealersClient';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 import {
   calculateUkLandedEstimate,
   formatDateTime,
@@ -213,6 +214,11 @@ export function JpDirectDealersStock({
     carTitle: string;
     refId: string;
   } | null>(null);
+
+  useModalEscapeAndLock(Boolean(detailCar), () => setDetailCar(null));
+  useModalEscapeAndLock(Boolean(inquiryCar), () => {
+    if (!inqSubmitting) setInquiryCar(null);
+  });
 
   const effectiveUsdRates = liveFxRates || settings.exchangeRates;
   const displayCurrency = currency || 'GBP';
@@ -1493,8 +1499,17 @@ export function JpDirectDealersStock({
 
       {/* Photo Gallery & Full Specifications Modal */}
       {detailCar && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDetailCar(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="auzio-modal-in relative bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200"
+          >
             <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-5 py-3.5 flex items-center justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-[#C8102E] tabular-nums">
@@ -1702,8 +1717,17 @@ export function JpDirectDealersStock({
 
       {/* Inquire / Request Quote Modal */}
       {inquiryCar && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !inqSubmitting) setInquiryCar(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="auzio-modal-in relative bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200"
+          >
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <div className="text-[11px] tabular-nums font-bold text-[#C8102E]">

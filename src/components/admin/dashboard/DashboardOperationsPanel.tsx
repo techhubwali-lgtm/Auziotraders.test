@@ -27,6 +27,7 @@ import type {
   Vehicle,
 } from '../../../types/portal';
 import { VesselLeafletMap } from '../../VesselLeafletMap';
+import { CenteredModal } from '../../ui/DesignSystem';
 import {
   formatOrderHistoricalAmount,
   getOrderDateMs,
@@ -661,26 +662,41 @@ export function DashboardOperationsPanel({
       )}
 
       {/* Order Quick-Inspect Modal */}
-      {inspectOrder && (
-        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-xs tabular-nums text-[#DC2626] font-bold">
-                  {inspectOrder.orderNumber} · {inspectOrder.trackingCode}
-                </div>
-                <h4 className="text-base font-bold text-[#0F172A] mt-0.5">
-                  {inspectOrder.vehicleTitle}
-                </h4>
-              </div>
+      <CenteredModal
+        open={Boolean(inspectOrder)}
+        onClose={() => setInspectOrder(null)}
+        widthClass="max-w-lg"
+        title={inspectOrder?.vehicleTitle || 'Order Details'}
+        subtitle={
+          inspectOrder ? `${inspectOrder.orderNumber} · ${inspectOrder.trackingCode}` : undefined
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setInspectOrder(null)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+            >
+              Close
+            </button>
+            {inspectOrder && (
               <button
                 type="button"
-                onClick={() => setInspectOrder(null)}
-                className="p-1 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                onClick={() => {
+                  const num = inspectOrder.orderNumber;
+                  setInspectOrder(null);
+                  onNavigateSection('orders', { search: num });
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                Manage in Orders Module
               </button>
-            </div>
+            )}
+          </>
+        }
+      >
+        {inspectOrder && (
+          <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
                 <div className="text-[#64748B]">Customer</div>
@@ -725,29 +741,9 @@ export function DashboardOperationsPanel({
                   Shipment ETA has passed without arrival confirmation. Review in Logistics.
                 </div>
               )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setInspectOrder(null)}
-                className="px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:bg-[#F8FAFC] rounded-lg cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const num = inspectOrder.orderNumber;
-                  setInspectOrder(null);
-                  onNavigateSection('orders', { search: num });
-                }}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
-              >
-                Manage in Orders Module
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </CenteredModal>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   Calculator,
   CalendarClock,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Download,
   FilePlus2,
@@ -23,8 +24,10 @@ import {
 import { useMemo, useState } from 'react';
 import { canExportCsv, isManagerPlusRole, isSuperAdminRole } from '../../data/permissions';
 import { formatMoney, getPortById, GLOBAL_PORTS } from '../../data/ports';
+import { DEFAULT_COMPANY_SETTINGS } from '../../data/seedData';
 import {
   assignInquirySalesRep,
+  createSalesRepCustomer,
   permanentlyDeleteClientProfile,
   permanentlyDeleteInquiry,
   permanentlyDeleteKycSubmission,
@@ -43,9 +46,14 @@ import {
   EditClientDrawer,
   EditKycDrawer,
 } from './CrmLeadModals';
+import {
+  SalesRepCustomerDetailPage,
+  type CustomerPageTab,
+} from './SalesRepCustomerDetailPage';
 import type {
   CompanySettings,
   CurrencyCode,
+  ExportDocument,
   ExportOrder,
   FinanceRecord,
   Inquiry,
@@ -74,6 +82,7 @@ interface CrmSalesPanelProps {
   sourcingRequests: SourcingRequest[];
   quotations: Quotation[];
   orders: ExportOrder[];
+  documents?: ExportDocument[];
   vehicles: Vehicle[];
   salesTargets: SalesTarget[];
   canCreate: boolean;
@@ -199,6 +208,7 @@ export function CrmSalesPanel({
   sourcingRequests,
   quotations,
   orders,
+  documents = [],
   vehicles,
   salesTargets,
   canCreate,
@@ -291,6 +301,12 @@ export function CrmSalesPanel({
   const [convertingInquiry, setConvertingInquiry] = useState<Inquiry | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget>(null);
   const [deletingCrmItem, setDeletingCrmItem] = useState(false);
+
+  // Full Customer Detail Page state (cars, payments, logistics, papers & info)
+  const [selectedCustomerUid, setSelectedCustomerUid] = useState<string | null>(null);
+  const [selectedFallbackCustomer, setSelectedFallbackCustomer] = useState<UserProfile | null>(null);
+  const [selectedCustomerTab, setSelectedCustomerTab] = useState<CustomerPageTab>('cars');
+  const [openingLeadCustomerId, setOpeningLeadCustomerId] = useState<string | null>(null);
 
   // Follow-up Inline Drawer State
   const [followUpInquiryId, setFollowUpInquiryId] = useState<string | null>(null);
@@ -524,10 +540,133 @@ export function CrmSalesPanel({
     ((calcBasis === 'cif' ? calcDealCifUsd : calcMarginUsd) * calcRatePct) / 100;
   const projectedMonthlyCommissionUsd = singleDealCommissionUsd * calcDealsCount + calcBonusUsd;
 
+  const activeDetailCustomer = useMemo(() => {
+    if (!selectedCustomerUid) return null;
+    return users.find((u) => u.uid === selectedCustomerUid) || selectedFallbackCustomer;
+  }, [selectedCustomerUid, users, selectedFallbackCustomer]);
+
+  const openCustomerPage = (cust: UserProfile, tab: CustomerPageTab = 'cars') => {
+    setSelectedFallbackCustomer(cust);
+    setSelectedCustomerUid(cust.uid);
+    setSelectedCustomerTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenCustomerFromLead = async (inq: Inquiry) => {
+    if (openingLeadCustomerId) return;
+    const emailLower = (inq.buyerEmail || '').trim().toLowerCase();
+    const phoneDigits = (inq.buyerPhone || '').replace(/[^\d]/g, '');
+    const nameLower = (inq.buyerName || '').trim().toLowerCase();
+
+    const matched = customerUsers.find((c) => {
+      if (inq.convertedCustomerId && c.uid === inq.convertedCustomerId) return true;
+      if (emailLower && (c.email || '').trim().toLowerCase() === emailLower) return true;
+      if (phoneDigits.length >= 7) {
+        const cDigits = (c.phone || '').replace(/[^\d]/g, '');
+        if (cDigits.length >= 7 && cDigits.slice(-9) === phoneDigits.slice(-9)) return true;
+      }
+      if (nameLower && (c.displayName || '').trim().toLowerCase() === nameLower) return true;
+      return false;
+    });
+
+    if (matched) {
+      openCustomerPage(matched, 'cars');
+      return;
+    }
+
+    // Automatically register this lead as a customer so we can immediately track cars, payments & logistics
+    setOpeningLeadCustomerId(inq.id);
+    try {
+      const safeDigits = phoneDigits || Date.now().toString();
+      const safeEmail =
+        emailLower || `wa-${safeDigits.slice(-10)}@client.auziotraders.local`;
+      const matchedPort = GLOBAL_PORTS.find(
+        (p) =>
+          p.id === inq.destinationPortId ||
+          p.name.toLowerCase() === (inq.destinationPortName || '').toLowerCase()
+      );
+      const portId = matchedPort?.id || inq.destinationPortId || 'southampton-uk';
+      const repUidToAssign = inq.assignedRepUid || currentUser?.uid || '';
+      const repNameToAssign = inq.assignedRepName || currentUser?.displayName || 'Admin';
+      const repEmailToAssign = inq.assignedRepEmail || currentUser?.email || '';
+
+      const newUid = await createSalesRepCustomer({
+        displayName: inq.buyerName || 'Customer',
+        companyName: inq.buyerName || 'Customer',
+        email: safeEmail,
+        phone: inq.buyerPhone || '',
+        country: inq.buyerCountry || matchedPort?.country || 'United Kingdom',
+        defaultPortId: portId,
+        repNotes: [inq.message, inq.adminNotes].filter(Boolean).join(' · '),
+        accountType: 'customer',
+        repUid: repUidToAssign,
+        repName: repNameToAssign,
+        repEmail: repEmailToAssign,
+        teamLeadUid: currentUser?.teamLeadUid,
+        actorRole: currentRole,
+      });
+
+      const fallbackProfile: UserProfile = {
+        uid: newUid,
+        email: safeEmail,
+        displayName: inq.buyerName || 'Customer',
+        companyName: inq.buyerName || 'Customer',
+        phone: inq.buyerPhone || '',
+        country: inq.buyerCountry || matchedPort?.country || 'United Kingdom',
+        defaultPortId: portId,
+        consigneeAddress: '',
+        role: 'customer',
+        verified: false,
+        assignedRepUid: repUidToAssign,
+        assignedRepName: repNameToAssign,
+        assignedRepEmail: repEmailToAssign,
+        repNotes: [inq.message, inq.adminNotes].filter(Boolean).join(' · '),
+        accountStatus: 'active',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      onToast?.(`Opened customer workspace for "${fallbackProfile.displayName}".`);
+      openCustomerPage(fallbackProfile, 'cars');
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'Could not open customer profile.'
+      );
+    } finally {
+      setOpeningLeadCustomerId(null);
+    }
+  };
+
   // =========================================================================
   // CRM & LEADS MODE (Clean Enterprise Light Mode)
   // =========================================================================
   if (mode === 'crm') {
+    if (activeDetailCustomer) {
+      return (
+        <div className="w-full max-w-[1600px] mx-auto">
+          <SalesRepCustomerDetailPage
+            key={`${activeDetailCustomer.uid}-${selectedCustomerTab}`}
+            customer={activeDetailCustomer}
+            initialTab={selectedCustomerTab}
+            backLabel="Back to CRM & Customers"
+            onBack={() => {
+              setSelectedCustomerUid(null);
+              setSelectedFallbackCustomer(null);
+            }}
+            role={currentRole}
+            repUid={activeDetailCustomer.assignedRepUid || currentUser?.uid || ''}
+            repName={activeDetailCustomer.assignedRepName || currentUser?.displayName || 'Staff'}
+            teamLeadUid={currentUser?.teamLeadUid}
+            fxRates={fxRates}
+            settings={companySettings || DEFAULT_COMPANY_SETTINGS}
+            myOrders={orders}
+            allOrders={orders}
+            documents={documents}
+            onNotify={(msg) => onToast?.(msg)}
+          />
+        </div>
+      );
+    }
+
     const dealerCount = customerUsers.filter((u) => u.role === 'dealer').length;
     const verifiedCount = customerUsers.filter((u) => u.verified).length;
     const newLeadsCount = scopedInquiries.filter((i) => i.status === 'received').length;
@@ -819,7 +958,8 @@ export function CrmSalesPanel({
                 return (
                   <div
                     key={inq.id}
-                    className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 space-y-4 hover:border-[#CBD5E1] transition-colors"
+                    onClick={() => void handleOpenCustomerFromLead(inq)}
+                    className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-5 space-y-4 hover:border-[#0B1426]/40 hover:bg-[#FAFBFD] transition-colors cursor-pointer group"
                   >
                     {/* Card Top Row: Badges + Title + Super Admin Edit/Delete */}
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
@@ -852,8 +992,9 @@ export function CrmSalesPanel({
                           )}
                         </div>
 
-                        <h3 className="text-base font-bold text-[#0F172A] leading-snug">
-                          {inq.buyerName}{' '}
+                        <h3 className="text-base font-bold text-[#0F172A] group-hover:text-[#C8102E] transition-colors leading-snug inline-flex flex-wrap items-center gap-1">
+                          <span>{inq.buyerName}</span>
+                          <ChevronRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#C8102E] group-hover:translate-x-0.5 transition-all shrink-0" />
                           <span className="font-normal text-[#94A3B8]">—</span>{' '}
                           <span className="text-[#1E293B]">{inq.vehicleTitle}</span>
                           {inq.vehicleStockCode && (
@@ -870,6 +1011,7 @@ export function CrmSalesPanel({
                               href={`mailto:${inq.buyerEmail}?subject=${encodeURIComponent(
                                 `Auzio Traders Inquiry ${inq.trackingCode} — ${inq.vehicleTitle}`
                               )}`}
+                              onClick={(e) => e.stopPropagation()}
                               className="inline-flex items-center gap-1.5 text-[#334155] hover:text-[#0F172A] hover:underline"
                             >
                               <Mail className="w-3.5 h-3.5 text-[#64748B]" />
@@ -882,6 +1024,7 @@ export function CrmSalesPanel({
                               href={waHref || `tel:${inq.buyerPhone}`}
                               target={waHref ? '_blank' : undefined}
                               rel={waHref ? 'noopener noreferrer' : undefined}
+                              onClick={(e) => e.stopPropagation()}
                               title="Open WhatsApp chat with pre-filled inquiry greeting"
                               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] hover:bg-[#D1FAE5] font-semibold tabular-nums transition-colors"
                             >
@@ -907,7 +1050,10 @@ export function CrmSalesPanel({
                       </div>
 
                       {/* Top-Right Controls: Assigned Rep Selector + STRICT Super Admin-Only Edit & Delete */}
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div
+                        className="flex flex-wrap items-center gap-2 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <div className="flex items-center gap-1.5">
                           <label
                             htmlFor={`rep-select-${inq.id}`}
@@ -1018,7 +1164,20 @@ export function CrmSalesPanel({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div
+                        className="flex flex-wrap items-center gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={openingLeadCustomerId === inq.id}
+                          onClick={() => void handleOpenCustomerFromLead(inq)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B1426] hover:bg-[#1E293B] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          {openingLeadCustomerId === inq.id ? 'Opening...' : 'Open Customer Page'}
+                        </button>
+
                         <button
                           type="button"
                           onClick={() =>
@@ -1065,7 +1224,10 @@ export function CrmSalesPanel({
 
                     {/* Inline Follow-up Update Form + Timestamped History */}
                     {isFollowUpOpen && (
-                      <div className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-4">
+                      <div
+                        className="p-4 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-4"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <form
                           onSubmit={async (e) => {
                             e.preventDefault();
@@ -1246,17 +1408,25 @@ export function CrmSalesPanel({
                     const creditJpy = Number(c.openingBalanceJpy) || 0;
                     const phoneDigits = (c.phone || '').replace(/[^0-9]/g, '');
                     return (
-                      <tr key={c.uid} className="hover:bg-[#F8FAFC] transition-colors">
+                      <tr
+                        key={c.uid}
+                        onClick={() => openCustomerPage(c, 'cars')}
+                        className="hover:bg-[#F8FAFC] transition-colors cursor-pointer group"
+                      >
                         <td className="px-4 py-3.5">
-                          <div className="font-semibold text-[#0F172A] flex items-center gap-1.5">
+                          <div className="font-semibold text-[#0F172A] group-hover:text-[#C8102E] transition-colors flex items-center gap-1.5">
                             <span>{c.companyName || c.displayName}</span>
                             {c.verified && (
                               <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0" />
                             )}
+                            <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8] group-hover:text-[#C8102E] group-hover:translate-x-0.5 transition-all shrink-0" />
                           </div>
                           <div className="text-xs text-[#64748B]">{c.displayName}</div>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-[#475569] space-y-0.5">
+                        <td
+                          className="px-4 py-3.5 text-xs text-[#475569] space-y-0.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <div>
                             {c.email ? (
                               <a
@@ -1332,7 +1502,10 @@ export function CrmSalesPanel({
                           </div>
                         </td>
                         {isSuperAdmin && (
-                          <td className="px-4 py-3.5 text-right">
+                          <td
+                            className="px-4 py-3.5 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div className="inline-flex items-center justify-end gap-1">
                               <button
                                 type="button"

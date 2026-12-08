@@ -43,6 +43,7 @@ import {
   PaginationBar,
   SlideDrawer,
   StatusBadge,
+  useModalEscapeAndLock,
 } from '../ui/DesignSystem';
 import { formatDate } from '../../utils/formatters';
 import type {
@@ -222,6 +223,8 @@ export function DocumentVaultPanel({
     notes: '',
   });
   const [savingDocEdit, setSavingDocEdit] = useState(false);
+
+  useModalEscapeAndLock(Boolean(previewDoc), () => setPreviewDoc(null));
 
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const canToggleRelease =
@@ -1115,7 +1118,7 @@ export function DocumentVaultPanel({
       <SlideDrawer
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
-        widthClass="max-w-[540px]"
+        widthClass="max-w-2xl"
         title="Upload Document"
         subtitle="Files default to Internal Only until released to the Customer Portal."
         footer={
@@ -1405,17 +1408,17 @@ export function DocumentVaultPanel({
       {previewDoc &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[85] flex items-center justify-center bg-[#0F172A]/70 backdrop-blur-xs p-3 sm:p-6">
-            <div
-              className="fixed inset-0"
-              onClick={() => setPreviewDoc(null)}
-              aria-hidden="true"
-            />
+          <div
+            className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setPreviewDoc(null);
+            }}
+          >
             <div
               role="dialog"
               aria-modal="true"
               aria-label={`Preview ${previewDoc.title}`}
-              className="auzio-modal-in relative z-10 flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
+              className="auzio-modal-in relative z-10 flex h-[90vh] max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             >
               {/* Viewer Header */}
               <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
@@ -1513,6 +1516,7 @@ export function DocumentVaultPanel({
       <SlideDrawer
         open={Boolean(selectedDoc)}
         onClose={() => setSelectedDoc(null)}
+        widthClass="max-w-3xl"
         title={selectedDoc?.title || 'Document Details'}
         subtitle={
           selectedDoc

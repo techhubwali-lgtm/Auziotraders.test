@@ -380,7 +380,7 @@ export function OrderDetailDrawer({
     <SlideDrawer
       open={Boolean(order)}
       onClose={onClose}
-      widthClass="max-w-2xl"
+      widthClass="max-w-3xl"
       title={`${order.orderNumber} — ${order.vehicleTitle}`}
       subtitle={`${order.customerCompany || order.customerName} · ${order.destinationPortName} · Tracking: ${order.trackingCode}`}
       footer={

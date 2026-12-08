@@ -36,6 +36,7 @@ import {
   fetchCachedDealerStock,
 } from '../services/carapisClient';
 import { submitBuyerInquiry } from '../services/firestoreService';
+import { useModalEscapeAndLock } from './ui/DesignSystem';
 import type {
   CarapisListingsResponse,
   CarapisPublicListing,
@@ -186,6 +187,11 @@ export function CarapisDealerStock({
     carTitle: string;
     emailDispatched: boolean;
   } | null>(null);
+
+  useModalEscapeAndLock(Boolean(detailCar), () => setDetailCar(null));
+  useModalEscapeAndLock(Boolean(inquiryCar), () => {
+    if (!inqSubmitting) setInquiryCar(null);
+  });
 
   const effectiveUsdRates = liveFxRates || settings.exchangeRates;
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
@@ -1246,11 +1252,13 @@ export function CarapisDealerStock({
       =================================================================== */}
       {detailCar && detailPricing && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B1B33]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setDetailCar(null)}
         >
           <div
-            className="bg-white rounded-2xl border border-[#E5E7EB] max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            className="auzio-modal-in relative bg-white rounded-2xl border border-slate-200 max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -1546,11 +1554,15 @@ export function CarapisDealerStock({
       =================================================================== */}
       {inquiryCar && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setInquiryCar(null)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (!inqSubmitting) setInquiryCar(null);
+          }}
         >
           <div
-            className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full shadow-2xl overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            className="auzio-modal-in relative bg-white rounded-2xl border border-slate-200 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-slate-950 text-white px-5 py-4 flex items-center justify-between gap-3">

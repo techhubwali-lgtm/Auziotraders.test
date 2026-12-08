@@ -36,6 +36,7 @@ import {
   testAisStreamConnection,
 } from '../../services/vesselTrackingService';
 import { formatDateTime } from '../../utils/formatters';
+import { CenteredModal } from '../ui/DesignSystem';
 import type {
   AisServiceStatusResponse,
   AisTestConnectionResponse,
@@ -1370,104 +1371,95 @@ export function ApiIntegrationsPanel({
             </div>
           </div>
 
-          {manualVessel && (
-            <div className="fixed inset-0 z-50 bg-[#0B1B33]/60 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="bg-white border border-[#E5E7EB] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
-                  <div>
-                    <h3 className="text-[16px] font-semibold text-[#111827]">
-                      Manual Position Update — {manualVessel.name}
-                    </h3>
-                    <p className="text-[12px] text-[#6B7280]">
-                      Use when deep-ocean AIS coverage is temporarily unavailable.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setManualVessel(null)}
-                    className="text-[#6B7280] hover:text-[#111827] text-lg cursor-pointer"
-                  >
-                    &times;
-                  </button>
-                </div>
-
-                <form onSubmit={handleSaveManualUpdate} className="space-y-3 text-[12px]">
-                  <div>
-                    <label className="font-semibold text-[#111827] block mb-1">Current Status *</label>
-                    <input
-                      type="text"
-                      required
-                      value={manualStatus}
-                      onChange={(e) => setManualStatus(e.target.value)}
-                      placeholder="e.g. Departed Singapore Transshipment Hub"
-                      className="auzio-input w-full"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-semibold text-[#111827] block mb-1">Carrier Location Note</label>
-                    <textarea
-                      rows={3}
-                      value={manualNote}
-                      onChange={(e) => setManualNote(e.target.value)}
-                      placeholder="Carrier confirmed vessel schedule for Southampton berth."
-                      className="auzio-input w-full"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="font-semibold text-[#111827] block mb-1">Manual ETA</label>
-                      <input
-                        type="date"
-                        value={manualEta}
-                        onChange={(e) => setManualEta(e.target.value)}
-                        className="auzio-input w-full"
-                      />
-                    </div>
-                    <div>
-                      <label className="font-semibold text-[#111827] block mb-1">Lat (Opt)</label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        min={-90}
-                        max={90}
-                        value={manualLat}
-                        onChange={(e) => setManualLat(e.target.value)}
-                        className="auzio-input w-full tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="font-semibold text-[#111827] block mb-1">Lon (Opt)</label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        min={-180}
-                        max={180}
-                        value={manualLon}
-                        onChange={(e) => setManualLon(e.target.value)}
-                        className="auzio-input w-full tabular-nums"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setManualVessel(null)}
-                      className="auzio-btn-secondary"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingManual}
-                      className="auzio-btn-primary"
-                    >
-                      {savingManual ? 'Saving...' : 'Save Manual Update'}
-                    </button>
-                  </div>
-                </form>
+          <CenteredModal
+            open={Boolean(manualVessel)}
+            onClose={() => setManualVessel(null)}
+            widthClass="max-w-lg"
+            title={manualVessel ? `Manual Position Update — ${manualVessel.name}` : 'Manual Position Update'}
+            subtitle="Use when deep-ocean AIS coverage is temporarily unavailable."
+            footer={
+              <>
+                <button
+                  type="button"
+                  onClick={() => setManualVessel(null)}
+                  className="auzio-btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="manual-vessel-position-form"
+                  disabled={savingManual}
+                  className="auzio-btn-primary"
+                >
+                  {savingManual ? 'Saving...' : 'Save Manual Update'}
+                </button>
+              </>
+            }
+          >
+            <form
+              id="manual-vessel-position-form"
+              onSubmit={handleSaveManualUpdate}
+              className="space-y-3 text-[12px]"
+            >
+              <div>
+                <label className="font-semibold text-[#111827] block mb-1">Current Status *</label>
+                <input
+                  type="text"
+                  required
+                  value={manualStatus}
+                  onChange={(e) => setManualStatus(e.target.value)}
+                  placeholder="e.g. Departed Singapore Transshipment Hub"
+                  className="auzio-input w-full"
+                />
               </div>
-            </div>
-          )}
+              <div>
+                <label className="font-semibold text-[#111827] block mb-1">Carrier Location Note</label>
+                <textarea
+                  rows={3}
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                  placeholder="Carrier confirmed vessel schedule for Southampton berth."
+                  className="auzio-input w-full"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="font-semibold text-[#111827] block mb-1">Manual ETA</label>
+                  <input
+                    type="date"
+                    value={manualEta}
+                    onChange={(e) => setManualEta(e.target.value)}
+                    className="auzio-input w-full"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#111827] block mb-1">Lat (Opt)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min={-90}
+                    max={90}
+                    value={manualLat}
+                    onChange={(e) => setManualLat(e.target.value)}
+                    className="auzio-input w-full tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#111827] block mb-1">Lon (Opt)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min={-180}
+                    max={180}
+                    value={manualLon}
+                    onChange={(e) => setManualLon(e.target.value)}
+                    className="auzio-input w-full tabular-nums"
+                  />
+                </div>
+              </div>
+            </form>
+          </CenteredModal>
         </div>
       )}
 
