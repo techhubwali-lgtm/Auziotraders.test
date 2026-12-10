@@ -43,6 +43,7 @@ import {
   MANUAL_ORDER_STAGE_OPTIONS,
   ManualOrdersGridModal,
 } from './ManualOrdersGridModal';
+import { EditFinancialValueModal } from './EditFinancialValueModal';
 import { OrderDetailDrawer } from './OrderDetailDrawer';
 import {
   downloadCsvFile,
@@ -191,6 +192,13 @@ export function OrdersManagerPanel({
   onToast,
 }: OrdersManagerPanelProps) {
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
+  const canEditFinancials =
+    isSuperAdmin ||
+    canAdvanceMilestone ||
+    ['sales', 'team_lead', 'sales_manager', 'manager', 'operations', 'admin', 'owner'].includes(
+      currentRole
+    );
+  const [financialEditOrder, setFinancialEditOrder] = useState<ExportOrder | null>(null);
   const jpyRate = rates.JPY && rates.JPY > 0 ? rates.JPY : 152;
 
   // Filters
@@ -320,8 +328,12 @@ export function OrdersManagerPanel({
     });
   }, [scopedOrders, jpyRate]);
 
-  const getOrderPaidUsd = (ord: ExportOrder) =>
-    Math.max(paidByOrderId[ord.id] ?? 0, Number(ord.paidUsd) || 0);
+  const getOrderPaidUsd = (ord: ExportOrder) => {
+    if (ord.financialEditedAt && typeof ord.paidUsd === 'number' && Number.isFinite(ord.paidUsd)) {
+      return Math.max(0, ord.paidUsd);
+    }
+    return Math.max(paidByOrderId[ord.id] ?? 0, Number(ord.paidUsd) || 0);
+  };
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1046,7 +1058,9 @@ export function OrdersManagerPanel({
                   <th className="px-4 py-3 text-right">Financial Summary</th>
                   <th className="px-4 py-3 text-center">Documents</th>
                   <th className="px-4 py-3">Stage</th>
-                  {isSuperAdmin && <th className="px-3 py-3 text-right">Actions</th>}
+                  {(canEditFinancials || isSuperAdmin) && (
+                    <th className="px-3 py-3 text-right">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0] text-[13px]">
@@ -1131,20 +1145,39 @@ export function OrdersManagerPanel({
                         </div>
                       </td>
 
-                      {/* Financial Summary (Total vs Paid vs Balance Due) */}
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums">
-                        <div className="font-bold text-[#0F172A]">
-                          {formatUsdInCurrency(totalUsd, currency, rates)}
-                        </div>
-                        <div className="text-[11px] text-[#16A34A]">
-                          Paid: {formatUsdInCurrency(paidUsd, currency, rates)}
-                        </div>
+                      {/* Financial Summary (Click-to-Edit Total vs Paid vs Balance Due) */}
+                      <td
+                        className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums"
+                        onClick={(e) => {
+                          if (!canEditFinancials) return;
+                          e.stopPropagation();
+                          setFinancialEditOrder(ord);
+                        }}
+                      >
                         <div
-                          className={`text-[11px] font-semibold ${
-                            balanceUsd > 0 ? 'text-[#D97706]' : 'text-[#16A34A]'
-                          }`}
+                          title={canEditFinancials ? 'Click to edit financial values' : undefined}
+                          className={
+                            canEditFinancials
+                              ? 'group inline-block rounded-lg px-2 py-1 -mx-2 -my-1 hover:bg-[#F1F5F9] transition-colors cursor-pointer'
+                              : ''
+                          }
                         >
-                          Bal: {formatUsdInCurrency(balanceUsd, currency, rates)}
+                          <div className="font-bold text-[#0F172A] inline-flex items-center justify-end gap-1">
+                            <span>{formatUsdInCurrency(totalUsd, currency, rates)}</span>
+                            {canEditFinancials && (
+                              <Pencil className="h-3 w-3 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#16A34A]">
+                            Paid: {formatUsdInCurrency(paidUsd, currency, rates)}
+                          </div>
+                          <div
+                            className={`text-[11px] font-semibold ${
+                              balanceUsd > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
+                            }`}
+                          >
+                            Bal: {formatUsdInCurrency(balanceUsd, currency, rates)}
+                          </div>
                         </div>
                       </td>
 
@@ -1201,8 +1234,8 @@ export function OrdersManagerPanel({
                         </StatusBadge>
                       </td>
 
-                      {/* Super Admin Edit & Delete Order Buttons */}
-                      {isSuperAdmin && (
+                      {/* Edit Order (All Staff) & Delete Order (Super Admin Only) */}
+                      {(canEditFinancials || isSuperAdmin) && (
                         <td
                           className="px-3 py-3.5 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
@@ -1217,15 +1250,17 @@ export function OrdersManagerPanel({
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(ord)}
-                              title={`Delete order ${ord.orderNumber}`}
-                              aria-label={`Delete order ${ord.orderNumber}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {isSuperAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(ord)}
+                                title={`Delete order ${ord.orderNumber} (Super Admin only)`}
+                                aria-label={`Delete order ${ord.orderNumber}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       )}
@@ -1256,11 +1291,24 @@ export function OrdersManagerPanel({
         rates={rates}
         currentUser={currentUser}
         currentRole={currentRole}
-        canEdit={canAdvanceMilestone}
+        canEdit={canAdvanceMilestone || canEditFinancials}
         isSuperAdmin={isSuperAdmin}
         onClose={() => setSelectedOrderId(null)}
         onRequestDelete={(ord) => setDeleteTarget(ord)}
         onToast={onToast}
+      />
+
+      {/* Click-to-Edit Financial Value Modal */}
+      <EditFinancialValueModal
+        open={Boolean(financialEditOrder)}
+        onClose={() => setFinancialEditOrder(null)}
+        mode="order"
+        initialOrder={financialEditOrder}
+        fxRates={rates}
+        actorRole={currentRole}
+        actorUid={currentUser?.uid || ''}
+        actorName={currentUser?.displayName || currentUser?.email || 'Staff'}
+        onSaved={(msg) => onToast(msg)}
       />
 
       {/* Import Historical Orders CSV Slide Drawer */}

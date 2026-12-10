@@ -33,6 +33,7 @@ import {
 } from './data/worldCountriesPorts';
 import { auth, googleProvider } from './lib/firebase';
 import {
+  syncUserRoleChangeToHr,
   toggleSavedVehicleForCustomer,
   updateExtendedCustomerProfile,
 } from './services/enterpriseService';
@@ -1989,10 +1990,22 @@ export default function App() {
               }}
               onUpdateUserRole={async (uid, updates) => {
                 await adminUpdateUser(uid, updates);
+                const targetUser = users.find((u) => u.uid === uid);
+                if (targetUser) {
+                  await syncUserRoleChangeToHr({
+                    user: targetUser,
+                    updates,
+                    existingEmployees: cloudHrEmployees,
+                    actorRole: effectiveRole,
+                    actorName: activeProfile?.displayName || activeProfile?.email || 'Admin',
+                  });
+                }
                 notify(
                   updates.accountStatus === 'suspended'
-                    ? 'Employee account immediately suspended'
-                    : `Updated access profile (${updates.role.toUpperCase()})`
+                    ? 'Employee account immediately suspended & synced with HR'
+                    : isStaffRole(updates.role)
+                      ? `Updated access profile (${updates.role.toUpperCase()}) & synced with HR`
+                      : `Updated access profile (${updates.role.toUpperCase()})`
                 );
               }}
               onCreateStaffInvitation={async (input) => {

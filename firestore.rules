@@ -191,9 +191,13 @@ service cloud.firestore {
         (isOwnerOfRecord(uid) &&
           request.resource.data.get('role', resource.data.get('role', 'customer')) == resource.data.get('role', 'customer') &&
           request.resource.data.get('accountStatus', 'active') == resource.data.get('accountStatus', 'active')) ||
+        (hasManagerRole() &&
+          resource.data.get('role', 'customer') in ['customer', 'dealer'] &&
+          request.resource.data.get('role', 'customer') in ['customer', 'dealer']) ||
         (hasSalesRole() &&
           resource.data.get('role', 'customer') in ['customer', 'dealer'] &&
-          resource.data.get('assignedRepUid', '') == request.auth.uid &&
+          (resource.data.get('assignedRepUid', '') == request.auth.uid ||
+            (hasActiveRole(['team_lead']) && resource.data.get('teamLeadUid', '') == request.auth.uid)) &&
           request.resource.data.get('role', 'customer') in ['customer', 'dealer'] &&
           request.resource.data.get('assignedRepUid', '') == resource.data.get('assignedRepUid', '') &&
           request.resource.data.get('accountStatus', 'active') == resource.data.get('accountStatus', 'active'));
@@ -289,7 +293,8 @@ service cloud.firestore {
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
           'accounts', 'operations'
         ]) ||
-        (resource.data.assignedRepUid == request.auth.uid && hasActiveRole(['team_lead', 'sales']));
+        (resource.data.assignedRepUid == request.auth.uid && hasActiveRole(['team_lead', 'sales'])) ||
+        (resource.data.get('teamLeadUid', '') == request.auth.uid && hasActiveRole(['team_lead']));
       allow delete: if isValidId(orderId) && hasOwnerRole();
     }
 

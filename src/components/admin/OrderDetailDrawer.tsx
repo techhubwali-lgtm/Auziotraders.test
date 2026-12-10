@@ -10,6 +10,7 @@ import {
   Lock,
   MessageSquare,
   Package,
+  Pencil,
   Send,
   Ship,
   Trash2,
@@ -27,6 +28,7 @@ import {
 } from '../../services/enterpriseService';
 import { formatDate, formatDateTime, formatUsdInCurrency } from '../../utils/formatters';
 import { SlideDrawer, StatusBadge } from '../ui/DesignSystem';
+import { EditFinancialValueModal } from './EditFinancialValueModal';
 import type {
   ContainerShipment,
   CurrencyCode,
@@ -91,6 +93,7 @@ export function OrderDetailDrawer({
   onToast,
 }: OrderDetailDrawerProps) {
   const [tab, setTab] = useState<OrderDrawerTab>('stage');
+  const [financialEditField, setFinancialEditField] = useState<'cnf' | 'paid' | null>(null);
 
   // Stage progression state
   const [drawerMilestone, setDrawerMilestone] = useState<TradeOrderMilestone>('vehicle_purchased');
@@ -403,38 +406,85 @@ export function OrderDetailDrawer({
       }
     >
       <div className="space-y-5">
-        {/* Financial Summary Strip */}
-        <div className="grid grid-cols-3 gap-3">
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-            <div className="text-[11px] font-medium text-[#64748B]">Order Total</div>
-            <div className="mt-1 text-[16px] font-bold text-[#0F172A] tabular-nums">
-              {formatUsdInCurrency(order.totalCifUsd, currency, rates)}
-            </div>
-            <div className="text-[11px] text-[#64748B] tabular-nums">
-              ¥{totalJpy.toLocaleString()}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-            <div className="text-[11px] font-medium text-[#64748B]">Verified Paid</div>
-            <div className="mt-1 text-[16px] font-bold text-[#16A34A] tabular-nums">
-              {formatUsdInCurrency(paidUsd, currency, rates)}
-            </div>
-            <div className="text-[11px] text-[#64748B] tabular-nums">
-              {order.totalCifUsd > 0 ? Math.min(100, Math.round((paidUsd / order.totalCifUsd) * 100)) : 0}% settled
-            </div>
-          </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-            <div className="text-[11px] font-medium text-[#64748B]">Balance Due</div>
-            <div
-              className={`mt-1 text-[16px] font-bold tabular-nums ${
-                balanceUsd > 0 ? 'text-[#D97706]' : 'text-[#16A34A]'
+        {/* Financial Summary Strip (Click-to-Edit) */}
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-3 gap-3">
+            <button
+              type="button"
+              disabled={!canEdit && !isSuperAdmin}
+              onClick={() => setFinancialEditField('cnf')}
+              title={canEdit || isSuperAdmin ? 'Click to edit Order Total / C&F Price' : undefined}
+              className={`group rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-left transition-all ${
+                canEdit || isSuperAdmin
+                  ? 'hover:border-[#0B1426] hover:bg-white hover:shadow-xs cursor-pointer'
+                  : 'cursor-default'
               }`}
             >
-              {formatUsdInCurrency(balanceUsd, currency, rates)}
+              <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-[#64748B]">
+                <span>Order Total</span>
+                {(canEdit || isSuperAdmin) && (
+                  <Pencil className="h-3 w-3 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                )}
+              </div>
+              <div className="mt-1 text-[16px] font-bold text-[#0F172A] tabular-nums">
+                {formatUsdInCurrency(order.totalCifUsd, currency, rates)}
+              </div>
+              <div className="text-[11px] text-[#64748B] tabular-nums">
+                ¥{totalJpy.toLocaleString()}
+              </div>
+            </button>
+            <button
+              type="button"
+              disabled={!canEdit && !isSuperAdmin}
+              onClick={() => setFinancialEditField('paid')}
+              title={canEdit || isSuperAdmin ? 'Click to edit Verified Paid amount' : undefined}
+              className={`group rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-left transition-all ${
+                canEdit || isSuperAdmin
+                  ? 'hover:border-[#16A34A] hover:bg-[#F0FDF4]/60 hover:shadow-xs cursor-pointer'
+                  : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-[#64748B]">
+                <span>Verified Paid</span>
+                {(canEdit || isSuperAdmin) && (
+                  <Pencil className="h-3 w-3 text-[#94A3B8] group-hover:text-[#15803D] transition-colors" />
+                )}
+              </div>
+              <div className="mt-1 text-[16px] font-bold text-[#16A34A] tabular-nums">
+                {formatUsdInCurrency(paidUsd, currency, rates)}
+              </div>
+              <div className="text-[11px] text-[#64748B] tabular-nums">
+                {order.totalCifUsd > 0 ? Math.min(100, Math.round((paidUsd / order.totalCifUsd) * 100)) : 0}% settled
+              </div>
+            </button>
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="text-[11px] font-medium text-[#64748B]">Balance Due</div>
+              <div
+                className={`mt-1 text-[16px] font-bold tabular-nums ${
+                  balanceUsd > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
+                }`}
+              >
+                {formatUsdInCurrency(balanceUsd, currency, rates)}
+              </div>
+              <div className="text-[11px] text-[#64748B]">
+                {balanceUsd === 0 ? 'Cleared' : 'Pending settlement'}
+              </div>
             </div>
-            <div className="text-[11px] text-[#64748B]">
-              {balanceUsd === 0 ? 'Cleared' : 'Pending settlement'}
-            </div>
+          </div>
+          {/* Payment Progress Bar (Green when 100% paid, Red while balance remains) */}
+          <div className="h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                balanceUsd <= 0 && order.totalCifUsd > 0 ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+              }`}
+              style={{
+                width: `${
+                  order.totalCifUsd > 0
+                    ? Math.min(100, Math.round((paidUsd / order.totalCifUsd) * 100))
+                    : 0
+                }%`,
+              }}
+            />
           </div>
         </div>
 
@@ -1040,6 +1090,20 @@ export function OrderDetailDrawer({
           </div>
         )}
       </div>
+
+      {/* Click-to-Edit Financial Value Modal */}
+      <EditFinancialValueModal
+        open={Boolean(financialEditField)}
+        onClose={() => setFinancialEditField(null)}
+        mode="order"
+        initialOrder={order}
+        initialFocusField={financialEditField || 'cnf'}
+        fxRates={rates}
+        actorRole={currentRole}
+        actorUid={currentUser?.uid || ''}
+        actorName={actorName}
+        onSaved={(msg) => onToast(msg)}
+      />
     </SlideDrawer>
   );
 }

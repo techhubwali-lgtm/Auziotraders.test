@@ -52,6 +52,7 @@ import type {
 import { isValidEmail } from '../../utils/formatters';
 import { downloadRepOrderInvoicePdf } from '../../utils/repOrderInvoicePdf';
 import { CenteredModal, EmptyState, FieldError } from '../ui/DesignSystem';
+import { EditFinancialValueModal } from './EditFinancialValueModal';
 
 export type CustomerPageTab = 'cars' | 'payments' | 'logistics' | 'details';
 
@@ -185,6 +186,17 @@ export function SalesRepCustomerDetailPage({
     auctionAndLot: '',
   });
   const [savingCarEdit, setSavingCarEdit] = useState(false);
+  const [financialModal, setFinancialModal] = useState<{
+    open: boolean;
+    mode: 'order' | 'customer';
+    order: ExportOrder | null;
+    focusField: 'cnf' | 'paid';
+  }>({
+    open: false,
+    mode: 'customer',
+    order: null,
+    focusField: 'cnf',
+  });
 
   // Inline logistics editing per orderId
   const [logisticsDrafts, setLogisticsDrafts] = useState<Record<string, LogisticsDraft>>({});
@@ -411,12 +423,15 @@ export function SalesRepCustomerDetailPage({
     });
   }, [customerOrders]);
 
-  // Customer-level financial summary in preferred currency
+  // Customer-level financial summary in preferred currency (supports exact decimals & custom override)
   const summary = useMemo(() => {
-    const curr = preferredCurrency;
+    const hasCustomOverride =
+      customer.customTotalValueNative != null || customer.customTotalPaidNative != null;
+    const curr = hasCustomOverride
+      ? normalizeRepCurrency(customer.customFinancialCurrency || preferredCurrency)
+      : preferredCurrency;
     let totalCnf = 0;
     let totalPaid = 0;
-    let totalBalance = 0;
     let activeCount = 0;
     let shippedCount = 0;
     let deliveredCount = 0;
@@ -424,22 +439,33 @@ export function SalesRepCustomerDetailPage({
     for (const item of customerOrders) {
       totalCnf += convertRepMoney(item.pricing.cnf, item.pricing.currency, curr, fxRates);
       totalPaid += convertRepMoney(item.pricing.paid, item.pricing.currency, curr, fxRates);
-      totalBalance += convertRepMoney(item.pricing.balance, item.pricing.currency, curr, fxRates);
       if (item.status !== 'delivered') activeCount += 1;
       if (item.status === 'shipped') shippedCount += 1;
       if (item.status === 'delivered') deliveredCount += 1;
     }
 
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const finalCnf =
+      customer.customTotalValueNative != null
+        ? Math.max(0, round2(Number(customer.customTotalValueNative) || 0))
+        : round2(totalCnf);
+    const finalPaid =
+      customer.customTotalPaidNative != null
+        ? Math.max(0, round2(Number(customer.customTotalPaidNative) || 0))
+        : round2(totalPaid);
+    const finalBalance = Math.max(0, round2(finalCnf - finalPaid));
+
     return {
       currency: curr,
-      totalCnf: Math.round(totalCnf),
-      totalPaid: Math.round(totalPaid),
-      totalBalance: Math.round(totalBalance),
+      totalCnf: finalCnf,
+      totalPaid: finalPaid,
+      totalBalance: finalBalance,
+      isCustomOverride: hasCustomOverride,
       activeCount,
       shippedCount,
       deliveredCount,
     };
-  }, [customerOrders, preferredCurrency, fxRates]);
+  }, [customer, customerOrders, preferredCurrency, fxRates]);
 
   // Unified chronological payment ledger across all cars
   const allPaymentsLedger = useMemo(() => {
@@ -949,21 +975,61 @@ export function SalesRepCustomerDetailPage({
           </p>
         </div>
 
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0]">
-          <div className="flex items-center justify-between">
-            <span className="text-[12.5px] font-semibold text-[#475569]">Total Value</span>
-            <FileText className="w-4 h-4 text-[#475569]" />
+        <button
+          type="button"
+          onClick={() =>
+            setFinancialModal({
+              open: true,
+              mode: 'customer',
+              order: customerOrders.length === 1 ? customerOrders[0].order : null,
+              focusField: 'cnf',
+            })
+          }
+          title="Click to edit Total Value & currency"
+          className="group bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0] hover:border-[#0B1426] hover:bg-[#F8FAFC] hover:shadow-sm transition-all text-left cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-[#475569] group-hover:text-[#0B1426]">
+              Total Value
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] group-hover:text-[#0B1426] px-1.5 py-0.5 rounded bg-[#F1F5F9] group-hover:bg-[#E2E8F0] transition-colors">
+              <Pencil className="w-3 h-3" />
+              <span>Edit</span>
+            </span>
           </div>
           <div className="text-[26px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
             {formatRepMoney(summary.totalCnf, summary.currency)}
           </div>
-          <p className="text-[12px] text-[#64748B] mt-2">All cars in {summary.currency}</p>
-        </div>
+          <p className="text-[12px] text-[#64748B] mt-2 flex items-center justify-between gap-1">
+            <span>
+              {summary.isCustomOverride
+                ? `Custom total in ${summary.currency}`
+                : `All cars in ${summary.currency}`}
+            </span>
+          </p>
+        </button>
 
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0]">
-          <div className="flex items-center justify-between">
-            <span className="text-[12.5px] font-semibold text-[#475569]">Total Paid</span>
-            <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
+        <button
+          type="button"
+          onClick={() =>
+            setFinancialModal({
+              open: true,
+              mode: 'customer',
+              order: customerOrders.length === 1 ? customerOrders[0].order : null,
+              focusField: 'paid',
+            })
+          }
+          title="Click to edit Total Paid figure"
+          className="group bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0] hover:border-[#16A34A] hover:bg-[#F0FDF4]/50 hover:shadow-sm transition-all text-left cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-[#475569] group-hover:text-[#15803D]">
+              Total Paid
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] group-hover:text-[#15803D] px-1.5 py-0.5 rounded bg-[#F1F5F9] group-hover:bg-[#DCFCE7] transition-colors">
+              <Pencil className="w-3 h-3" />
+              <span>Edit</span>
+            </span>
           </div>
           <div className="text-[26px] font-bold text-[#16A34A] mt-2 leading-none tabular-nums">
             {formatRepMoney(summary.totalPaid, summary.currency)}
@@ -972,7 +1038,7 @@ export function SalesRepCustomerDetailPage({
             {allPaymentsLedger.length}{' '}
             {allPaymentsLedger.length === 1 ? 'payment logged' : 'payments logged'}
           </p>
-        </div>
+        </button>
 
         <div className="bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0]">
           <div className="flex items-center justify-between">
@@ -1248,24 +1314,58 @@ export function SalesRepCustomerDetailPage({
                         <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-2">
                           <div className="flex items-center justify-between text-[12.5px]">
                             <span className="font-semibold text-[#334155]">Payment Progress</span>
-                            <span className="font-bold text-[#0F172A] tabular-nums">{pct}%</span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                fullyPaid ? 'text-[#16A34A]' : 'text-[#C8102E]'
+                              }`}
+                            >
+                              {pct}%
+                            </span>
                           </div>
                           <div className="h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
                             <div
-                              className={`h-full rounded-full ${fullyPaid ? 'bg-[#16A34A]' : 'bg-[#0B1426]'}`}
+                              className={`h-full rounded-full transition-all ${
+                                fullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+                              }`}
                               style={{ width: `${pct}%` }}
                             />
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] pt-0.5 tabular-nums">
-                            <span className="text-[#475569]">
-                              C&amp;F:{' '}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFinancialModal({
+                                  open: true,
+                                  mode: 'order',
+                                  order,
+                                  focusField: 'cnf',
+                                })
+                              }
+                              title="Click to edit C&F price"
+                              className="group inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-white hover:ring-1 hover:ring-[#CBD5E1] text-[#475569] transition-all cursor-pointer"
+                            >
+                              <span>C&amp;F:</span>
                               <strong className="text-[#0F172A]">
                                 {formatRepMoney(pricing.cnf, pricing.currency)}
                               </strong>
-                            </span>
-                            <span className="text-[#16A34A] font-semibold">
-                              Paid: {formatRepMoney(pricing.paid, pricing.currency)}
-                            </span>
+                              <Pencil className="w-3 h-3 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFinancialModal({
+                                  open: true,
+                                  mode: 'order',
+                                  order,
+                                  focusField: 'paid',
+                                })
+                              }
+                              title="Click to edit Paid amount"
+                              className="group inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white hover:ring-1 hover:ring-[#BBF7D0] text-[#16A34A] font-semibold transition-all cursor-pointer"
+                            >
+                              <span>Paid: {formatRepMoney(pricing.paid, pricing.currency)}</span>
+                              <Pencil className="w-3 h-3 text-[#16A34A]/60 group-hover:text-[#15803D] transition-colors" />
+                            </button>
                             <span
                               className={`font-bold ${
                                 fullyPaid ? 'text-[#16A34A]' : 'text-[#C8102E]'
@@ -1398,10 +1498,40 @@ export function SalesRepCustomerDetailPage({
                           {order.chassisCode || order.vehicleStockCode || '—'}
                         </td>
                         <td className="px-4 py-3 text-right font-semibold text-[#0F172A] tabular-nums">
-                          {formatRepMoney(pricing.cnf, pricing.currency)}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFinancialModal({
+                                open: true,
+                                mode: 'order',
+                                order,
+                                focusField: 'cnf',
+                              })
+                            }
+                            title="Click to edit C&F Price"
+                            className="group inline-flex items-center justify-end gap-1 px-2 py-1 -mr-2 rounded hover:bg-[#F1F5F9] transition-colors cursor-pointer"
+                          >
+                            <span>{formatRepMoney(pricing.cnf, pricing.currency)}</span>
+                            <Pencil className="w-3 h-3 text-[#94A3B8] group-hover:text-[#0B1426]" />
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-right font-semibold text-[#16A34A] tabular-nums">
-                          {formatRepMoney(pricing.paid, pricing.currency)}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFinancialModal({
+                                open: true,
+                                mode: 'order',
+                                order,
+                                focusField: 'paid',
+                              })
+                            }
+                            title="Click to edit Paid amount"
+                            className="group inline-flex items-center justify-end gap-1 px-2 py-1 -mr-2 rounded hover:bg-[#F0FDF4] transition-colors cursor-pointer"
+                          >
+                            <span>{formatRepMoney(pricing.paid, pricing.currency)}</span>
+                            <Pencil className="w-3 h-3 text-[#16A34A]/60 group-hover:text-[#15803D]" />
+                          </button>
                         </td>
                         <td
                           className={`px-4 py-3 text-right font-bold tabular-nums ${
@@ -2802,6 +2932,22 @@ export function SalesRepCustomerDetailPage({
           </div>
         </form>
       </CenteredModal>
+
+      {/* Click-to-Edit Financial Value Modal */}
+      <EditFinancialValueModal
+        open={financialModal.open}
+        onClose={() => setFinancialModal((prev) => ({ ...prev, open: false }))}
+        mode={financialModal.mode}
+        initialOrder={financialModal.order}
+        customer={customer}
+        customerOrders={customerOrders.map((c) => c.order)}
+        initialFocusField={financialModal.focusField}
+        fxRates={fxRates}
+        actorRole={role}
+        actorUid={repUid}
+        actorName={repName}
+        onSaved={(msg) => onNotify(msg)}
+      />
     </div>
   );
 }

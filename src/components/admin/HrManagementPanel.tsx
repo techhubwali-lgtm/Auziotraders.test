@@ -7,6 +7,7 @@ import {
   Edit3,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -18,16 +19,21 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { canViewHrSalaries, isSuperAdminRole } from '../../data/permissions';
+import { canViewHrSalaries, isStaffRole, isSuperAdminRole } from '../../data/permissions';
 import { saveHrLeaveRequest } from '../../services/firestoreService';
 import {
   createEmployeeWithRealLogin,
   deactivateEmployeeAndReassign,
+  findMatchingHrEmployeeForUser,
   generateNextEmployeeCode,
+  isStaffUserAccount,
+  normalizeStrictHrDepartment,
   permanentlyDeleteEmployeeAndRevokeAccess,
   recordDailyAttendanceCheckIn,
   recordDailyAttendanceCheckOut,
+  resolveJobTitleForStaffRole,
   runMonthlyPayrollAndPostExpense,
+  syncStaffFromUsersToHr,
   updateEmployeeAndSyncRole,
   updateLeaveRequestStage,
 } from '../../services/enterpriseService';
@@ -91,12 +97,23 @@ interface StrictRoleOption {
 
 const STRICT_ROLE_OPTIONS: StrictRoleOption[] = [
   { label: 'Sales Executive', role: 'sales', defaultDepartment: 'Sales', defaultCommissionPkr: 15000 },
+  { label: 'Sales Team Lead', role: 'team_lead', defaultDepartment: 'Sales', defaultCommissionPkr: 20000 },
   { label: 'Senior Sales Manager', role: 'sales_manager', defaultDepartment: 'Sales', defaultCommissionPkr: 20000 },
-  { label: 'Logistics Coordinator', role: 'operations', defaultDepartment: 'Operations & Logistics', defaultCommissionPkr: 0 },
+  { label: 'Operations & Logistics', role: 'operations', defaultDepartment: 'Operations & Logistics', defaultCommissionPkr: 0 },
   { label: 'Accountant', role: 'accounts', defaultDepartment: 'Finance', defaultCommissionPkr: 0 },
-  { label: 'HR Manager', role: 'hr', defaultDepartment: 'HR', defaultCommissionPkr: 0 },
+  { label: 'Human Resources', role: 'hr', defaultDepartment: 'HR', defaultCommissionPkr: 0 },
+  { label: 'Management', role: 'management', defaultDepartment: 'Management', defaultCommissionPkr: 0 },
   { label: 'Super Admin', role: 'admin', defaultDepartment: 'Management', defaultCommissionPkr: 0 },
 ];
+
+const COMMISSION_TIER_OPTIONS = [
+  'Standard',
+  'Silver',
+  'Gold',
+  'Platinum',
+  'Team Lead Override',
+  'Fixed Salary Only',
+] as const;
 
 const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -118,21 +135,23 @@ function resolveStrictRoleOption(role?: PersistedUserRole, jobTitle?: string): S
   switch (role) {
     case 'sales':
       return STRICT_ROLE_OPTIONS[0];
-    case 'sales_manager':
     case 'team_lead':
       return STRICT_ROLE_OPTIONS[1];
-    case 'operations':
+    case 'sales_manager':
       return STRICT_ROLE_OPTIONS[2];
-    case 'accounts':
+    case 'operations':
       return STRICT_ROLE_OPTIONS[3];
-    case 'hr':
+    case 'accounts':
       return STRICT_ROLE_OPTIONS[4];
+    case 'hr':
+      return STRICT_ROLE_OPTIONS[5];
+    case 'management':
+    case 'manager':
+      return STRICT_ROLE_OPTIONS[6];
     case 'admin':
     case 'owner':
     case 'sub_admin':
-    case 'management':
-    case 'manager':
-      return STRICT_ROLE_OPTIONS[5];
+      return STRICT_ROLE_OPTIONS[7];
     default:
       return STRICT_ROLE_OPTIONS[0];
   }
@@ -141,10 +160,11 @@ function resolveStrictRoleOption(role?: PersistedUserRole, jobTitle?: string): S
 function getEmployeeDisplayRole(emp: HrEmployee): string {
   const matched = STRICT_ROLE_OPTIONS.find(
     (o) =>
-      o.label.toLowerCase() === (emp.jobTitle || '').trim().toLowerCase() ||
-      (emp.role && o.role === emp.role)
+      (emp.role && o.role === emp.role) ||
+      o.label.toLowerCase() === (emp.jobTitle || '').trim().toLowerCase()
   );
   if (matched) return matched.label;
+  if (emp.role) return resolveJobTitleForStaffRole(emp.role);
   return emp.jobTitle || 'Sales Executive';
 }
 
@@ -196,11 +216,14 @@ export function HrManagementPanel({
   const [selectedRoleLabel, setSelectedRoleLabel] = useState<string>('Sales Executive');
   const [teamLeadUid, setTeamLeadUid] = useState('');
   const [baseSalaryInput, setBaseSalaryInput] = useState<string>('120000');
+  const [commissionTier, setCommissionTier] = useState<string>('Standard');
   const [perVehicleCommissionInput, setPerVehicleCommissionInput] = useState<string>('15000');
+  const [empStatus, setEmpStatus] = useState<HrEmployee['status']>('active');
   const [bankName, setBankName] = useState('');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [empErrors, setEmpErrors] = useState<Record<string, string>>({});
   const [savingEmp, setSavingEmp] = useState(false);
+  const [syncingStaff, setSyncingStaff] = useState(false);
 
   // Deactivate + Reassignment Modal
   const [deactivateTarget, setDeactivateTarget] = useState<HrEmployee | null>(null);
@@ -235,11 +258,107 @@ export function HrManagementPanel({
     );
   };
 
-  // All non-deleted employees (includes active, on_leave, and deactivated/inactive so Status filter works cleanly)
-  const visibleRoster = useMemo(
-    () => employees.filter((e) => !deletedEmployeeIds.has(e.id)),
-    [employees, deletedEmployeeIds]
-  );
+  // Automatic Staff Sync: merge Firestore hrEmployees with all active staff accounts from Users & Roles (excluding customer/dealer)
+  const { visibleRoster, unsyncedUserIds } = useMemo(() => {
+    const unsynced = new Set<string>();
+    const usersByUid = new Map<string, UserProfile>();
+    const usersByEmail = new Map<string, UserProfile>();
+    for (const u of users) {
+      usersByUid.set(u.uid, u);
+      const lower = (u.email || '').trim().toLowerCase();
+      if (lower) usersByEmail.set(lower, u);
+    }
+
+    const merged: HrEmployee[] = [];
+    for (const emp of employees) {
+      if (deletedEmployeeIds.has(emp.id)) continue;
+      const lowerEmail = (emp.email || '').trim().toLowerCase();
+      const linkedUser =
+        (emp.authUid ? usersByUid.get(emp.authUid) : undefined) ||
+        usersByUid.get(emp.id) ||
+        (lowerEmail ? usersByEmail.get(lowerEmail) : undefined);
+
+      // If user was demoted to Buyer/Customer or Trade Dealer, exclude from HR staff directory
+      if (linkedUser && !isStaffRole(linkedUser.role)) continue;
+
+      if (linkedUser) {
+        const syncedRole = linkedUser.role;
+        const syncedStatus: HrEmployee['status'] =
+          linkedUser.accountStatus === 'suspended'
+            ? 'inactive'
+            : emp.status === 'on_leave'
+              ? 'on_leave'
+              : emp.status || 'active';
+        merged.push({
+          ...emp,
+          authUid: linkedUser.uid,
+          fullName: emp.fullName || linkedUser.displayName || linkedUser.email,
+          role: syncedRole,
+          department: normalizeStrictHrDepartment(emp.department || linkedUser.department, syncedRole),
+          jobTitle:
+            emp.role !== syncedRole
+              ? resolveJobTitleForStaffRole(syncedRole)
+              : emp.jobTitle || resolveJobTitleForStaffRole(syncedRole),
+          teamLeadUid: emp.teamLeadUid || linkedUser.teamLeadUid || '',
+          teamLeadName: emp.teamLeadName || linkedUser.reportingManagerName || '',
+          status: syncedStatus,
+        });
+      } else {
+        merged.push(emp);
+      }
+    }
+
+    // Automatically include all active staff users from Users & Roles who don't yet have an hrEmployees doc
+    const todayStr = new Date().toISOString().slice(0, 10);
+    for (const u of users) {
+      if (!isStaffUserAccount(u) || deletedEmployeeIds.has(u.uid)) continue;
+      const existing = findMatchingHrEmployeeForUser(u, merged);
+      if (existing) continue;
+
+      const strictDept = normalizeStrictHrDepartment(u.department, u.role);
+      const derivedTitle = resolveJobTitleForStaffRole(u.role);
+      const code =
+        (u.employeeCode || '').trim() && /^EMP-\d{3,}$/i.test((u.employeeCode || '').trim())
+          ? (u.employeeCode || '').trim().toUpperCase()
+          : generateNextEmployeeCode(merged);
+      const joined =
+        typeof u.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(u.createdAt)
+          ? u.createdAt.slice(0, 10)
+          : todayStr;
+
+      unsynced.add(u.uid);
+      merged.push({
+        id: u.uid,
+        authUid: u.uid,
+        employeeCode: code,
+        fullName: (u.displayName || u.email.split('@')[0] || 'Staff Member').trim(),
+        email: u.email.trim().toLowerCase(),
+        phone: (u.phone || '').trim(),
+        department: strictDept,
+        jobTitle: derivedTitle,
+        role: u.role,
+        teamLeadUid: u.teamLeadUid || '',
+        teamLeadName: u.reportingManagerName || '',
+        status: u.accountStatus === 'suspended' ? 'inactive' : 'active',
+        baseSalaryUsd: 0,
+        baseSalaryPkr: 0,
+        commissionRatePct: 0,
+        commissionTier: 'Standard',
+        perVehicleCommissionPkr: u.role === 'sales' ? 15000 : u.role === 'team_lead' ? 20000 : 0,
+        attendanceDaysThisMonth: 0,
+        leaveDaysRemaining: 24,
+        annualLeaveBalance: 14,
+        sickLeaveBalance: 6,
+        casualLeaveBalance: 4,
+        performanceRating: 0,
+        joinedDate: joined,
+        notes: '',
+        archived: u.accountStatus === 'suspended',
+      });
+    }
+
+    return { visibleRoster: merged, unsyncedUserIds: unsynced };
+  }, [employees, users, deletedEmployeeIds]);
 
   const activeOnlyEmployees = useMemo(
     () => visibleRoster.filter((e) => e.status !== 'inactive' && !e.archived),
@@ -412,6 +531,29 @@ export function HrManagementPanel({
     [visibleRoster, profileEmpId]
   );
 
+  const handleSyncStaffFromUsers = async () => {
+    setSyncingStaff(true);
+    try {
+      const res = await syncStaffFromUsersToHr({
+        users,
+        existingEmployees: employees,
+        actorRole: currentRole,
+        actorName: currentUser?.displayName || 'HR',
+      });
+      if (res.createdCount === 0 && res.updatedCount === 0) {
+        onToast('All staff members from Users & Roles are already synced in Human Resources.');
+      } else {
+        onToast(
+          `Synced staff from Users & Roles: ${res.createdCount} added, ${res.updatedCount} updated.`
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to sync staff from Users & Roles.');
+    } finally {
+      setSyncingStaff(false);
+    }
+  };
+
   const openAddEmployee = () => {
     setEditingEmp(null);
     setEmployeeCodeInput(nextAutoEmployeeCode);
@@ -425,7 +567,9 @@ export function HrManagementPanel({
     setSelectedRoleLabel('Sales Executive');
     setTeamLeadUid('');
     setBaseSalaryInput('120000');
+    setCommissionTier('Standard');
     setPerVehicleCommissionInput('15000');
+    setEmpStatus('active');
     setBankName('');
     setBankAccountNumber('');
     setEmpErrors({});
@@ -444,7 +588,7 @@ export function HrManagementPanel({
     setEmployeeCodeInput(emp.employeeCode || nextAutoEmployeeCode);
     setFullName(emp.fullName);
     setEmail(emp.email);
-    setPhone(emp.phone || '+92');
+    setPhone(emp.phone || '');
     setCnic(priv?.cnic || '');
     setHomeAddress(priv?.homeAddress || '');
     setJoinedDate(emp.joinedDate || new Date().toISOString().slice(0, 10));
@@ -452,9 +596,11 @@ export function HrManagementPanel({
     setSelectedRoleLabel(strictRole.label);
     setTeamLeadUid(emp.teamLeadUid || '');
     setBaseSalaryInput(String(Math.max(0, Math.round(salPkr))));
+    setCommissionTier(emp.commissionTier || 'Standard');
     setPerVehicleCommissionInput(
       String(Math.max(0, Math.round(emp.perVehicleCommissionPkr ?? 0)))
     );
+    setEmpStatus(emp.status || 'active');
     setBankName(priv?.bankName || '');
     setBankAccountNumber(priv?.iban || priv?.bankAccountNumber || '');
     setEmpErrors({});
@@ -476,6 +622,7 @@ export function HrManagementPanel({
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedCode = employeeCodeInput.trim().toUpperCase();
+    const trimmedPhone = phone.trim();
 
     if (trimmedName.length < 2) {
       errs.fullName = 'Full name is required (min 2 characters).';
@@ -488,8 +635,12 @@ export function HrManagementPanel({
     ) {
       errs.email = 'An employee with this email already exists.';
     }
-    if (!isValidIntlPhone(phone)) {
-      errs.phone = 'Enter phone with +country code (e.g. +92 300 1234567).';
+    if (!editingEmp) {
+      if (!isValidIntlPhone(trimmedPhone)) {
+        errs.phone = 'Enter phone with +country code (e.g. +92 300 1234567).';
+      }
+    } else if (trimmedPhone && trimmedPhone !== '+92' && !isValidIntlPhone(trimmedPhone)) {
+      errs.phone = 'Enter phone with +country code (e.g. +92 300 1234567) or leave blank.';
     }
     if (!STRICT_DEPARTMENTS.includes(department)) {
       errs.department = 'Select a valid department.';
@@ -502,18 +653,14 @@ export function HrManagementPanel({
       errs.employeeCode = 'Employee ID must follow sequential format (e.g. EMP-001).';
     }
 
-    const parsedSalary = Number(baseSalaryInput);
-    const parsedCommission = Number(perVehicleCommissionInput);
+    const parsedSalary = Number(baseSalaryInput || 0);
+    const parsedCommission = Number(perVehicleCommissionInput || 0);
 
     if (showSalaries) {
-      if (baseSalaryInput.trim() === '' || !Number.isFinite(parsedSalary) || parsedSalary <= 0) {
-        errs.baseSalaryPkr = 'Enter a valid numeric Base Salary (PKR) greater than 0.';
+      if (!Number.isFinite(parsedSalary) || parsedSalary < 0) {
+        errs.baseSalaryPkr = 'Enter a valid numeric Base Salary (PKR) (0 or higher).';
       }
-      if (
-        perVehicleCommissionInput.trim() === '' ||
-        !Number.isFinite(parsedCommission) ||
-        parsedCommission < 0
-      ) {
+      if (!Number.isFinite(parsedCommission) || parsedCommission < 0) {
         errs.perVehicleCommissionPkr =
           'Enter a valid numeric Per-Vehicle Commission (PKR) (0 or higher).';
       }
@@ -528,6 +675,7 @@ export function HrManagementPanel({
       0,
       Math.round(Number.isFinite(parsedCommission) ? parsedCommission : 0)
     );
+    const cleanPhone = trimmedPhone === '+92' ? '' : trimmedPhone;
 
     setSavingEmp(true);
     try {
@@ -537,10 +685,11 @@ export function HrManagementPanel({
           updates: {
             ...(isSuperAdmin ? { employeeCode: trimmedCode } : {}),
             fullName: trimmedName,
-            phone: phone.trim(),
+            phone: cleanPhone,
             department,
             jobTitle: roleOption.label,
             role: roleOption.role,
+            status: empStatus,
             teamLeadUid: lead?.uid || '',
             teamLeadName: lead?.displayName || '',
             joinedDate,
@@ -548,6 +697,7 @@ export function HrManagementPanel({
               ? {
                   baseSalaryPkr: safeSalaryPkr,
                   baseSalaryUsd: Math.round(safeSalaryPkr / fxPkrPerUsd),
+                  commissionTier,
                   perVehicleCommissionPkr: safeCommissionPkr,
                 }
               : {}),
@@ -565,24 +715,27 @@ export function HrManagementPanel({
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
         });
-        onToast(`Updated ${trimmedName} — role & permissions synced with Users & Roles`);
+        onToast(`Updated ${trimmedName} — HR details & role synced with Users & Roles`);
       } else {
         const res = await createEmployeeWithRealLogin({
           existingEmployees: visibleRoster,
+          existingUsers: users,
           employeeCode: nextAutoEmployeeCode,
           fullName: trimmedName,
           email: trimmedEmail,
-          phone: phone.trim(),
+          phone: cleanPhone,
           cnic,
           homeAddress,
           joinedDate,
           department,
           jobTitle: roleOption.label,
           role: roleOption.role,
+          status: empStatus,
           teamLeadUid: lead?.uid || '',
           teamLeadName: lead?.displayName || '',
           baseSalaryPkr: safeSalaryPkr,
           fxPkrPerUsd,
+          commissionTier,
           perVehicleCommissionPkr: safeCommissionPkr,
           bankName,
           bankAccountNumber,
@@ -591,7 +744,7 @@ export function HrManagementPanel({
           actorName: currentUser?.displayName || 'HR',
         });
         onToast(
-          `Created ${res.employeeCode} (${trimmedName}) with active login${
+          `Created ${res.employeeCode} (${trimmedName}) & synced with Users & Roles${
             res.resetEmailSent ? ' — password-set email dispatched' : ''
           }`
         );
@@ -823,8 +976,22 @@ export function HrManagementPanel({
             Staff onboarding with automatic login sync, per-vehicle PKR commissions, attendance, leave approvals, and payroll.
           </p>
         </div>
-        {canEdit && (
-          <div className="flex items-center gap-2.5">
+        {(canEdit || isSuperAdmin) && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={syncingStaff}
+              onClick={() => void handleSyncStaffFromUsers()}
+              className="auzio-btn-secondary disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${syncingStaff ? 'animate-spin' : ''}`} />
+              {syncingStaff ? 'Syncing Staff...' : 'Sync Staff from Users'}
+              {unsyncedUserIds.size > 0 && (
+                <span className="ml-0.5 rounded-full bg-[#DC2626] px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums leading-none">
+                  {unsyncedUserIds.size}
+                </span>
+              )}
+            </button>
             <label className="auzio-btn-secondary cursor-pointer">
               <Upload className="h-4 w-4" /> Import CSV
               <input
@@ -835,7 +1002,7 @@ export function HrManagementPanel({
               />
             </label>
             <button type="button" onClick={openAddEmployee} className="auzio-btn-primary">
-              <Plus className="h-4 w-4" /> Add Employee & Login
+              <Plus className="h-4 w-4" /> Add Employee
             </button>
           </div>
         )}
@@ -879,7 +1046,7 @@ export function HrManagementPanel({
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-[#64748B]">Active Employees</span>
+              <span className="text-[12px] font-medium text-[#64748B]">Total Active Staff</span>
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF6FF] text-[#2563EB]">
                 <Users className="h-4 w-4" />
               </div>
@@ -888,9 +1055,11 @@ export function HrManagementPanel({
               {kpiSummary.activeCount}
             </div>
             <div className="mt-0.5 text-[12px] text-[#64748B]">
-              {kpiSummary.deactivatedCount > 0
-                ? `${kpiSummary.deactivatedCount} deactivated in archive`
-                : 'All roster accounts active'}
+              {unsyncedUserIds.size > 0
+                ? `${unsyncedUserIds.size} linked from Users & Roles (ready to sync)`
+                : kpiSummary.deactivatedCount > 0
+                  ? `${kpiSummary.deactivatedCount} deactivated in archive`
+                  : 'All staff synced with Users & Roles'}
             </div>
           </div>
 
@@ -1114,11 +1283,16 @@ export function HrManagementPanel({
                           className="hover:bg-[#F8FAFC] transition-colors cursor-pointer"
                         >
                           <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-semibold text-[#0F172A]">{emp.fullName}</span>
                               <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-semibold text-[#475569] tabular-nums">
                                 {emp.employeeCode}
                               </span>
+                              {unsyncedUserIds.has(emp.id) && (
+                                <span className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                                  Users & Roles
+                                </span>
+                              )}
                             </div>
                             <div className="text-[12px] text-[#64748B] mt-0.5">{emp.email}</div>
                           </td>
@@ -1143,6 +1317,7 @@ export function HrManagementPanel({
                                 {perVehComm > 0
                                   ? `PKR ${earnedCommPkr.toLocaleString()} earned (${perVehComm.toLocaleString()}/veh)`
                                   : 'PKR 0 / vehicle'}
+                                {emp.commissionTier ? ` · ${emp.commissionTier}` : ''}
                               </div>
                             )}
                           </td>
@@ -1166,7 +1341,7 @@ export function HrManagementPanel({
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center gap-1.5">
-                                {isSuperAdmin && (
+                                {(canEdit || isSuperAdmin) && (
                                   <button
                                     type="button"
                                     onClick={() => openEditEmployee(emp)}
@@ -1585,20 +1760,20 @@ export function HrManagementPanel({
         onToast={onToast}
       />
 
-      {/* Add/Edit Employee Drawer (Strict Dropdowns & Validation) */}
+      {/* Centered Add/Edit Employee Modal (Two-Way Sync with Users & Roles) */}
       <SlideDrawer
         open={empDrawerOpen}
         onClose={() => setEmpDrawerOpen(false)}
-        widthClass="max-w-xl"
+        widthClass="max-w-2xl"
         title={
           editingEmp
             ? `Edit Employee — ${editingEmp.employeeCode}`
-            : `Add Employee & Login (${nextAutoEmployeeCode})`
+            : `Add Employee (${nextAutoEmployeeCode})`
         }
         subtitle={
           editingEmp
-            ? 'Strict department & role changes sync immediately with Users & Roles.'
-            : 'Auto-assigns sequential Employee ID, creates Firebase Auth login, and syncs Users & Roles.'
+            ? 'Edit HR details, salary, commission tier, and status cleanly without affecting login credentials.'
+            : 'Creates employee record in Human Resources and syncs automatically with Users & Roles.'
         }
         footer={
           <div className="flex w-full items-center justify-between gap-3">
@@ -1623,7 +1798,7 @@ export function HrManagementPanel({
                 Cancel
               </button>
               <button type="submit" form="hr-emp-form" disabled={savingEmp} className="auzio-btn-primary">
-                {savingEmp ? 'Saving...' : editingEmp ? 'Save Employee' : 'Create Employee & Login'}
+                {savingEmp ? 'Saving...' : editingEmp ? 'Save HR Details' : 'Create Employee'}
               </button>
             </div>
           </div>
@@ -1668,11 +1843,16 @@ export function HrManagementPanel({
                 placeholder="name@auziotraders.com"
                 className="auzio-input disabled:bg-[#F8FAFC]"
               />
+              {editingEmp && (
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Login email &amp; password credentials are preserved automatically.
+                </p>
+              )}
               <FieldError error={empErrors.email} />
             </div>
             <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                Phone (+country code) *
+                Phone / WhatsApp {editingEmp ? '(+country code)' : '(+country code) *'}
               </label>
               <input
                 type="tel"
@@ -1702,7 +1882,7 @@ export function HrManagementPanel({
             </div>
             <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                Role (Synced with Users & Roles) *
+                Role (Synced with Users &amp; Roles) *
               </label>
               <select
                 value={selectedRoleLabel}
@@ -1718,6 +1898,20 @@ export function HrManagementPanel({
               <FieldError error={empErrors.role} />
             </div>
             <div>
+              <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                Attendance / Leave Status
+              </label>
+              <select
+                value={empStatus}
+                onChange={(e) => setEmpStatus(e.target.value as HrEmployee['status'])}
+                className="auzio-input"
+              >
+                <option value="active">Active</option>
+                <option value="on_leave">On Leave</option>
+                <option value="inactive">Deactivated</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">Joining Date</label>
               <input
                 type="date"
@@ -1726,9 +1920,9 @@ export function HrManagementPanel({
                 className="auzio-input"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                Reports To (Manager / Lead)
+                Assigned Team Lead / Reporting Manager
               </label>
               <select
                 value={teamLeadUid}
@@ -1748,18 +1942,17 @@ export function HrManagementPanel({
           {showSalaries && (
             <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
               <div className="text-[12px] font-semibold text-[#0F172A]">
-                Compensation, Commissions & Banking (HR & Owner Only)
+                Compensation, Commission Tier &amp; Banking (HR &amp; Owner Only)
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                    Base Salary (PKR) *
+                    Base Salary (PKR)
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     step={500}
-                    required
                     value={baseSalaryInput}
                     onChange={(e) => setBaseSalaryInput(e.target.value)}
                     placeholder="120000"
@@ -1769,13 +1962,28 @@ export function HrManagementPanel({
                 </div>
                 <div>
                   <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                    Per-Vehicle Commission (PKR) *
+                    Commission Tier
+                  </label>
+                  <select
+                    value={commissionTier}
+                    onChange={(e) => setCommissionTier(e.target.value)}
+                    className="auzio-input"
+                  >
+                    {COMMISSION_TIER_OPTIONS.map((tier) => (
+                      <option key={tier} value={tier}>
+                        {tier}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                    Per-Vehicle Commission (PKR)
                   </label>
                   <input
                     type="number"
                     min={0}
                     step={500}
-                    required
                     value={perVehicleCommissionInput}
                     onChange={(e) => setPerVehicleCommissionInput(e.target.value)}
                     placeholder="15000"
@@ -1803,7 +2011,7 @@ export function HrManagementPanel({
                     className="auzio-input"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-[12px] text-[#64748B] mb-1">
                     Bank Account / IBAN
                   </label>

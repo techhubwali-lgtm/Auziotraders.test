@@ -57,6 +57,7 @@ import type {
 } from '../../types/portal';
 import { downloadRepOrderInvoicePdf } from '../../utils/repOrderInvoicePdf';
 import { CenteredModal, ConfirmModal, EmptyState, FieldError } from '../ui/DesignSystem';
+import { EditFinancialValueModal } from './EditFinancialValueModal';
 
 interface SalesRepOrdersTabProps {
   role: UserRole;
@@ -252,6 +253,11 @@ export function SalesRepOrdersTab({
   const [addPaymentOrderId, setAddPaymentOrderId] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ExportOrder | null>(null);
+  const [financialEditState, setFinancialEditState] = useState<{
+    open: boolean;
+    order: ExportOrder | null;
+    focusField: 'cnf' | 'paid';
+  }>({ open: false, order: null, focusField: 'cnf' });
 
   useEffect(() => {
     if (initialOpenOrderId) {
@@ -1563,20 +1569,38 @@ export function SalesRepOrdersTab({
                         {order.destinationPortName || '—'}
                       </td>
 
-                      {/* Payment */}
-                      <td className="py-3.5 px-4 align-top min-w-[180px]">
-                        <div className="text-[13px] font-semibold text-[#0F172A] tabular-nums">
-                          {formatRepMoney(pricing.paid, pricing.currency)}{' '}
-                          <span className="font-normal text-[#64748B]">of</span>{' '}
-                          {formatRepMoney(pricing.cnf, pricing.currency)}
-                        </div>
-                        <div className="mt-1.5 h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              fullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
+                      {/* Payment (Click-to-Edit) */}
+                      <td
+                        className="py-3.5 px-4 align-top min-w-[190px]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFinancialEditState({
+                            open: true,
+                            order,
+                            focusField: 'cnf',
+                          });
+                        }}
+                      >
+                        <div
+                          title="Click to edit C&F price or paid amount"
+                          className="group rounded-lg p-1.5 -m-1.5 hover:bg-slate-100/90 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-1.5 text-[13px] font-semibold text-[#0F172A] tabular-nums">
+                            <span>
+                              {formatRepMoney(pricing.paid, pricing.currency)}{' '}
+                              <span className="font-normal text-[#64748B]">of</span>{' '}
+                              {formatRepMoney(pricing.cnf, pricing.currency)}
+                            </span>
+                            <Pencil className="w-3 h-3 shrink-0 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                          </div>
+                          <div className="mt-1.5 h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                fullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
                         </div>
                       </td>
 
@@ -2195,15 +2219,27 @@ export function SalesRepOrdersTab({
                       </button>
                     </div>
 
-                    {/* Prominent Balance Figure */}
+                    {/* Prominent Balance Figure (Click-to-Edit C&F / Paid) */}
                     <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3.5">
-                      <div className="flex items-baseline justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-[12px] font-semibold text-[#64748B]">
                           Balance left to pay
                         </span>
-                        <span className="text-[12px] text-[#64748B] tabular-nums">
-                          C&amp;F {formatRepMoney(pricing.cnf, pricing.currency)}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFinancialEditState({
+                              open: true,
+                              order,
+                              focusField: 'cnf',
+                            })
+                          }
+                          title="Click to edit C&F price"
+                          className="group inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white hover:ring-1 hover:ring-[#CBD5E1] text-[12px] font-semibold text-[#334155] tabular-nums transition-all cursor-pointer"
+                        >
+                          <span>C&amp;F {formatRepMoney(pricing.cnf, pricing.currency)}</span>
+                          <Pencil className="w-3 h-3 text-[#94A3B8] group-hover:text-[#0B1426]" />
+                        </button>
                       </div>
                       <div
                         className={`mt-1 text-[28px] font-bold leading-tight tabular-nums ${
@@ -2222,12 +2258,28 @@ export function SalesRepOrdersTab({
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <p className="mt-2 text-[12px] text-[#475569] tabular-nums">
-                        {formatRepMoney(pricing.paid, pricing.currency)} paid
-                        {order.paymentDueDate || order.etaDate
-                          ? ` · due before ${formatShortDayMonth(order.paymentDueDate || order.etaDate)}`
-                          : ''}
-                      </p>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#475569] tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFinancialEditState({
+                              open: true,
+                              order,
+                              focusField: 'paid',
+                            })
+                          }
+                          title="Click to edit Paid amount"
+                          className="group inline-flex items-center gap-1 px-1.5 py-0.5 -ml-1.5 rounded hover:bg-white hover:ring-1 hover:ring-[#BBF7D0] text-[#16A34A] font-semibold transition-all cursor-pointer"
+                        >
+                          <span>{formatRepMoney(pricing.paid, pricing.currency)} paid</span>
+                          <Pencil className="w-3 h-3 text-[#16A34A]/60 group-hover:text-[#15803D]" />
+                        </button>
+                        {(order.paymentDueDate || order.etaDate) && (
+                          <span>
+                            due before {formatShortDayMonth(order.paymentDueDate || order.etaDate)}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Recorded Payments List */}
@@ -3203,6 +3255,20 @@ export function SalesRepOrdersTab({
           )}
         </div>
       </CenteredModal>
+
+      {/* Click-to-Edit Financial Value Modal */}
+      <EditFinancialValueModal
+        open={financialEditState.open}
+        onClose={() => setFinancialEditState((prev) => ({ ...prev, open: false }))}
+        mode="order"
+        initialOrder={financialEditState.order}
+        initialFocusField={financialEditState.focusField}
+        fxRates={fxRates}
+        actorRole={role}
+        actorUid={repUid}
+        actorName={repName}
+        onSaved={(msg) => onNotify(msg)}
+      />
 
       {/* Super Admin-only Delete Confirmation Modal */}
       {isSuperAdmin && (

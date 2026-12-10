@@ -245,7 +245,7 @@ export function HrEmployeeProfileDrawer({
             )}
           </div>
           <div className="flex items-center gap-2.5">
-            {canEdit && (
+            {(canEdit || isSuperAdmin) && (
               <button
                 type="button"
                 onClick={() => {
@@ -254,7 +254,7 @@ export function HrEmployeeProfileDrawer({
                 }}
                 className="auzio-btn-secondary auzio-btn-admin"
               >
-                <Edit3 className="h-4 w-4" /> Edit Profile
+                <Edit3 className="h-4 w-4" /> Edit HR Details
               </button>
             )}
             <button type="button" onClick={onClose} className="auzio-btn-primary auzio-btn-admin">
@@ -430,6 +430,9 @@ export function HrEmployeeProfileDrawer({
                     <div className="text-[12px] text-[#64748B]">Per-Vehicle Commission</div>
                     <div className="mt-1 text-[20px] font-bold text-[#0F172A] tabular-nums">
                       PKR {perVehicleCommissionPkr.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-[#64748B] mt-0.5">
+                      Tier: {employee.commissionTier || 'Standard'}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">

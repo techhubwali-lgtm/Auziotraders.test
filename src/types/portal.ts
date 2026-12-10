@@ -325,6 +325,9 @@ export interface UserProfile {
   assignedRepEmail: string;
   openingBalanceJpy?: number;
   advanceCreditUsd?: number;
+  customTotalValueNative?: number | null;
+  customTotalPaidNative?: number | null;
+  customFinancialCurrency?: RepOrderCurrency | null;
   verified: boolean;
   archived?: boolean;
   createdAt?: unknown;
@@ -528,6 +531,7 @@ export interface ExportOrder {
   buyerType?: 'dealer' | 'customer';
   repPayments?: RepOrderPayment[];
   repNotes?: string;
+  financialEditedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -1000,6 +1004,7 @@ export interface HrEmployee {
   baseSalaryUsd: number;
   baseSalaryPkr?: number;
   commissionRatePct: number;
+  commissionTier?: string;
   perVehicleCommissionPkr?: number;
   cnicDocStatus?: HrDocStatus;
   cnicDocUrl?: string;

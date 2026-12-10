@@ -28,7 +28,7 @@ import {
   generateTrackingCode,
   recordAuditLog,
 } from './firestoreService';
-import { isSuperAdminRole } from '../data/permissions';
+import { isStaffRole, isSuperAdminRole } from '../data/permissions';
 import type {
   BankingSettingsDoc,
   CmsVersionRecord,
@@ -1791,8 +1791,390 @@ export function subscribeHrPrivate(
   );
 }
 
+export type StrictHrDepartment =
+  | 'Sales'
+  | 'Operations & Logistics'
+  | 'Finance'
+  | 'Management'
+  | 'HR';
+
+export function isStaffUserAccount(u: Pick<UserProfile, 'role' | 'archived'>): boolean {
+  if (u.archived) return false;
+  return isStaffRole(u.role);
+}
+
+export function normalizeStrictHrDepartment(
+  rawDept?: string,
+  role?: PersistedUserRole
+): StrictHrDepartment {
+  const s = (rawDept || '').trim().toLowerCase();
+  if (s.includes('sales')) return 'Sales';
+  if (s.includes('operation') || s.includes('logistic')) return 'Operations & Logistics';
+  if (s.includes('finance') || s.includes('account')) return 'Finance';
+  if (s === 'hr' || s.includes('human resource')) return 'HR';
+  if (s.includes('manage') || s.includes('executive') || s.includes('admin')) return 'Management';
+
+  switch (role) {
+    case 'sales':
+    case 'team_lead':
+    case 'sales_manager':
+      return 'Sales';
+    case 'operations':
+      return 'Operations & Logistics';
+    case 'accounts':
+      return 'Finance';
+    case 'hr':
+      return 'HR';
+    case 'owner':
+    case 'admin':
+    case 'sub_admin':
+    case 'manager':
+    case 'management':
+    case 'it':
+    case 'marketing':
+      return 'Management';
+    default:
+      return 'Sales';
+  }
+}
+
+export function resolveJobTitleForStaffRole(role?: PersistedUserRole): string {
+  switch (role) {
+    case 'owner':
+    case 'admin':
+    case 'sub_admin':
+      return 'Super Admin';
+    case 'manager':
+    case 'management':
+      return 'Management';
+    case 'operations':
+      return 'Operations & Logistics';
+    case 'hr':
+      return 'Human Resources';
+    case 'accounts':
+      return 'Accountant';
+    case 'team_lead':
+      return 'Sales Team Lead';
+    case 'sales_manager':
+      return 'Senior Sales Manager';
+    case 'sales':
+      return 'Sales Executive';
+    case 'marketing':
+      return 'Marketing Specialist';
+    case 'it':
+      return 'IT Administrator';
+    default:
+      return 'Sales Executive';
+  }
+}
+
+export function findMatchingHrEmployeeForUser(
+  user: Pick<UserProfile, 'uid' | 'email'>,
+  existingEmployees: HrEmployee[]
+): HrEmployee | undefined {
+  const lowerEmail = (user.email || '').trim().toLowerCase();
+  return existingEmployees.find(
+    (e) =>
+      e.authUid === user.uid ||
+      e.id === user.uid ||
+      (lowerEmail.length > 0 && (e.email || '').trim().toLowerCase() === lowerEmail)
+  );
+}
+
+export async function syncStaffFromUsersToHr(params: {
+  users: UserProfile[];
+  existingEmployees: HrEmployee[];
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<{ createdCount: number; updatedCount: number }> {
+  const staffUsers = params.users.filter(
+    (u) => !u.archived && isStaffRole(u.role) && Boolean((u.email || '').trim())
+  );
+
+  if (staffUsers.length === 0) {
+    return { createdCount: 0, updatedCount: 0 };
+  }
+
+  const runningRoster: HrEmployee[] = [...params.existingEmployees];
+  let createdCount = 0;
+  let updatedCount = 0;
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  let batch = writeBatch(db);
+  let opCount = 0;
+  const flushIfNeeded = async () => {
+    if (opCount >= 350) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opCount = 0;
+    }
+  };
+
+  for (const u of staffUsers) {
+    const cleanEmail = u.email.trim().toLowerCase();
+    const cleanName = (u.displayName || cleanEmail.split('@')[0] || 'Staff Member').trim();
+    const strictDept = normalizeStrictHrDepartment(u.department, u.role);
+    const derivedTitle = resolveJobTitleForStaffRole(u.role);
+    const targetStatus: HrEmployee['status'] =
+      u.accountStatus === 'suspended' ? 'inactive' : 'active';
+    const existing = findMatchingHrEmployeeForUser(u, runningRoster);
+
+    if (!existing) {
+      const code =
+        (u.employeeCode || '').trim() && /^EMP-\d{3,}$/i.test((u.employeeCode || '').trim())
+          ? (u.employeeCode || '').trim().toUpperCase()
+          : generateNextEmployeeCode(runningRoster);
+      const joinedDate =
+        typeof u.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(u.createdAt)
+          ? u.createdAt.slice(0, 10)
+          : todayStr;
+
+      batch.set(
+        doc(db, 'hrEmployees', u.uid),
+        {
+          authUid: u.uid,
+          employeeCode: code,
+          fullName: cleanName,
+          email: cleanEmail,
+          phone: (u.phone || '').trim(),
+          department: strictDept,
+          jobTitle: derivedTitle,
+          role: u.role,
+          teamLeadUid: u.teamLeadUid || '',
+          teamLeadName: u.reportingManagerName || '',
+          status: targetStatus,
+          baseSalaryUsd: 0,
+          baseSalaryPkr: 0,
+          commissionRatePct: 0,
+          commissionTier: 'Standard',
+          perVehicleCommissionPkr: u.role === 'sales' ? 15000 : u.role === 'team_lead' ? 20000 : 0,
+          cnicDocStatus: 'missing',
+          offerLetterStatus: 'pending',
+          contractStatus: 'pending',
+          attendanceDaysThisMonth: 0,
+          leaveDaysRemaining: 24,
+          annualLeaveBalance: 14,
+          sickLeaveBalance: 6,
+          casualLeaveBalance: 4,
+          performanceRating: 0,
+          joinedDate,
+          notes: '',
+          archived: targetStatus === 'inactive',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      opCount++;
+
+      // Backfill employeeCode & strict department onto users/{uid} without touching credentials
+      if (!u.employeeCode || u.department !== strictDept) {
+        batch.set(
+          doc(db, 'users', u.uid),
+          {
+            employeeCode: code,
+            department: strictDept,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        opCount++;
+      }
+
+      runningRoster.push({
+        id: u.uid,
+        authUid: u.uid,
+        employeeCode: code,
+        fullName: cleanName,
+        email: cleanEmail,
+        phone: (u.phone || '').trim(),
+        department: strictDept,
+        jobTitle: derivedTitle,
+        role: u.role,
+        teamLeadUid: u.teamLeadUid || '',
+        teamLeadName: u.reportingManagerName || '',
+        status: targetStatus,
+        baseSalaryUsd: 0,
+        baseSalaryPkr: 0,
+        commissionRatePct: 0,
+        commissionTier: 'Standard',
+        perVehicleCommissionPkr: u.role === 'sales' ? 15000 : u.role === 'team_lead' ? 20000 : 0,
+        attendanceDaysThisMonth: 0,
+        leaveDaysRemaining: 24,
+        performanceRating: 0,
+        joinedDate,
+        notes: '',
+      });
+      createdCount++;
+      await flushIfNeeded();
+    } else {
+      // Refresh drifted role, department, name, manager, or status from Users & Roles
+      const desiredStatus: HrEmployee['status'] =
+        u.accountStatus === 'suspended'
+          ? 'inactive'
+          : existing.status === 'on_leave'
+            ? 'on_leave'
+            : 'active';
+      const needsSync =
+        existing.authUid !== u.uid ||
+        existing.role !== u.role ||
+        existing.fullName !== cleanName ||
+        normalizeStrictHrDepartment(existing.department, existing.role) !== strictDept ||
+        existing.status !== desiredStatus ||
+        (u.reportingManagerName && existing.teamLeadName !== u.reportingManagerName) ||
+        (u.teamLeadUid && existing.teamLeadUid !== u.teamLeadUid);
+
+      if (needsSync) {
+        batch.set(
+          doc(db, 'hrEmployees', existing.id),
+          {
+            authUid: u.uid,
+            fullName: cleanName,
+            email: cleanEmail,
+            role: u.role,
+            jobTitle: existing.role !== u.role ? derivedTitle : existing.jobTitle || derivedTitle,
+            department: strictDept,
+            ...(u.teamLeadUid !== undefined ? { teamLeadUid: u.teamLeadUid || '' } : {}),
+            ...(u.reportingManagerName !== undefined
+              ? { teamLeadName: u.reportingManagerName || '' }
+              : {}),
+            status: desiredStatus,
+            archived: desiredStatus === 'inactive',
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        opCount++;
+        updatedCount++;
+        await flushIfNeeded();
+      }
+    }
+  }
+
+  if (opCount > 0) {
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'hrEmployees');
+    }
+
+    await recordDetailedAuditLog({
+      actorRole: params.actorRole,
+      actorName: params.actorName,
+      action: 'hr_sync_staff_from_users',
+      targetType: 'hrEmployee',
+      targetId: 'batch-sync',
+      summary: `Synced staff from Users & Roles to Human Resources (${createdCount} created, ${updatedCount} updated).`,
+      after: { createdCount, updatedCount },
+    });
+  }
+
+  return { createdCount, updatedCount };
+}
+
+export async function syncUserRoleChangeToHr(params: {
+  user: UserProfile;
+  updates: {
+    role: PersistedUserRole;
+    department?: string;
+    employeeCode?: string;
+    reportingManagerName?: string;
+    teamLeadUid?: string;
+    accountStatus?: UserProfile['accountStatus'];
+  };
+  existingEmployees: HrEmployee[];
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const { user, updates, existingEmployees } = params;
+  const existing = findMatchingHrEmployeeForUser(user, existingEmployees);
+  const nextIsStaff = isStaffRole(updates.role);
+
+  if (nextIsStaff) {
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    const cleanName = (user.displayName || cleanEmail.split('@')[0] || 'Staff Member').trim();
+    const strictDept = normalizeStrictHrDepartment(updates.department || user.department, updates.role);
+    const jobTitle = resolveJobTitleForStaffRole(updates.role);
+    const nextStatus: HrEmployee['status'] =
+      updates.accountStatus === 'suspended'
+        ? 'inactive'
+        : existing?.status === 'on_leave'
+          ? 'on_leave'
+          : 'active';
+
+    const targetId = existing?.id || user.uid;
+    const empCode =
+      (updates.employeeCode || existing?.employeeCode || user.employeeCode || '').trim() ||
+      generateNextEmployeeCode(existingEmployees);
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    const payload: Record<string, unknown> = {
+      authUid: user.uid,
+      employeeCode: empCode,
+      fullName: cleanName,
+      email: cleanEmail,
+      phone: (existing?.phone || user.phone || '').trim(),
+      department: strictDept,
+      jobTitle,
+      role: updates.role,
+      teamLeadUid: updates.teamLeadUid ?? existing?.teamLeadUid ?? user.teamLeadUid ?? '',
+      teamLeadName:
+        updates.reportingManagerName ??
+        existing?.teamLeadName ??
+        user.reportingManagerName ??
+        '',
+      status: nextStatus,
+      archived: nextStatus === 'inactive',
+      updatedAt: serverTimestamp(),
+    };
+
+    if (!existing) {
+      payload.baseSalaryUsd = 0;
+      payload.baseSalaryPkr = 0;
+      payload.commissionRatePct = 0;
+      payload.commissionTier = 'Standard';
+      payload.perVehicleCommissionPkr =
+        updates.role === 'sales' ? 15000 : updates.role === 'team_lead' ? 20000 : 0;
+      payload.cnicDocStatus = 'missing';
+      payload.offerLetterStatus = 'pending';
+      payload.contractStatus = 'pending';
+      payload.attendanceDaysThisMonth = 0;
+      payload.leaveDaysRemaining = 24;
+      payload.annualLeaveBalance = 14;
+      payload.sickLeaveBalance = 6;
+      payload.casualLeaveBalance = 4;
+      payload.performanceRating = 0;
+      payload.joinedDate = todayStr;
+      payload.notes = '';
+      payload.createdAt = serverTimestamp();
+    }
+
+    try {
+      await setDoc(doc(db, 'hrEmployees', targetId), payload, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `hrEmployees/${targetId}`);
+    }
+  } else if (existing && !existing.archived) {
+    // Demoted from staff role to Buyer / Customer or Trade Dealer — archive HR roster record cleanly
+    try {
+      await setDoc(
+        doc(db, 'hrEmployees', existing.id),
+        {
+          status: 'inactive',
+          archived: true,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `hrEmployees/${existing.id}`);
+    }
+  }
+}
+
 export async function createEmployeeWithRealLogin(params: {
   existingEmployees: HrEmployee[];
+  existingUsers?: UserProfile[];
   employeeCode?: string;
   fullName: string;
   email: string;
@@ -1808,7 +2190,9 @@ export async function createEmployeeWithRealLogin(params: {
   baseSalaryPkr: number;
   fxPkrPerUsd: number;
   commissionRatePct?: number;
+  commissionTier?: string;
   perVehicleCommissionPkr: number;
+  status?: HrEmployee['status'];
   bankName?: string;
   bankAccountNumber?: string;
   iban?: string;
@@ -1819,82 +2203,112 @@ export async function createEmployeeWithRealLogin(params: {
   actorRole: UserRole;
   actorName: string;
 }): Promise<{ employeeId: string; authUid: string; employeeCode: string; resetEmailSent: boolean }> {
-  // 1. Provision real Firebase Auth account using isolated secondary app (HR stays logged in)
-  const { uid: authUid, resetEmailSent } = await provisionEmployeeAuthAccount(params.email);
+  const cleanEmail = params.email.trim().toLowerCase();
+  const existingUser = (params.existingUsers || []).find(
+    (u) => !u.archived && (u.email || '').trim().toLowerCase() === cleanEmail
+  );
+
+  // 1. If user already exists in Users & Roles, link without disrupting credentials; otherwise provision Auth login
+  let authUid = existingUser?.uid || '';
+  let resetEmailSent = false;
+  if (!authUid) {
+    const provisioned = await provisionEmployeeAuthAccount(cleanEmail);
+    authUid = provisioned.uid;
+    resetEmailSent = provisioned.resetEmailSent;
+  }
 
   const employeeId = authUid;
-  const employeeCode = (params.employeeCode || '').trim() || generateNextEmployeeCode(params.existingEmployees);
+  const employeeCode =
+    (params.employeeCode || '').trim() || generateNextEmployeeCode(params.existingEmployees);
   const baseSalaryUsd = Math.round((params.baseSalaryPkr || 0) / Math.max(1, params.fxPkrPerUsd || 278));
   const perVehicleCommPkr = Math.max(0, Math.round(Number(params.perVehicleCommissionPkr) || 0));
+  const empStatus: HrEmployee['status'] = params.status || 'active';
 
   const batch = writeBatch(db);
-  // 2. Write Users & Roles document
-  batch.set(doc(db, 'users', authUid), {
-    uid: authUid,
-    email: params.email.trim().toLowerCase(),
-    displayName: params.fullName.trim(),
-    role: params.role,
-    department: params.department,
-    employeeCode,
-    reportingManagerName: params.teamLeadName || '',
-    teamLeadUid: params.teamLeadUid || '',
-    accountStatus: 'active',
-    companyName: 'Auzio Traders',
-    country: 'Pakistan',
-    defaultPortId: 'southampton-uk',
-    phone: params.phone.trim(),
-    consigneeAddress: '',
-    assignedRepName: '',
-    assignedRepEmail: '',
-    verified: true,
-    archived: false,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  // 2. Write or merge Users & Roles document (preserving login credentials for existing accounts)
+  batch.set(
+    doc(db, 'users', authUid),
+    {
+      uid: authUid,
+      email: cleanEmail,
+      displayName: params.fullName.trim(),
+      role: params.role,
+      department: params.department,
+      employeeCode,
+      reportingManagerName: params.teamLeadName || '',
+      teamLeadUid: params.teamLeadUid || '',
+      accountStatus: empStatus === 'inactive' ? 'suspended' : 'active',
+      phone: params.phone.trim(),
+      verified: true,
+      archived: empStatus === 'inactive',
+      ...(!existingUser
+        ? {
+            companyName: 'Auzio Traders',
+            country: 'Pakistan',
+            defaultPortId: 'southampton-uk',
+            consigneeAddress: '',
+            assignedRepName: '',
+            assignedRepEmail: '',
+            createdAt: serverTimestamp(),
+          }
+        : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 
   // 3. Write HR Employee public roster doc
-  batch.set(doc(db, 'hrEmployees', employeeId), {
-    authUid,
-    employeeCode,
-    fullName: params.fullName.trim(),
-    email: params.email.trim().toLowerCase(),
-    phone: params.phone.trim(),
-    department: params.department,
-    jobTitle: params.jobTitle.trim(),
-    role: params.role,
-    teamLeadUid: params.teamLeadUid || '',
-    teamLeadName: params.teamLeadName || '',
-    status: 'active',
-    baseSalaryUsd,
-    baseSalaryPkr: Math.round(params.baseSalaryPkr || 0),
-    commissionRatePct: Number(params.commissionRatePct) || 0,
-    perVehicleCommissionPkr: perVehicleCommPkr,
-    cnicDocStatus: params.cnicDocStatus || (params.cnic.trim() ? 'uploaded' : 'missing'),
-    offerLetterStatus: params.offerLetterStatus || 'pending',
-    contractStatus: params.contractStatus || 'pending',
-    attendanceDaysThisMonth: 0,
-    leaveDaysRemaining: 24,
-    annualLeaveBalance: 14,
-    sickLeaveBalance: 6,
-    casualLeaveBalance: 4,
-    performanceRating: 0,
-    joinedDate: params.joinedDate,
-    notes: (params.notes || '').trim().slice(0, 600),
-    archived: false,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'hrEmployees', employeeId),
+    {
+      authUid,
+      employeeCode,
+      fullName: params.fullName.trim(),
+      email: cleanEmail,
+      phone: params.phone.trim(),
+      department: params.department,
+      jobTitle: params.jobTitle.trim(),
+      role: params.role,
+      teamLeadUid: params.teamLeadUid || '',
+      teamLeadName: params.teamLeadName || '',
+      status: empStatus,
+      baseSalaryUsd,
+      baseSalaryPkr: Math.round(params.baseSalaryPkr || 0),
+      commissionRatePct: Number(params.commissionRatePct) || 0,
+      commissionTier: (params.commissionTier || 'Standard').trim().slice(0, 60),
+      perVehicleCommissionPkr: perVehicleCommPkr,
+      cnicDocStatus: params.cnicDocStatus || (params.cnic.trim() ? 'uploaded' : 'missing'),
+      offerLetterStatus: params.offerLetterStatus || 'pending',
+      contractStatus: params.contractStatus || 'pending',
+      attendanceDaysThisMonth: 0,
+      leaveDaysRemaining: 24,
+      annualLeaveBalance: 14,
+      sickLeaveBalance: 6,
+      casualLeaveBalance: 4,
+      performanceRating: 0,
+      joinedDate: params.joinedDate,
+      notes: (params.notes || '').trim().slice(0, 600),
+      archived: empStatus === 'inactive',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 
   // 4. Write Restricted HR Private doc (CNIC, address, PKR salary, bank/IBAN)
-  batch.set(doc(db, 'hrPrivate', employeeId), {
-    cnic: params.cnic.trim().slice(0, 32),
-    homeAddress: params.homeAddress.trim().slice(0, 240),
-    baseSalaryPkr: Math.round(params.baseSalaryPkr || 0),
-    bankName: (params.bankName || '').trim().slice(0, 80),
-    bankAccountNumber: (params.bankAccountNumber || '').trim().slice(0, 60),
-    iban: (params.iban || params.bankAccountNumber || '').trim().slice(0, 60),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'hrPrivate', employeeId),
+    {
+      cnic: params.cnic.trim().slice(0, 32),
+      homeAddress: params.homeAddress.trim().slice(0, 240),
+      baseSalaryPkr: Math.round(params.baseSalaryPkr || 0),
+      bankName: (params.bankName || '').trim().slice(0, 80),
+      bankAccountNumber: (params.bankAccountNumber || '').trim().slice(0, 60),
+      iban: (params.iban || params.bankAccountNumber || '').trim().slice(0, 60),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 
   try {
     await batch.commit();
@@ -1904,10 +2318,10 @@ export async function createEmployeeWithRealLogin(params: {
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
-    action: 'employee_created_with_login',
+    action: existingUser ? 'employee_linked_from_users' : 'employee_created_with_login',
     targetType: 'hrEmployee',
     targetId: employeeId,
-    summary: `Created employee ${params.fullName} (${employeeCode}, role: ${params.role}, commission: PKR ${perVehicleCommPkr}/vehicle) with Firebase Auth login. Password-set email sent: ${resetEmailSent}.`,
+    summary: `${existingUser ? 'Linked existing user' : 'Created employee'} ${params.fullName} (${employeeCode}, role: ${params.role}, commission: PKR ${perVehicleCommPkr}/vehicle).`,
     after: { employeeCode, role: params.role, department: params.department, perVehicleCommissionPkr: perVehicleCommPkr },
   });
 
@@ -1921,25 +2335,48 @@ export async function updateEmployeeAndSyncRole(params: {
   actorRole: UserRole;
   actorName: string;
 }): Promise<void> {
+  const userUid = params.employee.authUid || params.employee.id;
+  const nextStatus = params.updates.status ?? params.employee.status ?? 'active';
+  const nextRole = params.updates.role ?? params.employee.role ?? 'sales';
+  const nextDept = params.updates.department ?? params.employee.department ?? 'Sales';
+  const nextName = (params.updates.fullName ?? params.employee.fullName ?? '').trim();
+  const nextCode = (params.updates.employeeCode ?? params.employee.employeeCode ?? '').trim();
+
   const batch = writeBatch(db);
+  // Always include base required fields so saving an auto-synced user creates a complete hrEmployees doc cleanly
   batch.set(
     doc(db, 'hrEmployees', params.employee.id),
     {
+      authUid: userUid,
+      employeeCode: nextCode,
+      fullName: nextName,
+      email: (params.employee.email || '').trim().toLowerCase(),
+      department: nextDept,
+      jobTitle: params.updates.jobTitle ?? params.employee.jobTitle ?? resolveJobTitleForStaffRole(nextRole),
+      role: nextRole,
+      status: nextStatus,
+      archived: nextStatus === 'inactive',
+      joinedDate: params.updates.joinedDate ?? params.employee.joinedDate ?? new Date().toISOString().slice(0, 10),
+      leaveDaysRemaining: params.employee.leaveDaysRemaining ?? 24,
+      annualLeaveBalance: params.employee.annualLeaveBalance ?? 14,
+      sickLeaveBalance: params.employee.sickLeaveBalance ?? 6,
+      casualLeaveBalance: params.employee.casualLeaveBalance ?? 4,
       ...params.updates,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
   );
 
-  const userUid = params.employee.authUid || params.employee.id;
+  // Sync shared staff fields back to Users & Roles WITHOUT touching login credentials
   if (
     params.updates.role ||
     params.updates.fullName ||
     params.updates.department ||
     params.updates.status ||
     params.updates.employeeCode ||
-    params.updates.phone ||
-    params.updates.teamLeadUid !== undefined
+    params.updates.phone !== undefined ||
+    params.updates.teamLeadUid !== undefined ||
+    params.updates.teamLeadName !== undefined
   ) {
     batch.set(
       doc(db, 'users', userUid),
@@ -1948,9 +2385,11 @@ export async function updateEmployeeAndSyncRole(params: {
         ...(params.updates.fullName ? { displayName: params.updates.fullName } : {}),
         ...(params.updates.department ? { department: params.updates.department } : {}),
         ...(params.updates.employeeCode ? { employeeCode: params.updates.employeeCode } : {}),
-        ...(params.updates.phone ? { phone: params.updates.phone } : {}),
+        ...(params.updates.phone !== undefined ? { phone: params.updates.phone } : {}),
         ...(params.updates.teamLeadUid !== undefined ? { teamLeadUid: params.updates.teamLeadUid } : {}),
-        ...(params.updates.teamLeadName !== undefined ? { reportingManagerName: params.updates.teamLeadName } : {}),
+        ...(params.updates.teamLeadName !== undefined
+          ? { reportingManagerName: params.updates.teamLeadName }
+          : {}),
         ...(params.updates.status
           ? {
               accountStatus: params.updates.status === 'inactive' ? 'suspended' : 'active',
@@ -1985,7 +2424,7 @@ export async function updateEmployeeAndSyncRole(params: {
     action: 'employee_updated',
     targetType: 'hrEmployee',
     targetId: params.employee.id,
-    summary: `Updated employee ${params.updates.fullName || params.employee.fullName} (${params.updates.employeeCode || params.employee.employeeCode})${params.updates.role ? ` — role set to ${params.updates.role}` : ''}.`,
+    summary: `Updated employee ${nextName} (${nextCode})${params.updates.role ? ` — role set to ${params.updates.role}` : ''}.`,
     before: {
       employeeCode: params.employee.employeeCode,
       role: params.employee.role,
@@ -1993,10 +2432,10 @@ export async function updateEmployeeAndSyncRole(params: {
       department: params.employee.department,
     },
     after: {
-      employeeCode: params.updates.employeeCode || params.employee.employeeCode,
-      role: params.updates.role || params.employee.role,
-      status: params.updates.status || params.employee.status,
-      department: params.updates.department || params.employee.department,
+      employeeCode: nextCode,
+      role: nextRole,
+      status: nextStatus,
+      department: nextDept,
     },
   });
 }
@@ -4421,11 +4860,22 @@ export function getRepFxRateFromUsd(
   return DEFAULT_REP_FX_FROM_USD[curr] || 1;
 }
 
+function roundExactMoney(amount: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round(amount * 100) / 100;
+}
+
 export function formatRepMoney(amount: number, curr: RepOrderCurrency): string {
   const sym = REP_CURRENCY_SYMBOLS[curr] || '£';
-  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  const safe = roundExactMoney(amount);
   const sign = safe < 0 ? '-' : '';
-  return `${sign}${sym}${Math.abs(safe).toLocaleString('en-US')}`;
+  const absVal = Math.abs(safe);
+  const hasDecimals = Math.abs(absVal - Math.round(absVal)) >= 0.005;
+  const formatted = absVal.toLocaleString('en-US', {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: hasDecimals ? 2 : 0,
+  });
+  return `${sign}${sym}${formatted}`;
 }
 
 export function convertRepMoney(
@@ -4504,21 +4954,26 @@ export function getOrderNativePricing(
 
   const cnf =
     typeof order.cnfPriceNative === 'number' && Number.isFinite(order.cnfPriceNative)
-      ? Math.max(0, Math.round(order.cnfPriceNative))
-      : Math.max(0, Math.round((order.totalCifUsd || 0) * rate));
+      ? Math.max(0, roundExactMoney(order.cnfPriceNative))
+      : Math.max(0, roundExactMoney((order.totalCifUsd || 0) * rate));
 
   const paidFromList = Array.isArray(order.repPayments)
-    ? order.repPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+    ? roundExactMoney(order.repPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0))
     : null;
 
-  const paid =
-    paidFromList !== null && paidFromList > 0
-      ? Math.round(paidFromList)
-      : typeof order.paidAmountNative === 'number' && Number.isFinite(order.paidAmountNative)
-        ? Math.max(0, Math.round(order.paidAmountNative))
-        : Math.max(0, Math.round((order.paidUsd || 0) * rate));
+  const hasExplicitPaidNative =
+    typeof order.paidAmountNative === 'number' && Number.isFinite(order.paidAmountNative);
 
-  const balance = Math.max(0, cnf - paid);
+  const paid =
+    order.financialEditedAt && hasExplicitPaidNative
+      ? Math.max(0, roundExactMoney(order.paidAmountNative as number))
+      : paidFromList !== null && paidFromList > 0
+        ? Math.max(0, paidFromList)
+        : hasExplicitPaidNative
+          ? Math.max(0, roundExactMoney(order.paidAmountNative as number))
+          : Math.max(0, roundExactMoney((order.paidUsd || 0) * rate));
+
+  const balance = Math.max(0, roundExactMoney(cnf - paid));
   return { currency: curr, cnf, paid, balance };
 }
 
@@ -4945,6 +5400,281 @@ export async function updateSalesRepOrder(params: {
     targetType: 'order',
     targetId: order.id,
     summary: `${params.actorName} updated order ${order.orderNumber}.`,
+  });
+}
+
+export async function updateOrderFinancialValues(params: {
+  order: ExportOrder;
+  currency: RepOrderCurrency;
+  cnfPriceNative: number;
+  paidAmountNative: number;
+  fxRates?: Record<string, number>;
+  actorRole: UserRole;
+  actorUid: string;
+  actorName: string;
+  note?: string;
+}): Promise<{
+  currency: RepOrderCurrency;
+  cnfPriceNative: number;
+  paidAmountNative: number;
+  balanceAmountNative: number;
+  totalCifUsd: number;
+  paidUsd: number;
+  balanceUsd: number;
+}> {
+  const { order } = params;
+  const prevPricing = getOrderNativePricing(order, params.fxRates);
+  const nextCurrency = normalizeRepCurrency(params.currency);
+  const nextCnf = Math.max(0, roundExactMoney(Number(params.cnfPriceNative) || 0));
+  const nextPaid = Math.max(0, roundExactMoney(Number(params.paidAmountNative) || 0));
+  const nextBalance = Math.max(0, roundExactMoney(nextCnf - nextPaid));
+
+  const rate = getRepFxRateFromUsd(nextCurrency, params.fxRates);
+  const nextTotalCifUsd = Math.max(0, roundExactMoney(nextCnf / rate));
+  const nextPaidUsd = Math.max(0, roundExactMoney(nextPaid / rate));
+  const nextBalanceUsd = Math.max(0, roundExactMoney(nextTotalCifUsd - nextPaidUsd));
+
+  const prevPaidUsd =
+    typeof order.paidUsd === 'number' && Number.isFinite(order.paidUsd)
+      ? roundExactMoney(order.paidUsd)
+      : roundExactMoney(prevPricing.paid / getRepFxRateFromUsd(prevPricing.currency, params.fxRates));
+  const paidDeltaUsd = roundExactMoney(nextPaidUsd - prevPaidUsd);
+  const paidDeltaNative =
+    prevPricing.currency === nextCurrency
+      ? roundExactMoney(nextPaid - prevPricing.paid)
+      : roundExactMoney(paidDeltaUsd * rate);
+
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+
+  // Reconcile repPayments array so ledger sum always matches nextPaid in nextCurrency
+  const existingPayments = Array.isArray(order.repPayments) ? order.repPayments : [];
+  let nextPayments: RepOrderPayment[];
+  if (nextPaid <= 0) {
+    nextPayments = [];
+  } else if (prevPricing.currency !== nextCurrency || existingPayments.length <= 1) {
+    const baseEntry = existingPayments[0];
+    nextPayments = [
+      {
+        id: baseEntry?.id || generateDocumentId('pay'),
+        date: baseEntry?.date || todayStr,
+        amount: nextPaid,
+        currency: nextCurrency,
+        method: baseEntry?.method || 'Bank transfer',
+        reference:
+          params.note?.trim().slice(0, 80) ||
+          baseEntry?.reference ||
+          `ADJUSTED-${order.orderNumber}`,
+        ...(baseEntry?.proofUrl ? { proofUrl: baseEntry.proofUrl } : {}),
+        ...(baseEntry?.proofFileName ? { proofFileName: baseEntry.proofFileName } : {}),
+        recordedByUid: params.actorUid,
+        recordedByName: params.actorName,
+        createdAt: baseEntry?.createdAt || nowIso,
+      },
+    ];
+  } else {
+    const existingSum = roundExactMoney(
+      existingPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0)
+    );
+    const diff = roundExactMoney(nextPaid - existingSum);
+    if (Math.abs(diff) < 0.005) {
+      nextPayments = existingPayments.map((p) => ({ ...p, currency: nextCurrency }));
+    } else if (diff > 0) {
+      nextPayments = [
+        ...existingPayments.map((p) => ({ ...p, currency: nextCurrency })),
+        {
+          id: generateDocumentId('pay'),
+          date: todayStr,
+          amount: diff,
+          currency: nextCurrency,
+          method: 'Bank transfer',
+          reference: params.note?.trim().slice(0, 80) || `Financial adjustment (${order.orderNumber})`,
+          recordedByUid: params.actorUid,
+          recordedByName: params.actorName,
+          createdAt: nowIso,
+        },
+      ];
+    } else {
+      // Paid total was lowered to fix a typo: consolidate cleanly to the exact corrected paid figure
+      nextPayments = [
+        {
+          id: generateDocumentId('pay'),
+          date: todayStr,
+          amount: nextPaid,
+          currency: nextCurrency,
+          method: 'Bank transfer',
+          reference: params.note?.trim().slice(0, 80) || `Corrected paid total (${order.orderNumber})`,
+          recordedByUid: params.actorUid,
+          recordedByName: params.actorName,
+          createdAt: nowIso,
+        },
+      ];
+    }
+  }
+
+  // Keep fobUsd + freightUsd + inspectionUsd + insuranceUsd aligned with totalCifUsd
+  const fixedExtrasUsd =
+    (Number(order.freightUsd) || 0) +
+    (Number(order.inspectionUsd) || 0) +
+    (Number(order.insuranceUsd) || 0);
+  const nextFobUsd =
+    nextTotalCifUsd >= fixedExtrasUsd
+      ? roundExactMoney(nextTotalCifUsd - fixedExtrasUsd)
+      : nextTotalCifUsd;
+  const resetExtras = nextTotalCifUsd < fixedExtrasUsd;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'orders', order.id), {
+    currency: nextCurrency,
+    orderCurrency: nextCurrency,
+    lockedCurrency: nextCurrency,
+    lockedExchangeRate: rate,
+    lockedRateDate: todayStr,
+    cnfPriceNative: nextCnf,
+    paidAmountNative: nextPaid,
+    balanceAmountNative: nextBalance,
+    totalCifUsd: nextTotalCifUsd,
+    fobUsd: nextFobUsd,
+    ...(resetExtras ? { freightUsd: 0, inspectionUsd: 0, insuranceUsd: 0 } : {}),
+    paidUsd: nextPaidUsd,
+    balanceUsd: nextBalanceUsd,
+    repPayments: nextPayments,
+    financialEditedAt: nowIso,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (order.trackingCode) {
+    batch.set(
+      doc(db, 'orderStatus', order.trackingCode),
+      {
+        quotedCifUsd: nextTotalCifUsd,
+        currency: nextCurrency,
+        lockedCurrency: nextCurrency,
+        lockedExchangeRate: rate,
+        lockedRateDate: todayStr,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  // Sync payment delta to Accounts (financeRecords) so Accounts & KPI dashboards stay aligned in real time
+  if (Math.abs(paidDeltaUsd) >= 0.01) {
+    const finId = generateDocumentId('fin');
+    batch.set(doc(db, 'financeRecords', finId), {
+      type: 'payment',
+      referenceCode: `ADJ-${order.orderNumber}-${Date.now().toString().slice(-4)}`.slice(0, 32),
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      counterpartyName: (order.customerCompany || order.customerName || 'Customer').trim().slice(0, 120),
+      category: 'Financial Value Adjustment',
+      amountUsd: paidDeltaUsd,
+      nativeAmount: paidDeltaNative,
+      lockedExchangeRate: rate,
+      currency: nextCurrency,
+      status: 'reconciled',
+      reconciled: true,
+      verifiedByName: params.actorName,
+      verifiedAt: nowIso,
+      transactionDate: todayStr,
+      notes:
+        params.note?.trim().slice(0, 240) ||
+        `Financial edit on ${order.orderNumber}: C&F ${formatRepMoney(nextCnf, nextCurrency)}, Paid ${formatRepMoney(nextPaid, nextCurrency)} (by ${params.actorName})`,
+      archived: false,
+      createdByUid: auth.currentUser?.uid || params.actorUid,
+      createdByName: params.actorName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'order_financials_updated',
+    targetType: 'order',
+    targetId: order.id,
+    summary: `${params.actorName} updated ${order.orderNumber} financials to C&F ${formatRepMoney(nextCnf, nextCurrency)} / Paid ${formatRepMoney(nextPaid, nextCurrency)} (Due ${formatRepMoney(nextBalance, nextCurrency)}).`,
+    before: {
+      currency: prevPricing.currency,
+      cnfPriceNative: prevPricing.cnf,
+      paidAmountNative: prevPricing.paid,
+      balanceAmountNative: prevPricing.balance,
+    },
+    after: {
+      currency: nextCurrency,
+      cnfPriceNative: nextCnf,
+      paidAmountNative: nextPaid,
+      balanceAmountNative: nextBalance,
+    },
+  });
+
+  return {
+    currency: nextCurrency,
+    cnfPriceNative: nextCnf,
+    paidAmountNative: nextPaid,
+    balanceAmountNative: nextBalance,
+    totalCifUsd: nextTotalCifUsd,
+    paidUsd: nextPaidUsd,
+    balanceUsd: nextBalanceUsd,
+  };
+}
+
+export async function updateCustomerFinancialOverride(params: {
+  customer: UserProfile;
+  currency: RepOrderCurrency;
+  customTotalValueNative: number | null;
+  customTotalPaidNative: number | null;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const { customer } = params;
+  const nextCurrency = normalizeRepCurrency(params.currency);
+  const isClearing =
+    params.customTotalValueNative === null && params.customTotalPaidNative === null;
+
+  const payload: Record<string, unknown> = isClearing
+    ? {
+        customTotalValueNative: null,
+        customTotalPaidNative: null,
+        customFinancialCurrency: null,
+        updatedAt: serverTimestamp(),
+      }
+    : {
+        preferredCurrency: nextCurrency,
+        customFinancialCurrency: nextCurrency,
+        customTotalValueNative:
+          params.customTotalValueNative !== null
+            ? Math.max(0, roundExactMoney(Number(params.customTotalValueNative) || 0))
+            : null,
+        customTotalPaidNative:
+          params.customTotalPaidNative !== null
+            ? Math.max(0, roundExactMoney(Number(params.customTotalPaidNative) || 0))
+            : null,
+        updatedAt: serverTimestamp(),
+      };
+
+  try {
+    await updateDoc(doc(db, 'users', customer.uid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${customer.uid}`);
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: isClearing ? 'customer_financial_override_cleared' : 'customer_financial_override_updated',
+    targetType: 'user',
+    targetId: customer.uid,
+    summary: isClearing
+      ? `${params.actorName} reset ${customer.displayName}'s totals back to automatic car order sum.`
+      : `${params.actorName} updated ${customer.displayName}'s custom financial totals (${nextCurrency}).`,
   });
 }
 
