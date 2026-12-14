@@ -21,18 +21,61 @@ service cloud.firestore {
         request.auth.token.email_verified == true;
     }
 
+    function normalizeRole(rawRole) {
+      return rawRole is string ? (
+        rawRole.lower() == 'super admin' || rawRole.lower() == 'super admin / owner' ? 'admin' :
+        rawRole.lower() == 'operations & logistics' ? 'operations' :
+        rawRole.lower() == 'sales team lead' ? 'team_lead' :
+        rawRole.lower() == 'sales executive' ? 'sales' :
+        rawRole.lower() == 'human resources' ? 'hr' :
+        rawRole.lower() == 'accounts & finance' ? 'accounts' :
+        rawRole.lower()
+      ) : 'customer';
+    }
+
     function isActiveUserWithRole(userDocData, allowedRoles) {
       return userDocData.get('accountStatus', 'active') != 'suspended' &&
         userDocData.get('archived', false) != true &&
-        userDocData.get('role', 'customer') in allowedRoles;
+        normalizeRole(userDocData.get('role', 'customer')) in allowedRoles;
     }
 
-    // Single-fetch role check: at most 1 exists() + 1 get() = 2 calls total
+    function isActiveUserWithModulePerm(userDocData, moduleKey, action) {
+      return userDocData.get('accountStatus', 'active') != 'suspended' &&
+        userDocData.get('archived', false) != true &&
+        userDocData.get('permissions', {}) is map &&
+        userDocData.get('permissions', {}).get(moduleKey, []) is list &&
+        action in userDocData.get('permissions', {}).get(moduleKey, []);
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0 &&
+        request.auth.token.email_verified == true;
+    }
+
+    // Safe role check matching by users/{uid} OR verified staffByEmail/{email} index
     function hasActiveRole(allowedRoles) {
       return isOwnerEmail() || (
-        isAuthenticated() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        isActiveUserWithRole(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, allowedRoles)
+        isAuthenticated() && (
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            isActiveUserWithRole(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, allowedRoles)) ||
+          (hasVerifiedEmail() &&
+            exists(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())) &&
+            isActiveUserWithRole(get(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())).data, allowedRoles))
+        )
+      );
+    }
+
+    function hasModuleAction(moduleKey, action) {
+      return isOwnerEmail() || (
+        isAuthenticated() && (
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            isActiveUserWithModulePerm(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, moduleKey, action)) ||
+          (hasVerifiedEmail() &&
+            exists(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())) &&
+            isActiveUserWithModulePerm(get(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())).data, moduleKey, action))
+        )
       );
     }
 
@@ -68,6 +111,13 @@ service cloud.firestore {
       return hasActiveRole(['owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'team_lead', 'sales']);
     }
 
+    function hasInventoryWriteRole() {
+      return hasActiveRole([
+        'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
+        'operations', 'team_lead', 'sales'
+      ]) || hasModuleAction('inventory', 'create') || hasModuleAction('inventory', 'edit');
+    }
+
     function hasAnyStaffRole() {
       return hasActiveRole([
         'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
@@ -77,6 +127,16 @@ service cloud.firestore {
 
     function isOwnerOfRecord(uid) {
       return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function isValidVehicle(data) {
+      return data.stockCode is string && data.stockCode.size() >= 1 && data.stockCode.size() <= 40 &&
+        data.make is string && data.make.size() >= 1 && data.make.size() <= 60 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        data.year is number && data.year >= 1970 && data.year <= 2030 &&
+        data.fobPriceUsd is number && data.fobPriceUsd >= 0 && data.fobPriceUsd <= 1000000 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        (!('images' in data) || (data.images is list && data.images.size() <= 10));
     }
 
     function isValidSalesPreviousWork(data) {
@@ -90,15 +150,29 @@ service cloud.firestore {
         data.dealValueUsd is number && data.dealValueUsd >= 0;
     }
 
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     // =========================================================================
     // Public Catalog & Website Content
     // =========================================================================
     match /vehicles/{vehicleId} {
       allow read: if true;
-      allow create, update: if hasActiveRole([
-        'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
-        'operations', 'team_lead', 'sales'
-      ]);
+      allow create: if isValidId(vehicleId) && isValidVehicle(request.resource.data) && hasInventoryWriteRole();
+      allow update: if isValidId(vehicleId) && isValidVehicle(request.resource.data) && (
+        hasInventoryWriteRole() || hasActiveRole(['marketing'])
+      );
+      allow delete: if isValidId(vehicleId) && hasOwnerRole();
+    }
+
+    match /inventory/{vehicleId} {
+      allow read: if true;
+      allow create: if isValidId(vehicleId) && isValidVehicle(request.resource.data) && hasInventoryWriteRole();
+      allow update: if isValidId(vehicleId) && isValidVehicle(request.resource.data) && (
+        hasInventoryWriteRole() || hasActiveRole(['marketing'])
+      );
       allow delete: if isValidId(vehicleId) && hasOwnerRole();
     }
 
@@ -176,6 +250,22 @@ service cloud.firestore {
         (isOwnerOfRecord(uid) &&
           request.resource.data.role in ['customer', 'dealer'] &&
           request.resource.data.uid == uid) ||
+        (isOwnerOfRecord(uid) &&
+          hasVerifiedEmail() &&
+          request.resource.data.uid == uid &&
+          request.resource.data.get('invitationId', '') is string &&
+          request.resource.data.get('invitationId', '').size() > 0 &&
+          exists(/databases/$(database)/documents/staffInvitations/$(request.resource.data.invitationId)) &&
+          get(/databases/$(database)/documents/staffInvitations/$(request.resource.data.invitationId)).data.status == 'pending' &&
+          get(/databases/$(database)/documents/staffInvitations/$(request.resource.data.invitationId)).data.officialEmail == request.auth.token.email.lower() &&
+          get(/databases/$(database)/documents/staffInvitations/$(request.resource.data.invitationId)).data.role == request.resource.data.role) ||
+        (isOwnerOfRecord(uid) &&
+          hasVerifiedEmail() &&
+          request.resource.data.uid == uid &&
+          exists(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())) &&
+          get(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())).data.get('accountStatus', 'active') != 'suspended' &&
+          get(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())).data.get('archived', false) != true &&
+          get(/databases/$(database)/documents/staffByEmail/$(request.auth.token.email.lower())).data.role == request.resource.data.role) ||
         ((hasManagerRole() || hasLogisticsRole()) &&
           isValidId(uid) &&
           request.resource.data.role in ['customer', 'dealer'] &&
@@ -204,9 +294,27 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && hasOwnerRole() && request.auth.uid != uid;
     }
 
-    match /staffInvitations/{inviteId} {
-      allow read: if hasHrRole() || (isAuthenticated() && resource.data.officialEmail == request.auth.token.email);
+    match /staffByEmail/{emailKey} {
+      allow read: if hasHrRole() || (
+        hasVerifiedEmail() && request.auth.token.email.lower() == emailKey
+      );
       allow create, update: if hasHrRole();
+      allow delete: if hasOwnerRole();
+    }
+
+    match /staffInvitations/{inviteId} {
+      allow read: if hasHrRole() || (
+        hasVerifiedEmail() && resource.data.officialEmail == request.auth.token.email.lower()
+      );
+      allow create: if hasHrRole();
+      allow update: if hasHrRole() || (
+        hasVerifiedEmail() &&
+        resource.data.status == 'pending' &&
+        resource.data.officialEmail == request.auth.token.email.lower() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt']) &&
+        request.resource.data.status == 'accepted' &&
+        request.resource.data.acceptedByUid == request.auth.uid
+      );
       allow delete: if isValidId(inviteId) && hasOwnerRole();
     }
 

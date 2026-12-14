@@ -240,6 +240,22 @@
       },
       "required": ["trackingCode", "buyerName", "vehicleTitle", "status"]
     },
+    "StaffEmailIndex": {
+      "title": "StaffEmailIndex",
+      "description": "Email-keyed staff role and active status index allowing Firestore rules to safely resolve Admin-created or invited staff accounts by UID or verified email",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 40 },
+        "department": { "type": "string", "maxLength": 60 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "archived": { "type": "boolean" }
+      },
+      "required": ["email", "role", "accountStatus"]
+    },
     "AuditLog": {
       "title": "AuditLog",
       "description": "Immutable compliance audit trail storing who, what, before, after, when",
@@ -258,8 +274,10 @@
   },
   "firestore": {
     "/users/{uid}": { "schema": "ClientProfile", "description": "User, customer, and dealer profiles (delete restricted to Super Admin)" },
+    "/staffByEmail/{emailKey}": { "schema": "StaffEmailIndex", "description": "Email-keyed staff role index synced by Admin/HR for safe role resolution" },
     "/inquiries/{inquiryId}": { "schema": "Inquiry", "description": "CRM buyer leads and inquiries (delete restricted to Super Admin)" },
     "/vehicles/{vehicleId}": { "schema": "Vehicle", "description": "Public vehicle inventory" },
+    "/inventory/{vehicleId}": { "schema": "Vehicle", "description": "Vehicle inventory mirror path (same RBAC as vehicles)" },
     "/vehicleInternal/{vehicleId}": { "schema": "VehicleInternalCost", "description": "Private vehicle cost & supplier data" },
     "/orders/{orderId}": { "schema": "ExportOrder", "description": "Vehicle export orders (delete restricted to Super Admin)" },
     "/chassisIndex/{chassisKey}": { "schema": "ChassisIndex", "description": "Global chassis number uniqueness index (delete restricted to Super Admin)" },

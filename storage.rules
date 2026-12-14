@@ -1,0 +1,83 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSuperAdminEmail() {
+      return isAuthenticated() &&
+        request.auth.token.email == 'techhub.wali@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidVehicleAsset() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 15 * 1024 * 1024 &&
+        (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    function isValidDocumentAsset() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 20 * 1024 * 1024 &&
+        (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType == 'application/msword' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+          request.resource.contentType == 'application/vnd.ms-excel' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+    }
+
+    // Vehicle photos & auction sheets
+    match /vehicles/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && isValidVehicleAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    match /inventory/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && isValidVehicleAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    // Company branding, hero media & CMS assets
+    match /company/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && isValidVehicleAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    // Trade documents, KYC & HR uploads
+    match /documents/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidDocumentAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    match /kyc/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidDocumentAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    match /hr/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidDocumentAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

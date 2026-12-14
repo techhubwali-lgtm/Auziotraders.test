@@ -107,6 +107,7 @@ import {
   subscribeUsers,
   subscribeVehicles,
   subscribeVessels,
+  syncStaffEmailIndex,
   toggleDocumentVisibility,
   updateFinanceRecordStatus,
   updateInquiryStaff,
@@ -736,6 +737,58 @@ export default function App() {
     realCustomerUid,
   ]);
 
+  // One-time guarded sync of staffByEmail index for Admin/HR so existing staff accounts resolve safely by UID or email in Firestore Rules
+  const syncedStaffEmailSigsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const canSyncIndex =
+      realStaff &&
+      (effectiveRole === 'owner' ||
+        effectiveRole === 'admin' ||
+        effectiveRole === 'sub_admin' ||
+        effectiveRole === 'hr');
+    if (!canSyncIndex || cloudUsers.length === 0) return;
+
+    const toSync = cloudUsers.filter((u) => {
+      if (!isStaffRole(u.role) || !u.email || !u.email.includes('@')) return false;
+      const sig = `${u.email.trim().toLowerCase()}|${u.role}|${u.accountStatus || 'active'}|${Boolean(u.archived)}`;
+      if (syncedStaffEmailSigsRef.current.has(sig)) return false;
+      try {
+        if (localStorage.getItem(`auzio_staff_idx_${u.email.trim().toLowerCase()}`) === sig) {
+          syncedStaffEmailSigsRef.current.add(sig);
+          return false;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return true;
+    });
+
+    if (toSync.length === 0) return;
+    toSync.forEach((u) => {
+      const cleanEmail = u.email.trim().toLowerCase();
+      const sig = `${cleanEmail}|${u.role}|${u.accountStatus || 'active'}|${Boolean(u.archived)}`;
+      syncedStaffEmailSigsRef.current.add(sig);
+      void syncStaffEmailIndex({
+        uid: u.uid,
+        email: cleanEmail,
+        displayName: u.displayName,
+        role: u.role,
+        department: u.department,
+        employeeCode: u.employeeCode,
+        reportingManagerName: u.reportingManagerName,
+        accountStatus: u.accountStatus || 'active',
+        archived: Boolean(u.archived),
+        permissions: u.permissions,
+      }).then(() => {
+        try {
+          localStorage.setItem(`auzio_staff_idx_${cleanEmail}`, sig);
+        } catch {
+          // ignore storage errors
+        }
+      });
+    });
+  }, [realStaff, effectiveRole, cloudUsers]);
+
   // Staff capability checks for ExchangeRate cache writes & Vessel AIS persistence
   const canPersistFxCache = Boolean(
     realStaff &&
@@ -1082,24 +1135,33 @@ export default function App() {
       }
 
       const country = getWorldCountryByCode(selectedCountryCode);
-      const created = await registerCustomerProfile({
+      const claimed = await claimPendingStaffInvitation({
         uid: cred.user.uid,
         email: cred.user.email || input.email.trim(),
-        accountType: 'customer',
         displayName: input.fullName.trim(),
-        companyName: '',
-        country: country.name,
-        defaultPortId: selectedPortId,
-        phone: '',
-        consigneeAddress: '',
       });
+      const created =
+        claimed ||
+        (await registerCustomerProfile({
+          uid: cred.user.uid,
+          email: cred.user.email || input.email.trim(),
+          accountType: 'customer',
+          displayName: input.fullName.trim(),
+          companyName: '',
+          country: country.name,
+          defaultPortId: selectedPortId,
+          phone: '',
+          consigneeAddress: '',
+        }));
 
       setCloudProfile(created);
       setNeedsProfileCompletion(false);
       setLoginModalOpen(false);
-      setActiveView('customer_portal');
+      setActiveView(isStaffRole(created.role) ? 'staff_console' : 'customer_portal');
       notify(
-        `Welcome, ${created.displayName}! Please check your email to verify your account.`
+        isStaffRole(created.role)
+          ? `Welcome to Auzio Traders Console, ${created.displayName}!`
+          : `Welcome, ${created.displayName}! Please check your email to verify your account.`
       );
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
@@ -1135,18 +1197,27 @@ export default function App() {
         if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
           return;
         }
-        const country = getWorldCountryByCode(selectedCountryCode);
-        profile = await registerCustomerProfile({
+        const claimed = await claimPendingStaffInvitation({
           uid: user.uid,
           email: user.email || input.email.trim(),
-          accountType: 'customer',
           displayName: user.displayName || input.email.split('@')[0] || 'Auzio User',
-          companyName: '',
-          country: country.name,
-          defaultPortId: selectedPortId,
-          phone: '',
-          consigneeAddress: '',
         });
+        if (claimed) {
+          profile = claimed;
+        } else {
+          const country = getWorldCountryByCode(selectedCountryCode);
+          profile = await registerCustomerProfile({
+            uid: user.uid,
+            email: user.email || input.email.trim(),
+            accountType: 'customer',
+            displayName: user.displayName || input.email.split('@')[0] || 'Auzio User',
+            companyName: '',
+            country: country.name,
+            defaultPortId: selectedPortId,
+            phone: '',
+            consigneeAddress: '',
+          });
+        }
       }
 
       if (profile.accountStatus === 'suspended') {
@@ -1989,8 +2060,8 @@ export default function App() {
                 notify('Document archived');
               }}
               onUpdateUserRole={async (uid, updates) => {
-                await adminUpdateUser(uid, updates);
                 const targetUser = users.find((u) => u.uid === uid);
+                await adminUpdateUser(uid, updates, targetUser?.email);
                 if (targetUser) {
                   await syncUserRoleChangeToHr({
                     user: targetUser,
@@ -2013,7 +2084,8 @@ export default function App() {
                 notify(`Employee invitation provisioned for ${input.officialEmail}`);
               }}
               onRevokeStaffInvitation={async (inviteId) => {
-                await revokeStaffInvitation(inviteId);
+                const inv = cloudStaffInvitations.find((i) => i.id === inviteId);
+                await revokeStaffInvitation(inviteId, inv?.officialEmail);
                 notify('Employee invitation revoked');
               }}
               onSaveSettings={async (next) => {

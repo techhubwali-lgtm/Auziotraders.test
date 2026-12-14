@@ -1981,6 +1981,25 @@ export async function syncStaffFromUsersToHr(params: {
         opCount++;
       }
 
+      batch.set(
+        doc(db, 'staffByEmail', cleanEmail),
+        {
+          uid: u.uid,
+          email: cleanEmail,
+          displayName: cleanName,
+          role: u.role,
+          department: strictDept,
+          employeeCode: code,
+          reportingManagerName: u.reportingManagerName || '',
+          accountStatus: targetStatus === 'inactive' ? 'suspended' : 'active',
+          archived: targetStatus === 'inactive',
+          ...(u.permissions ? { permissions: u.permissions } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      opCount++;
+
       runningRoster.push({
         id: u.uid,
         authUid: u.uid,
@@ -2258,6 +2277,26 @@ export async function createEmployeeWithRealLogin(params: {
     { merge: true }
   );
 
+  // 2b. Write email-keyed staff role lookup index for safe Firestore Rules resolution
+  if (cleanEmail.includes('@')) {
+    batch.set(
+      doc(db, 'staffByEmail', cleanEmail),
+      {
+        uid: authUid,
+        email: cleanEmail,
+        displayName: params.fullName.trim(),
+        role: params.role,
+        department: params.department,
+        employeeCode,
+        reportingManagerName: params.teamLeadName || '',
+        accountStatus: empStatus === 'inactive' ? 'suspended' : 'active',
+        archived: empStatus === 'inactive',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
   // 3. Write HR Employee public roster doc
   batch.set(
     doc(db, 'hrEmployees', employeeId),
@@ -2406,6 +2445,24 @@ export async function updateEmployeeAndSyncRole(params: {
               archived: params.updates.status === 'inactive',
             }
           : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  if (nextEmail && nextEmail.includes('@')) {
+    batch.set(
+      doc(db, 'staffByEmail', nextEmail),
+      {
+        uid: userUid,
+        email: nextEmail,
+        displayName: nextName,
+        role: nextRole,
+        department: nextDept,
+        employeeCode: nextCode,
+        accountStatus: nextStatus === 'inactive' ? 'suspended' : 'active',
+        archived: nextStatus === 'inactive',
         updatedAt: serverTimestamp(),
       },
       { merge: true }

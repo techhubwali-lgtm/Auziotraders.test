@@ -587,6 +587,51 @@ export async function updateCustomerProfile(
   }
 }
 
+export async function syncStaffEmailIndex(params: {
+  uid?: string;
+  email?: string;
+  displayName?: string;
+  role: PersistedUserRole;
+  department?: string;
+  employeeCode?: string;
+  reportingManagerName?: string;
+  accountStatus?: UserProfile['accountStatus'];
+  archived?: boolean;
+  permissions?: RolePermissionsMap;
+  invitationId?: string;
+}): Promise<void> {
+  const cleanEmail = (params.email || '').trim().toLowerCase().slice(0, 160);
+  if (!cleanEmail || !cleanEmail.includes('@')) return;
+  try {
+    await setDoc(
+      doc(db, 'staffByEmail', cleanEmail),
+      {
+        uid: (params.uid || '').trim().slice(0, 128),
+        email: cleanEmail,
+        ...(params.displayName ? { displayName: params.displayName.trim().slice(0, 120) } : {}),
+        role: params.role,
+        ...(params.department !== undefined
+          ? { department: params.department.trim().slice(0, 60) }
+          : {}),
+        ...(params.employeeCode !== undefined
+          ? { employeeCode: params.employeeCode.trim().slice(0, 32) }
+          : {}),
+        ...(params.reportingManagerName !== undefined
+          ? { reportingManagerName: params.reportingManagerName.trim().slice(0, 100) }
+          : {}),
+        accountStatus: params.accountStatus || 'active',
+        archived: Boolean(params.archived),
+        ...(params.permissions ? { permissions: params.permissions } : {}),
+        ...(params.invitationId ? { invitationId: params.invitationId } : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // Non-fatal if caller lacks HR/Admin role for staffByEmail index
+  }
+}
+
 export async function adminUpdateUser(
   uid: string,
   updates: {
@@ -602,7 +647,8 @@ export async function adminUpdateUser(
     accountStatus?: UserProfile['accountStatus'];
     twoFactorRequired?: boolean;
     permissions?: RolePermissionsMap;
-  }
+  },
+  fallbackEmail?: string
 ): Promise<void> {
   const path = `users/${uid}`;
   try {
@@ -638,6 +684,20 @@ export async function adminUpdateUser(
       payload.permissions = updates.permissions;
     }
     await updateDoc(doc(db, 'users', uid), payload);
+    const targetEmail = (updates.email || fallbackEmail || '').trim().toLowerCase();
+    if (targetEmail) {
+      await syncStaffEmailIndex({
+        uid,
+        email: targetEmail,
+        role: updates.role,
+        department: updates.department,
+        employeeCode: updates.employeeCode,
+        reportingManagerName: updates.reportingManagerName,
+        accountStatus: updates.accountStatus || 'active',
+        archived: updates.accountStatus === 'suspended',
+        permissions: updates.permissions,
+      });
+    }
     void recordAuditLog({
       actorRole: 'admin',
       action:
@@ -2494,6 +2554,18 @@ export async function createStaffInvitation(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    await syncStaffEmailIndex({
+      email: normalizedEmail,
+      displayName: input.employeeName,
+      role: input.role,
+      department: input.department,
+      employeeCode: input.employeeCode.trim().toUpperCase(),
+      reportingManagerName: input.reportingManagerName,
+      accountStatus: 'active',
+      archived: false,
+      permissions: input.permissions || {},
+      invitationId: id,
+    });
     void recordAuditLog({
       actorRole: 'admin',
       action: 'employee_invited',
@@ -2507,13 +2579,24 @@ export async function createStaffInvitation(
   }
 }
 
-export async function revokeStaffInvitation(inviteId: string): Promise<void> {
+export async function revokeStaffInvitation(
+  inviteId: string,
+  officialEmail?: string
+): Promise<void> {
   const path = `staffInvitations/${inviteId}`;
   try {
     await updateDoc(doc(db, 'staffInvitations', inviteId), {
       status: 'revoked',
       updatedAt: serverTimestamp(),
     });
+    if (officialEmail && officialEmail.trim()) {
+      await syncStaffEmailIndex({
+        email: officialEmail,
+        role: 'customer',
+        accountStatus: 'suspended',
+        archived: true,
+      });
+    }
     void recordAuditLog({
       actorRole: 'admin',
       action: 'employee_invitation_revoked',
@@ -2540,56 +2623,108 @@ export async function claimPendingStaffInvitation(params: {
     );
     const snap = await getDocs(q);
     const pendingDoc = snap.docs.find((d) => d.data().status === 'pending');
-    if (!pendingDoc) return null;
+    if (pendingDoc) {
+      const inv = pendingDoc.data() as Omit<StaffInvitation, 'id'>;
+      const inviteId = pendingDoc.id;
 
-    const inv = pendingDoc.data() as Omit<StaffInvitation, 'id'>;
-    const inviteId = pendingDoc.id;
+      const newProfile: UserProfile = {
+        uid: params.uid,
+        email: normalizedEmail,
+        displayName: inv.employeeName || params.displayName || 'Team Member',
+        role: inv.role,
+        department: inv.department,
+        designationLevel: inv.designationLevel,
+        employeeCode: inv.employeeCode,
+        reportingManagerName: inv.reportingManagerName || '',
+        accountStatus: 'active',
+        twoFactorRequired: Boolean(inv.twoFactorRequired),
+        permissions: inv.permissions || {},
+        companyName: 'AUZIO TRADERS',
+        country: 'Japan',
+        defaultPortId: 'mombasa-ke',
+        phone: '',
+        consigneeAddress: 'Yokohama, Japan',
+        assignedRepName: '',
+        assignedRepEmail: '',
+        verified: true,
+        archived: false,
+      };
 
-    const newProfile: UserProfile = {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', params.uid), {
+        ...newProfile,
+        invitationId: inviteId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'staffInvitations', inviteId), {
+        status: 'accepted',
+        acceptedByUid: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      void recordAuditLog({
+        actorRole: inv.role,
+        action: 'employee_invitation_accepted',
+        targetType: 'user',
+        targetId: params.uid,
+        summary: `${newProfile.displayName} (${normalizedEmail}) activated invited ${inv.department} (${inv.role}) account.`,
+      });
+      return newProfile;
+    }
+
+    // Fallback: match pre-provisioned staff account by verified email index
+    const emailIdxSnap = await getDoc(doc(db, 'staffByEmail', normalizedEmail));
+    if (!emailIdxSnap.exists()) return null;
+    const idxData = emailIdxSnap.data() as {
+      role?: PersistedUserRole;
+      displayName?: string;
+      department?: string;
+      employeeCode?: string;
+      reportingManagerName?: string;
+      accountStatus?: UserProfile['accountStatus'];
+      archived?: boolean;
+      permissions?: RolePermissionsMap;
+    };
+    const staffRole = idxData.role;
+    if (
+      !staffRole ||
+      staffRole === 'customer' ||
+      staffRole === 'dealer' ||
+      idxData.accountStatus === 'suspended' ||
+      idxData.archived
+    ) {
+      return null;
+    }
+
+    const linkedProfile: UserProfile = {
       uid: params.uid,
       email: normalizedEmail,
-      displayName: inv.employeeName || params.displayName || 'Team Member',
-      role: inv.role,
-      department: inv.department,
-      designationLevel: inv.designationLevel,
-      employeeCode: inv.employeeCode,
-      reportingManagerName: inv.reportingManagerName || '',
+      displayName: idxData.displayName || params.displayName || normalizedEmail.split('@')[0],
+      role: staffRole,
+      department: idxData.department || 'Sales',
+      employeeCode: idxData.employeeCode || '',
+      reportingManagerName: idxData.reportingManagerName || '',
       accountStatus: 'active',
-      twoFactorRequired: Boolean(inv.twoFactorRequired),
-      permissions: inv.permissions || {},
+      permissions: idxData.permissions || {},
       companyName: 'AUZIO TRADERS',
       country: 'Japan',
-      defaultPortId: 'mombasa-ke',
+      defaultPortId: 'southampton-uk',
       phone: '',
-      consigneeAddress: 'Yokohama, Japan',
+      consigneeAddress: '',
       assignedRepName: '',
       assignedRepEmail: '',
       verified: true,
       archived: false,
     };
 
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'users', params.uid), {
-      ...newProfile,
-      invitationId: inviteId,
+    await setDoc(doc(db, 'users', params.uid), {
+      ...linkedProfile,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'staffInvitations', inviteId), {
-      status: 'accepted',
-      acceptedByUid: params.uid,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
-
-    void recordAuditLog({
-      actorRole: inv.role,
-      action: 'employee_invitation_accepted',
-      targetType: 'user',
-      targetId: params.uid,
-      summary: `${newProfile.displayName} (${normalizedEmail}) activated invited ${inv.department} (${inv.role}) account.`,
-    });
-    return newProfile;
+    return linkedProfile;
   } catch {
     return null;
   }
