@@ -183,10 +183,12 @@ export interface Vehicle {
   originPort: OriginPort;
   volumeM3: number;
   fobPriceUsd: number;
+  fobPriceJpy?: number;
   sellingCurrency?: CurrencyCode;
   costPriceUsd?: number; // Populated only for Owner/Admin/Manager/Finance from private vehicleInternal
   showOnWebsite?: boolean;
   auctionSheetUrl?: string;
+  auctionSheetName?: string;
   reservationRequestedByUid?: string;
   reservationRequestedByName?: string;
   reservationStatus?: 'none' | 'pending' | 'approved' | 'rejected';

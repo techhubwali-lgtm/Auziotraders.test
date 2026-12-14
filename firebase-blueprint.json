@@ -12,6 +12,9 @@
         "year": { "type": "number" },
         "chassisCode": { "type": "string" },
         "fobPriceUsd": { "type": "number" },
+        "fobPriceJpy": { "type": "number" },
+        "auctionSheetUrl": { "type": "string" },
+        "auctionSheetName": { "type": "string" },
         "status": { "type": "string" },
         "showOnWebsite": { "type": "boolean" },
         "archived": { "type": "boolean" }

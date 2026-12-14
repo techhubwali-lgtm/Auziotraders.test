@@ -1961,7 +1961,11 @@ export function CatalogView({
                                   </div>
                                 )}
                                 <span className="text-[12px] text-slate-500 tabular-nums">
-                                  {isSoldStat ? 'Ref. FOB' : `FOB ${fmt(vehicle.fobPriceUsd)}`}
+                                  {isSoldStat
+                                    ? 'Ref. FOB'
+                                    : vehicle.fobPriceJpy && vehicle.fobPriceJpy > 0
+                                      ? `FOB ${formatJpyConverted(vehicle.fobPriceJpy, currency, liveFxRates || settings.exchangeRates)}`
+                                      : `FOB ${fmt(vehicle.fobPriceUsd)}`}
                                 </span>
                               </div>
                               {ukLandedEst && (

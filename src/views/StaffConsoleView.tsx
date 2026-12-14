@@ -96,9 +96,9 @@ import {
   updateSourcingRequestDetails,
 } from '../services/enterpriseService';
 import {
-  calculateUkLandedEstimate,
   formatUsdInCurrency,
   getDaysInStock,
+  getVehicleFixedPriceJpy,
   parseCsvText,
 } from '../utils/formatters';
 import type {
@@ -863,7 +863,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             id: `veh-${v.id}`,
             category: 'Vehicle',
             title: `${v.stockCode} — ${v.year} ${v.make} ${v.model}`,
-            subtitle: `${v.status.toUpperCase()} · ${fmt(v.fobPriceUsd)}`,
+            subtitle: `${v.status.toUpperCase()} · ¥${getVehicleFixedPriceJpy(v, fxRates.JPY || 152).toLocaleString()}`,
             section: 'inventory',
             onSelect: () => setInvSearch(v.stockCode),
           });
@@ -1055,7 +1055,12 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         if (!make || !model) continue;
         const stockCode = (row.stockCode || row.stock_code || '').trim() || generateNextStockCode(workingVehicles);
         const year = Number(row.year || row.Year) || new Date().getFullYear() - 3;
-        const fobPriceUsd = Number(row.fobPriceUsd || row.price_usd || row.fob || 0) || 12000;
+        const rawJpy = Number(row.fobPriceJpy || row.price_jpy || row.jpy || 0);
+        const fobPriceUsd =
+          rawJpy > 0
+            ? Math.round(rawJpy / 152)
+            : Number(row.fobPriceUsd || row.price_usd || row.fob || 0) || 12000;
+        const fobPriceJpy = rawJpy > 0 ? Math.round(rawJpy) : Math.round(fobPriceUsd * 152);
         const mileageKm = Number(row.mileageKm || row.mileage || 0) || 45000;
         const chassisCode = (row.chassisCode || row.chassis || 'TBD-000000').trim().toUpperCase();
         await saveVehicle({
@@ -1079,6 +1084,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           chassisCode,
           originPort: 'Yokohama',
           volumeM3: 15,
+          fobPriceJpy,
           fobPriceUsd,
           sellingCurrency: 'JPY',
           showOnWebsite: true,
@@ -1113,7 +1119,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   };
 
   const handleShareVehicleSpec = async (v: Vehicle) => {
-    const landed = calculateUkLandedEstimate({ carPriceUsd: v.fobPriceUsd, shippingUsd: 1450 });
+    const exactJpy = getVehicleFixedPriceJpy(v, fxRates.JPY || 152);
     const specText = [
       `${settings.companyName || 'Auzio Traders'} — Vehicle Specification`,
       `Stock #: ${v.stockCode}`,
@@ -1121,8 +1127,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       `Chassis: ${v.chassisCode} | Mileage: ${v.mileageKm.toLocaleString()} km`,
       `Engine: ${v.engineCc.toLocaleString()}cc | ${v.fuelType} | ${v.transmission} | ${v.steering}`,
       `Grade: ${v.auctionReport?.exteriorGrade || '—'} / ${v.auctionReport?.interiorGrade || '—'}`,
-      `FOB Price: ${formatUsdInCurrency(v.fobPriceUsd, 'JPY', fxRates)}`,
-      `UK Landed Estimate (incl. 10% duty + 20% VAT): ${formatUsdInCurrency(landed.totalLandedUsd, 'JPY', fxRates)}`,
+      `Selling Price (JPY): ¥${exactJpy.toLocaleString()}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(specText);
@@ -2167,7 +2172,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           <th className="px-4 py-3 font-semibold">Vehicle</th>
                           <th className="px-4 py-3 font-semibold">Port &amp; Age</th>
                           <th className="px-4 py-3 font-semibold">Specs</th>
-                          <th className="px-4 py-3 font-semibold text-right">Selling / Landed Est.</th>
+                          <th className="px-4 py-3 font-semibold text-right">Selling Price (JPY ¥)</th>
                           <th className="px-4 py-3 font-semibold">Status</th>
                           <th className="px-4 py-3 font-semibold text-right">Actions</th>
                         </tr>
@@ -2175,7 +2180,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       <tbody className="divide-y divide-[#E5E7EB]">
                         {pagedVehicles.map((v) => {
                           const days = getDaysInStock(v.createdAt);
-                          const landed = calculateUkLandedEstimate({ carPriceUsd: v.fobPriceUsd, shippingUsd: 1450 });
+                          const exactJpy = getVehicleFixedPriceJpy(v, fxRates.JPY || 152);
                           const pendingRes = v.reservationStatus === 'pending';
                           return (
                             <tr
@@ -2227,10 +2232,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               </td>
                               <td className="px-4 py-3 text-right tabular-nums">
                                 <div className="font-bold text-[#111827]">
-                                  {formatUsdInCurrency(v.fobPriceUsd, 'JPY', fxRates)}
-                                </div>
-                                <div className="text-[11px] text-[#6B7280]">
-                                  UK Est. {formatUsdInCurrency(landed.totalLandedUsd, 'JPY', fxRates)}
+                                  ¥{exactJpy.toLocaleString()}
                                 </div>
                               </td>
                               <td className="px-4 py-3 space-y-1">
@@ -2987,8 +2989,6 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           key={editingVehicle?.id || 'new-vehicle'}
           vehicle={editingVehicle}
           existingVehicles={vehicles}
-          existingInternalCost={editingVehicle ? vehicleInternalCosts[editingVehicle.id] || null : null}
-          canManageCost={canViewCostAndMargin(role, staffProfile)}
           jpyRate={fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152}
           actorRole={role}
           actorName={staffProfile?.displayName || 'Staff'}

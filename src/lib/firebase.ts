@@ -153,7 +153,7 @@ export async function reauthenticateCurrentUser(password?: string): Promise<void
 // skip waiting on subsequent uploads in the same session.
 let storageUnavailableForSession = false;
 
-const STORAGE_TIMEOUT_MS = 3000;
+const STORAGE_TIMEOUT_MS = 8000;
 const DECODE_TIMEOUT_MS = 6000;
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 
@@ -329,7 +329,15 @@ export async function uploadFileAsset(
   // Step 1: For images, optimize on the client first so both Storage and inline fallback are fast & size-safe.
   let preparedDataUrl: string | null = null;
   let uploadPayload: Blob | File = file;
-  let contentType = file.type || 'application/octet-stream';
+  let contentType =
+    file.type ||
+    (/\.pdf$/i.test(file.name)
+      ? 'application/pdf'
+      : /\.png$/i.test(file.name)
+        ? 'image/png'
+        : /\.jpe?g$/i.test(file.name)
+          ? 'image/jpeg'
+          : 'application/octet-stream');
 
   if (image) {
     const compressed = await compressImageToSafeDataUrl(file, folder);

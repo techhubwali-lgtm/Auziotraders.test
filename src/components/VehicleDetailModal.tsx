@@ -479,7 +479,9 @@ export function VehicleDetailModal({
                         : `FOB ${activeVehicle.originPort}, Japan`}
                   </div>
                   <div className="text-2xl font-bold tabular-nums text-slate-950">
-                    {fmt(activeVehicle.fobPriceUsd)}
+                    {activeVehicle.fobPriceJpy && activeVehicle.fobPriceJpy > 0
+                      ? formatJpyConverted(activeVehicle.fobPriceJpy, currency, settings.exchangeRates)
+                      : fmt(activeVehicle.fobPriceUsd)}
                   </div>
                   {activeVehicle.auctionSourceMeta && (
                     <div className="text-[11px] tabular-nums text-red-800 mt-1 space-y-0.5">

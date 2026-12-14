@@ -1426,10 +1426,15 @@ export async function saveVehicle(
     bodyType: vehicle.bodyType,
     originPort: vehicle.originPort,
     volumeM3: Math.min(40, Math.max(5, Number(vehicle.volumeM3))),
-    fobPriceUsd: Math.min(500000, Math.max(500, Math.round(vehicle.fobPriceUsd))),
-    sellingCurrency: vehicle.sellingCurrency || 'GBP',
+    fobPriceJpy:
+      typeof vehicle.fobPriceJpy === 'number' && Number.isFinite(vehicle.fobPriceJpy)
+        ? Math.max(0, Math.round(vehicle.fobPriceJpy))
+        : Math.max(0, Math.round((vehicle.fobPriceUsd || 0) * 152)),
+    fobPriceUsd: Math.min(1000000, Math.max(0, Math.round(vehicle.fobPriceUsd || 0))),
+    sellingCurrency: 'JPY',
     showOnWebsite: vehicle.showOnWebsite !== false,
     auctionSheetUrl: (vehicle.auctionSheetUrl || '').trim(),
+    auctionSheetName: (vehicle.auctionSheetName || '').trim().slice(0, 160),
     status: vehicle.status,
     featured: Boolean(vehicle.featured),
     archived: Boolean(vehicle.archived),

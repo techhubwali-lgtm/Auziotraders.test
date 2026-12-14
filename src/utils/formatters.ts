@@ -103,6 +103,26 @@ export function formatUsdInCurrency(
   return formatNativeCurrency(safeUsd * rate, upper);
 }
 
+/**
+ * Return the exact fixed JPY selling price saved on a vehicle verbatim
+ * (never recalculated via global exchange rates). Only falls back to USD*rate
+ * for legacy vehicles created before exact fobPriceJpy existed.
+ */
+export function getVehicleFixedPriceJpy(
+  vehicle: { fobPriceJpy?: number | null; fobPriceUsd?: number | null },
+  fallbackJpyRate = 152
+): number {
+  if (
+    typeof vehicle.fobPriceJpy === 'number' &&
+    Number.isFinite(vehicle.fobPriceJpy) &&
+    vehicle.fobPriceJpy > 0
+  ) {
+    return Math.round(vehicle.fobPriceJpy);
+  }
+  const safeRate = fallbackJpyRate > 0 ? fallbackJpyRate : 152;
+  return Math.max(0, Math.round((vehicle.fobPriceUsd || 0) * safeRate));
+}
+
 export interface UkLandedEstimate {
   carPriceUsd: number;
   shippingUsd: number;
