@@ -36,6 +36,7 @@ import {
   syncStaffFromUsersToHr,
   updateEmployeeAndSyncRole,
   updateLeaveRequestStage,
+  updatePayrollRunCommission,
 } from '../../services/enterpriseService';
 import {
   ConfirmModal,
@@ -183,8 +184,9 @@ export function HrManagementPanel({
   canApprove,
   onToast,
 }: HrManagementPanelProps) {
-  const showSalaries = canViewHrSalaries(currentRole);
+  const showSalaries = canViewHrSalaries(currentRole, currentUser);
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
+  const canEditHr = canEdit || isSuperAdmin;
   const isSelfOnly = !canEdit && !canApprove;
 
   const [activeTab, setActiveTab] = useState<'directory' | 'attendance' | 'leave' | 'payroll' | 'self'>(
@@ -218,6 +220,7 @@ export function HrManagementPanel({
   const [baseSalaryInput, setBaseSalaryInput] = useState<string>('120000');
   const [commissionTier, setCommissionTier] = useState<string>('Standard');
   const [perVehicleCommissionInput, setPerVehicleCommissionInput] = useState<string>('15000');
+  const [commissionRatePctInput, setCommissionRatePctInput] = useState<string>('0');
   const [empStatus, setEmpStatus] = useState<HrEmployee['status']>('active');
   const [bankName, setBankName] = useState('');
   const [bankAccountNumber, setBankAccountNumber] = useState('');
@@ -244,9 +247,13 @@ export function HrManagementPanel({
   const [leaveEnd, setLeaveEnd] = useState(new Date().toISOString().slice(0, 10));
   const [leaveReason, setLeaveReason] = useState('');
 
-  // Payroll state
+  // Payroll state & editable commission overrides
   const [payrollMonth, setPayrollMonth] = useState(new Date().toISOString().slice(0, 7));
   const [payslipPreview, setPayslipPreview] = useState<HrPayrollRun | null>(null);
+  const [payrollCommissionDrafts, setPayrollCommissionDrafts] = useState<Record<string, string>>({});
+  const [editingPayrollRunId, setEditingPayrollRunId] = useState<string | null>(null);
+  const [editingPayrollCommValue, setEditingPayrollCommValue] = useState<string>('');
+  const [savingPayrollComm, setSavingPayrollComm] = useState(false);
 
   const fxPkrPerUsd = rates.PKR && rates.PKR > 0 ? rates.PKR : 278;
 
@@ -569,6 +576,7 @@ export function HrManagementPanel({
     setBaseSalaryInput('120000');
     setCommissionTier('Standard');
     setPerVehicleCommissionInput('15000');
+    setCommissionRatePctInput('0');
     setEmpStatus('active');
     setBankName('');
     setBankAccountNumber('');
@@ -600,6 +608,7 @@ export function HrManagementPanel({
     setPerVehicleCommissionInput(
       String(Math.max(0, Math.round(emp.perVehicleCommissionPkr ?? 0)))
     );
+    setCommissionRatePctInput(String(Math.max(0, Number(emp.commissionRatePct ?? 0))));
     setEmpStatus(emp.status || 'active');
     setBankName(priv?.bankName || '');
     setBankAccountNumber(priv?.iban || priv?.bankAccountNumber || '');
@@ -630,10 +639,13 @@ export function HrManagementPanel({
     if (!STRICT_EMAIL_REGEX.test(trimmedEmail)) {
       errs.email = 'Enter a valid email address (name@domain.com).';
     } else if (
-      !editingEmp &&
-      visibleRoster.some((emp) => emp.email.trim().toLowerCase() === trimmedEmail)
+      visibleRoster.some(
+        (emp) =>
+          emp.id !== editingEmp?.id &&
+          emp.email.trim().toLowerCase() === trimmedEmail
+      )
     ) {
-      errs.email = 'An employee with this email already exists.';
+      errs.email = 'Another employee already uses this email address.';
     }
     if (!editingEmp) {
       if (!isValidIntlPhone(trimmedPhone)) {
@@ -649,12 +661,23 @@ export function HrManagementPanel({
     if (!roleOption) {
       errs.role = 'Select a valid role.';
     }
-    if (editingEmp && isSuperAdmin && !/^EMP-\d{3,}$/i.test(trimmedCode)) {
-      errs.employeeCode = 'Employee ID must follow sequential format (e.g. EMP-001).';
+    if (canEditHr) {
+      if (!/^[A-Z0-9][A-Z0-9_-]{1,31}$/i.test(trimmedCode)) {
+        errs.employeeCode = 'Enter a valid Employee Number (e.g. EMP-001 or EMP-2026-001).';
+      } else if (
+        visibleRoster.some(
+          (emp) =>
+            emp.id !== editingEmp?.id &&
+            (emp.employeeCode || '').trim().toUpperCase() === trimmedCode
+        )
+      ) {
+        errs.employeeCode = 'Another employee already has this Employee Number.';
+      }
     }
 
     const parsedSalary = Number(baseSalaryInput || 0);
     const parsedCommission = Number(perVehicleCommissionInput || 0);
+    const parsedCommissionPct = Number(commissionRatePctInput || 0);
 
     if (showSalaries) {
       if (!Number.isFinite(parsedSalary) || parsedSalary < 0) {
@@ -663,6 +686,9 @@ export function HrManagementPanel({
       if (!Number.isFinite(parsedCommission) || parsedCommission < 0) {
         errs.perVehicleCommissionPkr =
           'Enter a valid numeric Per-Vehicle Commission (PKR) (0 or higher).';
+      }
+      if (!Number.isFinite(parsedCommissionPct) || parsedCommissionPct < 0 || parsedCommissionPct > 50) {
+        errs.commissionRatePct = 'Enter a commission percentage between 0 and 50.';
       }
     }
 
@@ -675,6 +701,10 @@ export function HrManagementPanel({
       0,
       Math.round(Number.isFinite(parsedCommission) ? parsedCommission : 0)
     );
+    const safeCommissionPct = Math.max(
+      0,
+      Math.min(50, Number.isFinite(parsedCommissionPct) ? parsedCommissionPct : 0)
+    );
     const cleanPhone = trimmedPhone === '+92' ? '' : trimmedPhone;
 
     setSavingEmp(true);
@@ -683,7 +713,7 @@ export function HrManagementPanel({
         await updateEmployeeAndSyncRole({
           employee: editingEmp,
           updates: {
-            ...(isSuperAdmin ? { employeeCode: trimmedCode } : {}),
+            ...(canEditHr ? { employeeCode: trimmedCode, email: trimmedEmail } : {}),
             fullName: trimmedName,
             phone: cleanPhone,
             department,
@@ -699,6 +729,7 @@ export function HrManagementPanel({
                   baseSalaryUsd: Math.round(safeSalaryPkr / fxPkrPerUsd),
                   commissionTier,
                   perVehicleCommissionPkr: safeCommissionPkr,
+                  commissionRatePct: safeCommissionPct,
                 }
               : {}),
           },
@@ -715,12 +746,12 @@ export function HrManagementPanel({
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
         });
-        onToast(`Updated ${trimmedName} — HR details & role synced with Users & Roles`);
+        onToast(`Updated ${trimmedName} (${trimmedCode}) — HR details, email & commissions synced`);
       } else {
         const res = await createEmployeeWithRealLogin({
           existingEmployees: visibleRoster,
           existingUsers: users,
-          employeeCode: nextAutoEmployeeCode,
+          employeeCode: trimmedCode || nextAutoEmployeeCode,
           fullName: trimmedName,
           email: trimmedEmail,
           phone: cleanPhone,
@@ -735,6 +766,7 @@ export function HrManagementPanel({
           teamLeadName: lead?.displayName || '',
           baseSalaryPkr: safeSalaryPkr,
           fxPkrPerUsd,
+          commissionRatePct: safeCommissionPct,
           commissionTier,
           perVehicleCommissionPkr: safeCommissionPkr,
           bankName,
@@ -1636,7 +1668,7 @@ export function HrManagementPanel({
                   const basePkr = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
                   const perf = perfByEmpId[emp.id] || { ordersCount: 0, revenueUsd: 0 };
                   const perVehComm = emp.perVehicleCommissionPkr ?? 0;
-                  const commPkr =
+                  const calculatedCommPkr =
                     perVehComm > 0
                       ? perf.ordersCount * perVehComm
                       : Math.round(
@@ -1645,6 +1677,18 @@ export function HrManagementPanel({
                   const existingRun = payrollRuns.find(
                     (r) => r.employeeId === emp.id && r.month === payrollMonth
                   );
+                  const draftKey = `${payrollMonth}:${emp.id}`;
+                  const hasDraftComm = payrollCommissionDrafts[draftKey] !== undefined;
+                  const effectiveCommPkr = existingRun
+                    ? existingRun.commissionPkr
+                    : hasDraftComm
+                      ? Math.max(0, Math.round(Number(payrollCommissionDrafts[draftKey]) || 0))
+                      : calculatedCommPkr;
+                  const effectiveNetPkr = existingRun
+                    ? existingRun.netPayPkr
+                    : basePkr + effectiveCommPkr;
+                  const isEditingProcessed = existingRun && editingPayrollRunId === existingRun.id;
+
                   return (
                     <tr key={emp.id}>
                       <td className="px-4 py-3">
@@ -1654,9 +1698,96 @@ export function HrManagementPanel({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">PKR {basePkr.toLocaleString()}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">PKR {commPkr.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {existingRun ? (
+                          isEditingProcessed ? (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={editingPayrollCommValue}
+                                onChange={(e) => setEditingPayrollCommValue(e.target.value)}
+                                className="w-28 h-8 rounded-lg border border-[#CBD5E1] bg-white px-2 text-right text-[13px] tabular-nums"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingPayrollComm}
+                                onClick={async () => {
+                                  setSavingPayrollComm(true);
+                                  try {
+                                    await updatePayrollRunCommission({
+                                      run: existingRun,
+                                      commissionPkr: Number(editingPayrollCommValue) || 0,
+                                      actorRole: currentRole,
+                                      actorName: currentUser?.displayName || 'HR',
+                                    });
+                                    setEditingPayrollRunId(null);
+                                    onToast(`Updated ${payrollMonth} commission for ${emp.fullName}`);
+                                  } catch (err) {
+                                    onToast(err instanceof Error ? err.message : 'Failed to update commission.');
+                                  } finally {
+                                    setSavingPayrollComm(false);
+                                  }
+                                }}
+                                className="h-8 rounded-lg bg-[#DC2626] px-2.5 text-[11px] font-semibold text-white hover:bg-[#B91C1C] cursor-pointer disabled:opacity-60"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPayrollRunId(null)}
+                                className="h-8 rounded-lg border border-[#E2E8F0] px-2 text-[11px] text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <span>PKR {effectiveCommPkr.toLocaleString()}</span>
+                              {canEditHr && (
+                                <button
+                                  type="button"
+                                  title="Edit payroll commission"
+                                  onClick={() => {
+                                    setEditingPayrollRunId(existingRun.id);
+                                    setEditingPayrollCommValue(String(existingRun.commissionPkr || 0));
+                                  }}
+                                  className="p-1 rounded border border-[#E2E8F0] text-[#64748B] hover:text-[#DC2626] hover:border-[#DC2626] cursor-pointer"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          )
+                        ) : canEditHr ? (
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <span className="text-[11px] text-[#64748B]">PKR</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              aria-label={`Commission PKR for ${emp.fullName}`}
+                              value={
+                                hasDraftComm
+                                  ? payrollCommissionDrafts[draftKey]
+                                  : String(calculatedCommPkr)
+                              }
+                              onChange={(e) =>
+                                setPayrollCommissionDrafts((prev) => ({
+                                  ...prev,
+                                  [draftKey]: e.target.value,
+                                }))
+                              }
+                              className="w-28 h-8 rounded-lg border border-[#CBD5E1] bg-white px-2 text-right text-[13px] font-medium text-[#0F172A] tabular-nums focus:border-[#0F172A] focus:outline-none"
+                            />
+                          </div>
+                        ) : (
+                          <>PKR {effectiveCommPkr.toLocaleString()}</>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                        PKR {(basePkr + commPkr).toLocaleString()}
+                        PKR {effectiveNetPkr.toLocaleString()}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge tone={existingRun ? 'green' : 'neutral'}>
@@ -1676,18 +1807,26 @@ export function HrManagementPanel({
                           <button
                             type="button"
                             onClick={async () => {
-                              await runMonthlyPayrollAndPostExpense({
-                                month: payrollMonth,
-                                employee: emp,
-                                baseSalaryPkr: basePkr,
-                                commissionPkr: commPkr,
-                                deductionsPkr: 0,
-                                fxPkrPerUsd,
-                                postToAccounts: true,
-                                actorRole: currentRole,
-                                actorName: currentUser?.displayName || 'HR',
-                              });
-                              onToast(`Processed ${payrollMonth} PKR payroll & posted to Accounts`);
+                              try {
+                                await runMonthlyPayrollAndPostExpense({
+                                  month: payrollMonth,
+                                  employee: emp,
+                                  baseSalaryPkr: basePkr,
+                                  commissionPkr: effectiveCommPkr,
+                                  deductionsPkr: 0,
+                                  fxPkrPerUsd,
+                                  postToAccounts: true,
+                                  actorRole: currentRole,
+                                  actorName: currentUser?.displayName || 'HR',
+                                });
+                                onToast(`Processed ${payrollMonth} PKR payroll & posted to Accounts`);
+                              } catch (err) {
+                                onToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to process payroll run.'
+                                );
+                              }
                             }}
                             className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#DC2626] px-3 text-[12px] font-semibold text-white hover:bg-[#B91C1C] cursor-pointer"
                           >
@@ -1808,12 +1947,12 @@ export function HrManagementPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                Employee ID (Sequential)
+                Employee Number / ID *
               </label>
               <input
                 type="text"
-                value={editingEmp ? employeeCodeInput : nextAutoEmployeeCode}
-                disabled={!editingEmp || !isSuperAdmin}
+                value={employeeCodeInput}
+                disabled={!canEditHr}
                 onChange={(e) => setEmployeeCodeInput(e.target.value.toUpperCase())}
                 placeholder="EMP-001"
                 className="auzio-input font-mono font-semibold disabled:bg-[#F8FAFC] disabled:text-[#475569]"
@@ -1838,14 +1977,14 @@ export function HrManagementPanel({
               <input
                 type="email"
                 value={email}
-                disabled={Boolean(editingEmp)}
+                disabled={!canEditHr}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@auziotraders.com"
                 className="auzio-input disabled:bg-[#F8FAFC]"
               />
               {editingEmp && (
                 <p className="mt-1 text-[11px] text-[#64748B]">
-                  Login email &amp; password credentials are preserved automatically.
+                  Updates work email across Human Resources and Users &amp; Roles.
                 </p>
               )}
               <FieldError error={empErrors.email} />
@@ -1990,6 +2129,22 @@ export function HrManagementPanel({
                     className="auzio-input tabular-nums"
                   />
                   <FieldError error={empErrors.perVehicleCommissionPkr} />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                    Commission Rate (% of Revenue)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step="any"
+                    value={commissionRatePctInput}
+                    onChange={(e) => setCommissionRatePctInput(e.target.value)}
+                    placeholder="0"
+                    className="auzio-input tabular-nums"
+                  />
+                  <FieldError error={empErrors.commissionRatePct} />
                 </div>
                 <div>
                   <label className="block text-[12px] text-[#64748B] mb-1">CNIC / National ID</label>

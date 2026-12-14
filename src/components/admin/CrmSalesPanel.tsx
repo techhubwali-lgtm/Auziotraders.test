@@ -225,7 +225,9 @@ export function CrmSalesPanel({
   const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const isSalesRepOnly = currentRole === 'sales';
-  const showCommissionCalc = !isSalesRepOnly && isManagerPlusRole(currentRole);
+  const isHrRole = currentRole === 'hr';
+  const showCommissionCalc = !isSalesRepOnly && (isManagerPlusRole(currentRole) || isHrRole);
+  const canEditSalesTargets = isSuperAdmin || isHrRole || (canEdit && isManagerPlusRole(currentRole));
   const allowCsvExport = canExport && canExportCsv(currentRole);
   const canReviewKyc = isManagerPlusRole(currentRole) || currentRole === 'accounts';
 
@@ -2167,7 +2169,7 @@ export function CrmSalesPanel({
       {/* SUBTAB 2: SALES TARGETS & TEAM PERFORMANCE */}
       {salesSubTab === 'targets' && (
         <div className="space-y-5">
-          {canCreate && (
+          {(canCreate || canEditSalesTargets) && (
             <div className="flex justify-end">
               <button
                 type="button"
@@ -2180,7 +2182,7 @@ export function CrmSalesPanel({
             </div>
           )}
 
-          {showTargetForm && canCreate && (
+          {showTargetForm && (canCreate || canEditSalesTargets) && (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -2371,7 +2373,7 @@ export function CrmSalesPanel({
                           <div className="text-xs text-[#64748B]">{t.staffEmail}</div>
                         )}
                       </div>
-                      {isSuperAdmin && (
+                      {(canEditSalesTargets || isSuperAdmin) && (
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
@@ -2394,15 +2396,17 @@ export function CrmSalesPanel({
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingTarget(t)}
-                            title={`Delete target for ${t.staffName}`}
-                            aria-label={`Delete target for ${t.staffName}`}
-                            className="p-1.5 text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingTarget(t)}
+                              title={`Delete target for ${t.staffName}`}
+                              aria-label={`Delete target for ${t.staffName}`}
+                              className="p-1.5 text-[#DC2626] hover:bg-[#FEF2F2] rounded-md cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

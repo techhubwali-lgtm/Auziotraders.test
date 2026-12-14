@@ -282,7 +282,7 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow read: if hasActiveRole([
           'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager',
-          'accounts', 'operations'
+          'accounts', 'operations', 'hr'
         ]) ||
         (resource.data.assignedRepUid == request.auth.uid && hasActiveRole(['team_lead', 'sales'])) ||
         (resource.data.teamLeadUid == request.auth.uid && hasActiveRole(['team_lead'])) ||
@@ -434,17 +434,20 @@ service cloud.firestore {
           request.resource.data.type in ['invoice', 'payment', 'expense']) ||
         (hasSalesRole() &&
           request.resource.data.createdByUid == request.auth.uid &&
-          request.resource.data.type in ['invoice', 'payment']);
+          request.resource.data.type in ['invoice', 'payment']) ||
+        (hasHrRole() &&
+          request.resource.data.createdByUid == request.auth.uid &&
+          request.resource.data.type == 'expense');
       allow update: if hasFinanceRole();
       allow delete: if isValidId(recordId) && hasOwnerRole();
     }
 
     match /salesTargets/{targetId} {
       allow read: if hasActiveRole([
-          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
+          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts', 'hr'
         ]) ||
         (resource.data.staffEmail == request.auth.token.email && hasActiveRole(['team_lead', 'sales']));
-      allow create, update: if hasManagerRole();
+      allow create, update: if hasManagerRole() || hasHrRole();
       allow delete: if isValidId(targetId) && hasOwnerRole();
     }
 

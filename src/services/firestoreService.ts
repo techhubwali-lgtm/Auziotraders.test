@@ -594,6 +594,7 @@ export async function adminUpdateUser(
     verified: boolean;
     assignedRepName: string;
     assignedRepEmail: string;
+    email?: string;
     department?: string;
     designationLevel?: UserProfile['designationLevel'];
     employeeCode?: string;
@@ -612,6 +613,9 @@ export async function adminUpdateUser(
       assignedRepEmail: updates.assignedRepEmail.trim().slice(0, 120),
       updatedAt: serverTimestamp(),
     };
+    if (typeof updates.email === 'string' && updates.email.trim()) {
+      payload.email = updates.email.trim().toLowerCase().slice(0, 160);
+    }
     if (typeof updates.department === 'string') {
       payload.department = updates.department.trim().slice(0, 60);
     }

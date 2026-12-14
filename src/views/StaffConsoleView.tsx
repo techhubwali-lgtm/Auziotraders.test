@@ -297,6 +297,7 @@ interface StaffConsoleViewProps {
     updates: {
       role: PersistedUserRole;
       verified: boolean;
+      email?: string;
       assignedRepName: string;
       assignedRepEmail: string;
       department?: string;
@@ -555,7 +556,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     if (canViewCostAndMargin(role)) {
       unsubs.push(subscribeVehicleInternalCosts(true, setVehicleInternalCosts));
     }
-    if (canViewHrSalaries(role)) {
+    if (canViewHrSalaries(role, staffProfile)) {
       unsubs.push(subscribeHrPrivate(true, setHrPrivateMap));
       unsubs.push(subscribePayrollRuns(true, setPayrollRuns));
     }

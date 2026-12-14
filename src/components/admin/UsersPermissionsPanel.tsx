@@ -60,6 +60,7 @@ interface UsersPermissionsPanelProps {
     updates: {
       role: PersistedUserRole;
       verified: boolean;
+      email?: string;
       assignedRepName: string;
       assignedRepEmail: string;
       department?: string;
@@ -233,6 +234,8 @@ export function UsersPermissionsPanel({
 }: UsersPermissionsPanelProps) {
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const canModifyAccounts = isSuperAdmin && canEdit;
+  const isHrEditor = currentRole === 'hr' && canEdit;
+  const canEditStaffDetails = isSuperAdmin || isHrEditor;
   const [deletingUser, setDeletingUser] = useState<UserProfile | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<'directory' | 'invite' | 'invitations' | 'matrix'>(
@@ -246,6 +249,7 @@ export function UsersPermissionsPanel({
     Record<
       string,
       {
+        email: string;
         department: string;
         designationLevel: DesignationLevel;
         employeeCode: string;
@@ -393,6 +397,7 @@ export function UsersPermissionsPanel({
       setDraftMeta((prev) => ({
         ...prev,
         [user.uid]: {
+          email: user.email || '',
           department: user.department || ROLE_METADATA[user.role]?.department || 'Sales',
           designationLevel: user.designationLevel || (user.role === 'admin' ? 'director' : 'executive'),
           employeeCode: user.employeeCode || '',
@@ -944,6 +949,7 @@ export function UsersPermissionsPanel({
                 const currentMatrix =
                   draftPerms[user.uid] || getEffectivePermissions(user.role, user);
                 const currentMeta = draftMeta[user.uid] || {
+                  email: user.email || '',
                   department: user.department || meta.department,
                   designationLevel:
                     user.designationLevel || (user.role === 'admin' ? 'director' : 'executive'),
@@ -1089,14 +1095,14 @@ export function UsersPermissionsPanel({
                           </button>
                         )}
 
-                        {meta.isStaff && isSuperAdmin && (
+                        {meta.isStaff && canEditStaffDetails && (
                           <button
                             type="button"
                             onClick={() => openMatrixForUser(user)}
                             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#0F172A] text-white cursor-pointer"
                           >
                             <Shield className="w-3.5 h-3.5" />
-                            <span>Access</span>
+                            <span>{isSuperAdmin ? 'Access' : 'Edit Profile'}</span>
                             {isExpanded ? (
                               <ChevronUp className="w-3.5 h-3.5" />
                             ) : (
@@ -1119,16 +1125,52 @@ export function UsersPermissionsPanel({
                       </div>
                     </div>
 
-                    {/* Expanded 3-Level Hierarchy & Granular Permission Editor */}
-                    {isExpanded && meta.isStaff && (
+                    {/* Expanded Staff Profile & Granular Permission Editor */}
+                    {isExpanded && meta.isStaff && canEditStaffDetails && (
                       <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-5 space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                          <div>
+                            <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                              Work Email
+                            </label>
+                            <input
+                              type="email"
+                              disabled={!canEditStaffDetails}
+                              value={currentMeta.email}
+                              onChange={(e) =>
+                                setDraftMeta((prev) => ({
+                                  ...prev,
+                                  [user.uid]: { ...currentMeta, email: e.target.value },
+                                }))
+                              }
+                              placeholder="name@auziotraders.com"
+                              className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                              Employee ID / Number
+                            </label>
+                            <input
+                              type="text"
+                              disabled={!canEditStaffDetails}
+                              value={currentMeta.employeeCode}
+                              onChange={(e) =>
+                                setDraftMeta((prev) => ({
+                                  ...prev,
+                                  [user.uid]: { ...currentMeta, employeeCode: e.target.value },
+                                }))
+                              }
+                              placeholder="EMP-2026-001"
+                              className="w-full px-2.5 py-2 tabular-nums rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
+                            />
+                          </div>
                           <div>
                             <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
                               Department
                             </label>
                             <select
-                              disabled={!canEdit}
+                              disabled={!canEditStaffDetails}
                               value={currentMeta.department}
                               onChange={(e) =>
                                 setDraftMeta((prev) => ({
@@ -1150,7 +1192,7 @@ export function UsersPermissionsPanel({
                               Designation Level
                             </label>
                             <select
-                              disabled={!canEdit}
+                              disabled={!canEditStaffDetails}
                               value={currentMeta.designationLevel}
                               onChange={(e) =>
                                 setDraftMeta((prev) => ({
@@ -1172,29 +1214,11 @@ export function UsersPermissionsPanel({
                           </div>
                           <div>
                             <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                              Employee ID
-                            </label>
-                            <input
-                              type="text"
-                              disabled={!canEdit}
-                              value={currentMeta.employeeCode}
-                              onChange={(e) =>
-                                setDraftMeta((prev) => ({
-                                  ...prev,
-                                  [user.uid]: { ...currentMeta, employeeCode: e.target.value },
-                                }))
-                              }
-                              placeholder="EMP-2026-001"
-                              className="w-full px-2.5 py-2 tabular-nums rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
                               Reporting Manager
                             </label>
                             <input
                               type="text"
-                              disabled={!canEdit}
+                              disabled={!canEditStaffDetails}
                               value={currentMeta.reportingManagerName}
                               onChange={(e) =>
                                 setDraftMeta((prev) => ({
@@ -1213,33 +1237,41 @@ export function UsersPermissionsPanel({
 
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-4">
-                            <div className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-2">
-                              <Lock className="w-4 h-4 text-[#c8102e]" />
-                              Granular Module Matrix — {user.displayName}
-                            </div>
-                            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                disabled={!canEdit}
-                                checked={currentMeta.twoFactorRequired}
-                                onChange={(e) =>
-                                  setDraftMeta((prev) => ({
-                                    ...prev,
-                                    [user.uid]: {
-                                      ...currentMeta,
-                                      twoFactorRequired: e.target.checked,
-                                    },
-                                  }))
-                                }
-                                className="accent-[#c8102e]"
-                              />
-                              Require 2FA Policy
-                            </label>
+                            {isSuperAdmin ? (
+                              <>
+                                <div className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-2">
+                                  <Lock className="w-4 h-4 text-[#c8102e]" />
+                                  Granular Module Matrix — {user.displayName}
+                                </div>
+                                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!canEdit}
+                                    checked={currentMeta.twoFactorRequired}
+                                    onChange={(e) =>
+                                      setDraftMeta((prev) => ({
+                                        ...prev,
+                                        [user.uid]: {
+                                          ...currentMeta,
+                                          twoFactorRequired: e.target.checked,
+                                        },
+                                      }))
+                                    }
+                                    className="accent-[#c8102e]"
+                                  />
+                                  Require 2FA Policy
+                                </label>
+                              </>
+                            ) : (
+                              <div className="text-xs text-slate-500">
+                                Updates sync automatically with the Human Resources employee record.
+                              </div>
+                            )}
                           </div>
 
-                          {canEdit && (
+                          {canEditStaffDetails && (
                             <div className="flex items-center gap-2">
-                              {user.role !== 'admin' && (
+                              {isSuperAdmin && user.role !== 'admin' && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1258,20 +1290,28 @@ export function UsersPermissionsPanel({
                                 type="button"
                                 disabled={savingUid === user.uid}
                                 onClick={async () => {
+                                  const cleanedEmail = currentMeta.email.trim().toLowerCase();
+                                  if (!cleanedEmail || !cleanedEmail.includes('@')) {
+                                    onToast?.('Please enter a valid work email address.');
+                                    return;
+                                  }
                                   setSavingUid(user.uid);
                                   try {
                                     await onUpdateUser(user.uid, {
                                       role: user.role,
                                       verified: user.verified,
+                                      email: cleanedEmail,
                                       assignedRepName: user.assignedRepName || '',
                                       assignedRepEmail: user.assignedRepEmail || '',
                                       department: currentMeta.department,
                                       designationLevel: currentMeta.designationLevel,
-                                      employeeCode: currentMeta.employeeCode,
-                                      reportingManagerName: currentMeta.reportingManagerName,
+                                      employeeCode: currentMeta.employeeCode.trim().toUpperCase(),
+                                      reportingManagerName: currentMeta.reportingManagerName.trim(),
                                       accountStatus: user.accountStatus || 'active',
-                                      twoFactorRequired: currentMeta.twoFactorRequired,
-                                      permissions: currentMatrix,
+                                      twoFactorRequired: isSuperAdmin
+                                        ? currentMeta.twoFactorRequired
+                                        : user.twoFactorRequired,
+                                      permissions: isSuperAdmin ? currentMatrix : user.permissions,
                                     });
                                   } finally {
                                     setSavingUid(null);
@@ -1280,69 +1320,75 @@ export function UsersPermissionsPanel({
                                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer disabled:opacity-60"
                               >
                                 <Save className="w-3.5 h-3.5" />
-                                {savingUid === user.uid ? 'Saving...' : 'Save Access Profile'}
+                                {savingUid === user.uid
+                                  ? 'Saving...'
+                                  : isSuperAdmin
+                                    ? 'Save Access Profile'
+                                    : 'Save Staff Profile'}
                               </button>
                             </div>
                           )}
                         </div>
 
-                        <div className="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-                          <table className="w-full text-xs text-left">
-                            <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase">
-                              <tr>
-                                <th className="px-4 py-2.5">Module</th>
-                                {ALL_PERMISSION_ACTIONS.map((act) => (
-                                  <th key={act} className="px-3 py-2.5 text-center">
-                                    {act}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                              {ADMIN_MODULES.map((mod) => {
-                                const modActions = currentMatrix[mod.key] || [];
-                                const isBanking = mod.key === 'banking';
-                                return (
-                                  <tr
-                                    key={mod.key}
-                                    className={
-                                      isBanking
-                                        ? 'bg-red-50/40 dark:bg-red-950/20'
-                                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                                    }
-                                  >
-                                    <td className="px-4 py-2.5">
-                                      <div className="font-semibold text-slate-900 dark:text-white">
-                                        {mod.label}
-                                      </div>
-                                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                        {mod.department}
-                                      </div>
-                                    </td>
-                                    {ALL_PERMISSION_ACTIONS.map((act) => {
-                                      const checked =
-                                        user.role === 'admin' || modActions.includes(act);
-                                      return (
-                                        <td key={act} className="px-3 py-2.5 text-center">
-                                          <input
-                                            type="checkbox"
-                                            checked={checked}
-                                            disabled={!canEdit || user.role === 'admin'}
-                                            onChange={() =>
-                                              togglePermission(user.uid, mod.key, act)
-                                            }
-                                            aria-label={`${mod.label} ${act}`}
-                                            className="w-4 h-4 rounded accent-[#c8102e] cursor-pointer disabled:opacity-50"
-                                          />
-                                        </td>
-                                      );
-                                    })}
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
+                        {isSuperAdmin && (
+                          <div className="overflow-x-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+                            <table className="w-full text-xs text-left">
+                              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase">
+                                <tr>
+                                  <th className="px-4 py-2.5">Module</th>
+                                  {ALL_PERMISSION_ACTIONS.map((act) => (
+                                    <th key={act} className="px-3 py-2.5 text-center">
+                                      {act}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                                {ADMIN_MODULES.map((mod) => {
+                                  const modActions = currentMatrix[mod.key] || [];
+                                  const isBanking = mod.key === 'banking';
+                                  return (
+                                    <tr
+                                      key={mod.key}
+                                      className={
+                                        isBanking
+                                          ? 'bg-red-50/40 dark:bg-red-950/20'
+                                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                      }
+                                    >
+                                      <td className="px-4 py-2.5">
+                                        <div className="font-semibold text-slate-900 dark:text-white">
+                                          {mod.label}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                          {mod.department}
+                                        </div>
+                                      </td>
+                                      {ALL_PERMISSION_ACTIONS.map((act) => {
+                                        const checked =
+                                          user.role === 'admin' || modActions.includes(act);
+                                        return (
+                                          <td key={act} className="px-3 py-2.5 text-center">
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              disabled={!canEdit || user.role === 'admin'}
+                                              onChange={() =>
+                                                togglePermission(user.uid, mod.key, act)
+                                              }
+                                              aria-label={`${mod.label} ${act}`}
+                                              className="w-4 h-4 rounded accent-[#c8102e] cursor-pointer disabled:opacity-50"
+                                            />
+                                          </td>
+                                        );
+                                      })}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

@@ -2076,6 +2076,7 @@ export async function syncUserRoleChangeToHr(params: {
   user: UserProfile;
   updates: {
     role: PersistedUserRole;
+    email?: string;
     department?: string;
     employeeCode?: string;
     reportingManagerName?: string;
@@ -2091,7 +2092,7 @@ export async function syncUserRoleChangeToHr(params: {
   const nextIsStaff = isStaffRole(updates.role);
 
   if (nextIsStaff) {
-    const cleanEmail = (user.email || '').trim().toLowerCase();
+    const cleanEmail = (updates.email || user.email || '').trim().toLowerCase();
     const cleanName = (user.displayName || cleanEmail.split('@')[0] || 'Staff Member').trim();
     const strictDept = normalizeStrictHrDepartment(updates.department || user.department, updates.role);
     const jobTitle = resolveJobTitleForStaffRole(updates.role);
@@ -2341,6 +2342,13 @@ export async function updateEmployeeAndSyncRole(params: {
   const nextDept = params.updates.department ?? params.employee.department ?? 'Sales';
   const nextName = (params.updates.fullName ?? params.employee.fullName ?? '').trim();
   const nextCode = (params.updates.employeeCode ?? params.employee.employeeCode ?? '').trim();
+  const nextEmail = (params.updates.email ?? params.employee.email ?? '').trim().toLowerCase();
+
+  const sanitizedUpdates: Partial<HrEmployee> = {
+    ...params.updates,
+    ...(params.updates.email !== undefined ? { email: nextEmail } : {}),
+    ...(params.updates.employeeCode !== undefined ? { employeeCode: nextCode } : {}),
+  };
 
   const batch = writeBatch(db);
   // Always include base required fields so saving an auto-synced user creates a complete hrEmployees doc cleanly
@@ -2350,7 +2358,7 @@ export async function updateEmployeeAndSyncRole(params: {
       authUid: userUid,
       employeeCode: nextCode,
       fullName: nextName,
-      email: (params.employee.email || '').trim().toLowerCase(),
+      email: nextEmail,
       department: nextDept,
       jobTitle: params.updates.jobTitle ?? params.employee.jobTitle ?? resolveJobTitleForStaffRole(nextRole),
       role: nextRole,
@@ -2361,19 +2369,20 @@ export async function updateEmployeeAndSyncRole(params: {
       annualLeaveBalance: params.employee.annualLeaveBalance ?? 14,
       sickLeaveBalance: params.employee.sickLeaveBalance ?? 6,
       casualLeaveBalance: params.employee.casualLeaveBalance ?? 4,
-      ...params.updates,
+      ...sanitizedUpdates,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
   );
 
-  // Sync shared staff fields back to Users & Roles WITHOUT touching login credentials
+  // Sync shared staff fields (including work email & employee number) back to Users & Roles
   if (
     params.updates.role ||
     params.updates.fullName ||
+    params.updates.email !== undefined ||
     params.updates.department ||
     params.updates.status ||
-    params.updates.employeeCode ||
+    params.updates.employeeCode !== undefined ||
     params.updates.phone !== undefined ||
     params.updates.teamLeadUid !== undefined ||
     params.updates.teamLeadName !== undefined
@@ -2383,8 +2392,9 @@ export async function updateEmployeeAndSyncRole(params: {
       {
         ...(params.updates.role ? { role: params.updates.role } : {}),
         ...(params.updates.fullName ? { displayName: params.updates.fullName } : {}),
+        ...(params.updates.email !== undefined && nextEmail ? { email: nextEmail } : {}),
         ...(params.updates.department ? { department: params.updates.department } : {}),
-        ...(params.updates.employeeCode ? { employeeCode: params.updates.employeeCode } : {}),
+        ...(params.updates.employeeCode !== undefined && nextCode ? { employeeCode: nextCode } : {}),
         ...(params.updates.phone !== undefined ? { phone: params.updates.phone } : {}),
         ...(params.updates.teamLeadUid !== undefined ? { teamLeadUid: params.updates.teamLeadUid } : {}),
         ...(params.updates.teamLeadName !== undefined
@@ -2427,15 +2437,26 @@ export async function updateEmployeeAndSyncRole(params: {
     summary: `Updated employee ${nextName} (${nextCode})${params.updates.role ? ` — role set to ${params.updates.role}` : ''}.`,
     before: {
       employeeCode: params.employee.employeeCode,
+      email: params.employee.email,
       role: params.employee.role,
       status: params.employee.status,
       department: params.employee.department,
+      perVehicleCommissionPkr: params.employee.perVehicleCommissionPkr ?? 0,
+      commissionRatePct: params.employee.commissionRatePct ?? 0,
+      commissionTier: params.employee.commissionTier || 'Standard',
     },
     after: {
       employeeCode: nextCode,
+      email: nextEmail,
       role: nextRole,
       status: nextStatus,
       department: nextDept,
+      perVehicleCommissionPkr:
+        params.updates.perVehicleCommissionPkr ?? params.employee.perVehicleCommissionPkr ?? 0,
+      commissionRatePct:
+        params.updates.commissionRatePct ?? params.employee.commissionRatePct ?? 0,
+      commissionTier:
+        params.updates.commissionTier ?? params.employee.commissionTier ?? 'Standard',
     },
   });
 }
@@ -2830,7 +2851,11 @@ export async function runMonthlyPayrollAndPostExpense(params: {
     { merge: true }
   );
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `payrollRuns/${id}`);
+  }
   await recordDetailedAuditLog({
     actorRole: params.actorRole,
     actorName: params.actorName,
@@ -2841,6 +2866,42 @@ export async function runMonthlyPayrollAndPostExpense(params: {
   });
 
   return id;
+}
+
+export async function updatePayrollRunCommission(params: {
+  run: HrPayrollRun;
+  commissionPkr: number;
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<void> {
+  const safeCommission = Math.max(0, Math.round(Number(params.commissionPkr) || 0));
+  const netPayPkr = Math.max(
+    0,
+    Math.round((params.run.baseSalaryPkr || 0) + safeCommission - (params.run.deductionsPkr || 0))
+  );
+  try {
+    await setDoc(
+      doc(db, 'payrollRuns', params.run.id),
+      {
+        commissionPkr: safeCommission,
+        netPayPkr,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `payrollRuns/${params.run.id}`);
+  }
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'payroll_commission_updated',
+    targetType: 'payrollRun',
+    targetId: params.run.id,
+    summary: `Updated ${params.run.month} payroll commission for ${params.run.employeeName} to PKR ${safeCommission.toLocaleString()} (Net: PKR ${netPayPkr.toLocaleString()}).`,
+    before: { commissionPkr: params.run.commissionPkr, netPayPkr: params.run.netPayPkr },
+    after: { commissionPkr: safeCommission, netPayPkr },
+  });
 }
 
 // =============================================================================

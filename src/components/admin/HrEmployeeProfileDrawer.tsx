@@ -92,6 +92,11 @@ export function HrEmployeeProfileDrawer({
 }: HrEmployeeProfileDrawerProps) {
   const [tab, setTab] = useState<ProfileTab>('overview');
   const [updatingDocKey, setUpdatingDocKey] = useState<string | null>(null);
+  const [editingCommission, setEditingCommission] = useState(false);
+  const [draftTier, setDraftTier] = useState('Standard');
+  const [draftPerVehiclePkr, setDraftPerVehiclePkr] = useState('0');
+  const [draftRatePct, setDraftRatePct] = useState('0');
+  const [savingCommission, setSavingCommission] = useState(false);
 
   const empOrders = useMemo(() => {
     if (!employee) return [];
@@ -129,6 +134,7 @@ export function HrEmployeeProfileDrawer({
 
   const baseSalaryPkr = privateRecord?.baseSalaryPkr ?? employee.baseSalaryPkr ?? 0;
   const perVehicleCommissionPkr = employee.perVehicleCommissionPkr ?? 0;
+  const commissionRatePct = employee.commissionRatePct ?? 0;
   const closedOrdersCount = empOrders.length;
   const totalRevenueUsd = empOrders.reduce((sum, o) => sum + (o.totalCifUsd || 0), 0);
   const earnedCommissionPkr = closedOrdersCount * perVehicleCommissionPkr;
@@ -139,6 +145,40 @@ export function HrEmployeeProfileDrawer({
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() || '')
     .join('');
+
+  const openInlineCommissionEditor = () => {
+    setDraftTier(employee.commissionTier || 'Standard');
+    setDraftPerVehiclePkr(String(Math.max(0, Math.round(employee.perVehicleCommissionPkr ?? 0))));
+    setDraftRatePct(String(Math.max(0, Number(employee.commissionRatePct ?? 0))));
+    setEditingCommission(true);
+  };
+
+  const handleSaveInlineCommission = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedPerVeh = Math.max(0, Math.round(Number(draftPerVehiclePkr) || 0));
+    const parsedPct = Math.max(0, Math.min(50, Number(draftRatePct) || 0));
+    setSavingCommission(true);
+    try {
+      await updateEmployeeAndSyncRole({
+        employee,
+        updates: {
+          commissionTier: draftTier,
+          perVehicleCommissionPkr: parsedPerVeh,
+          commissionRatePct: parsedPct,
+        },
+        actorRole: currentRole,
+        actorName,
+      });
+      setEditingCommission(false);
+      onToast(
+        `Updated commission for ${employee.fullName}: PKR ${parsedPerVeh.toLocaleString()}/veh${parsedPct > 0 ? ` · ${parsedPct}%` : ''} (${draftTier})`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update employee commission.');
+    } finally {
+      setSavingCommission(false);
+    }
+  };
 
   const handleUpdateDocStatus = async (
     docField: 'cnicDocStatus' | 'offerLetterStatus' | 'contractStatus',
@@ -427,12 +467,24 @@ export function HrEmployeeProfileDrawer({
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
-                    <div className="text-[12px] text-[#64748B]">Per-Vehicle Commission</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[12px] text-[#64748B]">Per-Vehicle Commission</div>
+                      {(canEdit || isSuperAdmin) && !editingCommission && (
+                        <button
+                          type="button"
+                          onClick={openInlineCommissionEditor}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#DC2626] hover:text-[#DC2626] transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                      )}
+                    </div>
                     <div className="mt-1 text-[20px] font-bold text-[#0F172A] tabular-nums">
                       PKR {perVehicleCommissionPkr.toLocaleString()}
                     </div>
-                    <div className="text-[11px] text-[#64748B] mt-0.5">
+                    <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
                       Tier: {employee.commissionTier || 'Standard'}
+                      {commissionRatePct > 0 ? ` · ${commissionRatePct}% rate` : ''}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
@@ -456,6 +508,87 @@ export function HrEmployeeProfileDrawer({
                     </div>
                   </div>
                 </div>
+
+                {editingCommission && (canEdit || isSuperAdmin) && (
+                  <form
+                    onSubmit={handleSaveInlineCommission}
+                    className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-semibold uppercase tracking-wider text-[#0F172A]">
+                        Edit Commission Settings
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCommission(false)}
+                        className="text-[12px] font-medium text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-[#64748B] mb-1">
+                          Commission Tier
+                        </label>
+                        <select
+                          value={draftTier}
+                          onChange={(e) => setDraftTier(e.target.value)}
+                          className="auzio-input"
+                        >
+                          {['Standard', 'Silver', 'Gold', 'Platinum', 'Team Lead Override', 'Fixed Salary Only'].map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-[#64748B] mb-1">
+                          Per-Vehicle Commission (PKR)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={draftPerVehiclePkr}
+                          onChange={(e) => setDraftPerVehiclePkr(e.target.value)}
+                          className="auzio-input tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-[#64748B] mb-1">
+                          Revenue Commission Rate (%)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={50}
+                          step="any"
+                          value={draftRatePct}
+                          onChange={(e) => setDraftRatePct(e.target.value)}
+                          className="auzio-input tabular-nums"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCommission(false)}
+                        className="auzio-btn-secondary h-9 px-3 text-[12px]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingCommission}
+                        className="auzio-btn-primary h-9 px-3.5 text-[12px]"
+                      >
+                        {savingCommission ? 'Saving...' : 'Save Commission'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Linked Closed Orders Table */}
                 <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
