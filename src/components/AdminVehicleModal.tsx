@@ -1,5 +1,5 @@
-import { FileText, ImagePlus, Loader2, Lock, Plus, Trash2, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { FileText, ImagePlus, Loader2, Lock, Plus, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { compressVehicleImage } from '../lib/imageCompressor';
 import { uploadFileAsset } from '../lib/firebase';
 import { saveVehicle } from '../services/firestoreService';
@@ -7,7 +7,7 @@ import {
   generateNextStockCode,
   saveVehicleInternalCost,
 } from '../services/enterpriseService';
-import { FieldError, SlideDrawer } from './ui/DesignSystem';
+import { FieldError } from './ui/DesignSystem';
 import { isValidChassisCode, isValidYear } from '../utils/formatters';
 import type {
   BodyPanelKey,
@@ -232,7 +232,7 @@ export function AdminVehicleModal({
     if (canManageCost && costPriceJpy < 0) {
       errs.costPriceUsd = 'Cost price cannot be negative.';
     }
-    if (images.length === 0) {
+    if (!vehicle && images.length === 0) {
       errs.images = 'Upload at least one real vehicle photo.';
     }
     setFieldErrors(errs);
@@ -358,41 +358,54 @@ export function AdminVehicleModal({
       )
     : 0;
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const modalTitle =
+    isImportMode && vehicle
+      ? `Import Auction Lot — ${vehicle.stockCode}`
+      : vehicle
+        ? `Edit Vehicle — ${vehicle.stockCode}`
+        : 'Add Vehicle to Inventory';
+
   return (
-    <SlideDrawer
-      open={true}
-      onClose={onClose}
-      widthClass="max-w-3xl"
-      title={
-        isImportMode && vehicle
-          ? `Import Auction Lot — ${vehicle.stockCode}`
-          : vehicle
-            ? `Edit Vehicle — ${vehicle.stockCode}`
-            : 'Add Vehicle to Inventory'
-      }
-      subtitle="Auto-numbered stock code, validated chassis, real photo & auction sheet uploads"
-      footer={
-        <>
-          <button type="button" onClick={onClose} className="auzio-btn-secondary">
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="vehicle-editor-form"
-            disabled={saving || uploading || uploadingSheet}
-            className="auzio-btn-primary"
-          >
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            {isImportMode
-              ? 'Import to Inventory'
-              : vehicle
-                ? 'Save Changes'
-                : 'Add Vehicle'}
-          </button>
-        </>
-      }
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/55 backdrop-blur-[2px] p-3 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={modalTitle}
+      onClick={onClose}
     >
-      <form id="vehicle-editor-form" onSubmit={handleSubmit} className="space-y-6">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl max-h-[92vh] bg-white border border-[#E2E8F0] rounded-xl shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* Modal Header */}
+        <div className="flex items-start justify-between gap-4 px-5 sm:px-6 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] shrink-0">
+          <div>
+            <h2 className="text-[18px] font-bold text-[#0F172A] tracking-tight">{modalTitle}</h2>
+            <p className="text-[12.5px] text-[#64748B] mt-0.5">
+              Update vehicle specifications, status, JPY pricing, photos, and auction inspection sheet
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 cursor-pointer transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Form Body */}
+        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
+          <form id="vehicle-editor-form" onSubmit={handleSubmit} className="space-y-6">
         {/* 1. Core Specs & Pricing */}
         <section className="space-y-4">
           <h3 className="text-[16px] font-semibold text-[#111827] border-b border-[#E5E7EB] pb-2">
@@ -501,7 +514,7 @@ export function AdminVehicleModal({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step="1"
                   value={fobPriceJpy}
                   onChange={(e) => setFobPriceJpy(Number(e.target.value))}
                   placeholder="1850000"
@@ -534,7 +547,7 @@ export function AdminVehicleModal({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-[12px] font-semibold text-[#111827]">
                   <Lock className="h-3.5 w-3.5 text-[#D97706]" />
-                  Internal Cost &amp; Acquisition (JPY ¥ — Manager / Owner / Finance Only)
+                  Internal Cost &amp; Acquisition (JPY ¥ — Management / Admin / Super Admin Only)
                 </div>
                 {costPriceJpy > 0 && (
                   <span
@@ -556,7 +569,7 @@ export function AdminVehicleModal({
                     <input
                       type="number"
                       min={0}
-                      step="any"
+                      step="1"
                       value={costPriceJpy}
                       onChange={(e) => setCostPriceJpy(Number(e.target.value))}
                       className="w-full h-10 px-2.5 text-[13px] bg-white tabular-nums focus:outline-none"
@@ -572,7 +585,7 @@ export function AdminVehicleModal({
                     <input
                       type="number"
                       min={0}
-                      step="any"
+                      step="1"
                       value={auctionFeeJpy}
                       onChange={(e) => setAuctionFeeJpy(Number(e.target.value))}
                       className="w-full h-10 px-2.5 text-[13px] bg-white tabular-nums focus:outline-none"
@@ -588,7 +601,7 @@ export function AdminVehicleModal({
                     <input
                       type="number"
                       min={0}
-                      step="any"
+                      step="1"
                       value={inlandTransportJpy}
                       onChange={(e) => setInlandTransportJpy(Number(e.target.value))}
                       className="w-full h-10 px-2.5 text-[13px] bg-white tabular-nums focus:outline-none"
@@ -927,12 +940,34 @@ export function AdminVehicleModal({
           </div>
         </section>
 
-        {error && (
-          <div className="rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/5 px-4 py-3 text-[14px] text-[#DC2626]">
-            {error}
-          </div>
-        )}
-      </form>
-    </SlideDrawer>
+            {error && (
+              <div className="rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/5 px-4 py-3 text-[14px] text-[#DC2626]">
+                {error}
+              </div>
+            )}
+          </form>
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="flex items-center justify-end gap-2.5 px-5 sm:px-6 py-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC] shrink-0">
+          <button type="button" onClick={onClose} className="auzio-btn-secondary">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="vehicle-editor-form"
+            disabled={saving || uploading || uploadingSheet}
+            className="auzio-btn-primary"
+          >
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {isImportMode
+              ? 'Import to Inventory'
+              : vehicle
+                ? 'Save Changes'
+                : 'Add Vehicle'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

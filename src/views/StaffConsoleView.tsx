@@ -440,6 +440,16 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     mod: AdminModuleKey,
     action: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export'
   ) => hasModulePermission(role, staffProfile, mod, action);
+  const canEditInventory =
+    isSuperAdmin ||
+    can('inventory', 'edit') ||
+    role === 'management' ||
+    role === 'manager' ||
+    role === 'sales_manager' ||
+    role === 'operations' ||
+    role === 'team_lead' ||
+    role === 'sales';
+  const canCreateInventory = can('inventory', 'create') || canEditInventory;
 
   const fxRates = liveFx.ok ? liveFx.rates : settings.exchangeRates;
   const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
@@ -2015,7 +2025,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {can('inventory', 'create') && (
+                  {canCreateInventory && (
                     <>
                       <label className="auzio-btn-secondary cursor-pointer">
                         <Upload className="w-4 h-4" />
@@ -2137,9 +2147,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   icon={<Car className="w-6 h-6" />}
                   title="No vehicles match your filters"
                   description="Add a vehicle to yard stock or adjust your status and make filters."
-                  actionLabel={can('inventory', 'create') ? 'Add Vehicle' : undefined}
+                  actionLabel={canCreateInventory ? 'Add Vehicle' : undefined}
                   onAction={
-                    can('inventory', 'create')
+                    canCreateInventory
                       ? () => {
                           setEditingVehicle(null);
                           setIsImportMode(false);
@@ -2168,7 +2178,17 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           const landed = calculateUkLandedEstimate({ carPriceUsd: v.fobPriceUsd, shippingUsd: 1450 });
                           const pendingRes = v.reservationStatus === 'pending';
                           return (
-                            <tr key={v.id} className="hover:bg-[#F7F8FA]">
+                            <tr
+                              key={v.id}
+                              onClick={() => {
+                                if (!canEditInventory) return;
+                                setEditingVehicle(v);
+                                setIsImportMode(false);
+                                setVehicleModalOpen(true);
+                              }}
+                              title={canEditInventory ? `Click to edit ${v.stockCode}` : undefined}
+                              className={`hover:bg-[#F7F8FA] transition-colors ${canEditInventory ? 'cursor-pointer' : ''}`}
+                            >
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
                                   {v.images[0] ? (
@@ -2232,7 +2252,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                   </div>
                                 )}
                               </td>
-                              <td className="px-4 py-3 text-right">
+                              <td
+                                className="px-4 py-3 text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                   <button
                                     type="button"
@@ -2280,37 +2303,44 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                                     </>
                                   )}
 
+                                  {canEditInventory && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingVehicle(v);
+                                        setIsImportMode(false);
+                                        setVehicleModalOpen(true);
+                                      }}
+                                      title="Edit vehicle"
+                                      aria-label={`Edit ${v.stockCode}`}
+                                      className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md cursor-pointer"
+                                    >
+                                      <Edit3 className="w-4 h-4" />
+                                    </button>
+                                  )}
+
+                                  {canEditInventory && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void onArchiveVehicle(v)}
+                                      title={v.status === 'archived' ? 'Restore vehicle' : 'Archive vehicle'}
+                                      aria-label={v.status === 'archived' ? `Restore ${v.stockCode}` : `Archive ${v.stockCode}`}
+                                      className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md cursor-pointer"
+                                    >
+                                      <Archive className="w-4 h-4" />
+                                    </button>
+                                  )}
+
                                   {isSuperAdmin && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingVehicle(v);
-                                          setIsImportMode(false);
-                                          setVehicleModalOpen(true);
-                                        }}
-                                        title="Edit vehicle"
-                                        className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md cursor-pointer"
-                                      >
-                                        <Edit3 className="w-4 h-4" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => void onArchiveVehicle(v)}
-                                        title={v.status === 'archived' ? 'Restore vehicle' : 'Archive vehicle'}
-                                        className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 rounded-md cursor-pointer"
-                                      >
-                                        <Archive className="w-4 h-4" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setDeletingVehicle(v)}
-                                        title="Delete vehicle permanently"
-                                        className="p-1.5 text-[#DC2626] hover:bg-red-50 rounded-md cursor-pointer"
-                                      >
-                                        <Trash2 className="w-4 h-4" />
-                                      </button>
-                                    </>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletingVehicle(v)}
+                                      title="Delete vehicle permanently"
+                                      aria-label={`Delete ${v.stockCode}`}
+                                      className="p-1.5 text-[#DC2626] hover:bg-red-50 rounded-md cursor-pointer"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
                                   )}
                                 </div>
                               </td>
@@ -2951,13 +2981,14 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         </main>
       </div>
 
-      {/* Vehicle Add / Edit SlideDrawer */}
+      {/* Centered Vehicle Add / Edit Popup Modal */}
       {vehicleModalOpen && (
         <AdminVehicleModal
+          key={editingVehicle?.id || 'new-vehicle'}
           vehicle={editingVehicle}
           existingVehicles={vehicles}
           existingInternalCost={editingVehicle ? vehicleInternalCosts[editingVehicle.id] || null : null}
-          canManageCost={canViewCostAndMargin(role)}
+          canManageCost={canViewCostAndMargin(role, staffProfile)}
           jpyRate={fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152}
           actorRole={role}
           actorName={staffProfile?.displayName || 'Staff'}
