@@ -124,7 +124,7 @@ export function LogisticsContainerPanel({
   const [blNumber, setBlNumber] = useState('');
   const [etdDate, setEtdDate] = useState('');
   const [etaDate, setEtaDate] = useState('');
-  const [shippingCostUsd, setShippingCostUsd] = useState(4550);
+  const [shippingCostJpy, setShippingCostJpy] = useState(690000);
   const [clearingAgentName, setClearingAgentName] = useState('');
   const [clearingAgentPhone, setClearingAgentPhone] = useState('');
   const [customsStatus, setCustomsStatus] = useState<ContainerShipment['customsStatus']>('pending');
@@ -288,7 +288,9 @@ export function LogisticsContainerPanel({
     setBlNumber(existing?.blNumber || '');
     setEtdDate(existing?.etdDate || '');
     setEtaDate(existing?.etaDate || '');
-    setShippingCostUsd(existing?.shippingCostUsd ?? 4550);
+    setShippingCostJpy(
+      existing ? Math.round((existing.shippingCostUsd || 0) * jpyRate) : 690000
+    );
     setClearingAgentName(existing?.clearingAgentName || '');
     setClearingAgentPhone(existing?.clearingAgentPhone || '');
     setCustomsStatus(existing?.customsStatus || 'pending');
@@ -517,7 +519,7 @@ export function LogisticsContainerPanel({
           blNumber,
           etdDate,
           etaDate,
-          shippingCostUsd,
+          shippingCostUsd: Math.round((Number(shippingCostJpy || 0) / jpyRate) * 100) / 100,
           clearingAgentName,
           clearingAgentPhone,
           customsStatus,
@@ -808,7 +810,7 @@ export function LogisticsContainerPanel({
                         </div>
                       </td>
                       <td className="px-4 py-3.5 font-medium text-[#0F172A] tabular-nums">
-                        {formatUsdInCurrency(c.shippingCostUsd, currency, rates)}
+                        {formatUsdInCurrency(c.shippingCostUsd, 'JPY', rates)}
                       </td>
                       <td
                         className="px-4 py-3.5"
@@ -1088,15 +1090,26 @@ export function LogisticsContainerPanel({
 
             <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                Total Freight (USD)
+                Total Freight (JPY ¥)
               </label>
-              <input
-                type="number"
-                min={0}
-                value={shippingCostUsd}
-                onChange={(e) => setShippingCostUsd(Number(e.target.value))}
-                className="auzio-input tabular-nums"
-              />
+              <div className="relative">
+                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 inline-flex items-center rounded bg-[#0B1B33] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={shippingCostJpy}
+                  onChange={(e) => setShippingCostJpy(Number(e.target.value))}
+                  className="auzio-input pl-14 tabular-nums"
+                />
+              </div>
+              {shippingCostJpy > 0 && (
+                <div className="mt-0.5 text-[11px] font-medium text-[#64748B] tabular-nums">
+                  ¥{Math.round(shippingCostJpy).toLocaleString()}
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
@@ -1186,9 +1199,9 @@ export function LogisticsContainerPanel({
                 <label className="text-[14px] font-semibold text-[#0F172A]">
                   Linked Orders / Vehicles ({selectedOrderIds.length} selected)
                 </label>
-                {selectedOrderIds.length > 0 && shippingCostUsd > 0 && (
+                {selectedOrderIds.length > 0 && shippingCostJpy > 0 && (
                   <div className="text-[12px] font-medium text-[#64748B] tabular-nums">
-                    Freight split: ${Math.round(shippingCostUsd / selectedOrderIds.length).toLocaleString()} / vehicle
+                    Freight split: ¥{Math.round(shippingCostJpy / selectedOrderIds.length).toLocaleString()} / vehicle
                   </div>
                 )}
               </div>
@@ -1323,6 +1336,7 @@ export function LogisticsContainerPanel({
                     <input
                       type="number"
                       min={0}
+                      step="any"
                       value={inlineTotalJpy}
                       onChange={(e) => setInlineTotalJpy(e.target.value)}
                       placeholder="e.g. 1450000"
@@ -1336,6 +1350,7 @@ export function LogisticsContainerPanel({
                     <input
                       type="number"
                       min={0}
+                      step="any"
                       value={inlinePaidJpy}
                       onChange={(e) => setInlinePaidJpy(e.target.value)}
                       placeholder="e.g. 500000"
@@ -1395,7 +1410,7 @@ export function LogisticsContainerPanel({
                           className="h-4 w-4 rounded accent-[#DC2626]"
                         />
                         <div className="truncate">
-                          <span className="font-semibold text-[#0F172A]">{ord.orderNumber}</span>{' '}
+                          <span className="font-mono text-xs font-semibold text-slate-900">{ord.orderNumber}</span>{' '}
                           <span className="text-[#0F172A]">{ord.vehicleTitle}</span>{' '}
                           {ord.chassisCode && (
                             <span className="text-[11px] font-mono text-[#64748B]">

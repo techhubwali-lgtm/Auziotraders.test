@@ -473,7 +473,8 @@ export function computeDashboardAnalytics(input: DashboardComputationInput) {
   const teamTasks = rawTeamTasks.filter((t) => !t.archived);
   const containers = rawContainers.filter((c) => !c.archived);
 
-  const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  void currency;
+  const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
   const nowMs = Date.now();
   const todayStr = new Date().toISOString().slice(0, 10);
 

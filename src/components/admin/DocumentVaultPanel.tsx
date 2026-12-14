@@ -1409,7 +1409,7 @@ export function DocumentVaultPanel({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+            className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setPreviewDoc(null);
             }}
@@ -1418,7 +1418,7 @@ export function DocumentVaultPanel({
               role="dialog"
               aria-modal="true"
               aria-label={`Preview ${previewDoc.title}`}
-              className="auzio-modal-in relative z-10 flex h-[90vh] max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+              className="auzio-modal-in relative z-10 flex h-[90vh] max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
             >
               {/* Viewer Header */}
               <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
@@ -1481,8 +1481,8 @@ export function DocumentVaultPanel({
                     className="h-full w-full rounded-lg border border-[#E2E8F0] bg-white shadow-sm"
                   />
                 ) : (
-                  <div className="max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-8 text-center shadow-sm space-y-4">
-                    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] text-[#0F172A]">
+                  <div className="max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-xs space-y-4">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-50 border border-slate-200 text-slate-900">
                       {getFileKind(previewDoc.fileName, previewDoc.mimeType, previewDoc.fileUrl) === 'spreadsheet' ? (
                         <FileSpreadsheet className="h-7 w-7 text-emerald-600" />
                       ) : (

@@ -5,11 +5,19 @@ import { X, ChevronLeft, ChevronRight, AlertTriangle } from 'lucide-react';
 export type StatusTone = 'green' | 'amber' | 'red' | 'blue' | 'neutral';
 
 const TONE_CLASSES: Record<StatusTone, string> = {
-  green: 'bg-[#16A34A]/10 text-[#16A34A] border-[#16A34A]/20',
-  amber: 'bg-[#D97706]/10 text-[#D97706] border-[#D97706]/20',
-  red: 'bg-[#DC2626]/10 text-[#DC2626] border-[#DC2626]/20',
-  blue: 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/20',
-  neutral: 'bg-[#6B7280]/10 text-[#6B7280] border-[#E5E7EB]',
+  green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  amber: 'bg-amber-50 text-amber-700 border-amber-200',
+  red: 'bg-rose-50 text-rose-700 border-rose-200',
+  blue: 'bg-sky-50 text-sky-700 border-sky-200',
+  neutral: 'bg-slate-50 text-slate-600 border-slate-200',
+};
+
+const TONE_DOT_CLASSES: Record<StatusTone, string> = {
+  green: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  red: 'bg-rose-500',
+  blue: 'bg-sky-500',
+  neutral: 'bg-slate-400',
 };
 
 /** Maps common domain statuses to the unified semantic palette */
@@ -39,10 +47,12 @@ export const StatusBadge: React.FC<{
   label?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
-}> = ({ tone = 'neutral', label, children, className = '' }) => (
+  hideDot?: boolean;
+}> = ({ tone = 'neutral', label, children, className = '', hideDot = false }) => (
   <span
-    className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold leading-none whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
+    className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium leading-none whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
   >
+    {!hideDot && <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASSES[tone]}`} aria-hidden="true" />}
     {children ?? label}
   </span>
 );
@@ -209,29 +219,101 @@ export const KpiCard: React.FC<{
   icon?: React.ReactNode;
   className?: string;
 }> = ({ label, value, trend, trendTone = 'neutral', icon, className = '' }) => (
-  <div className={`auzio-card auzio-card-hover p-6 ${className}`}>
+  <div className={`bg-white border border-slate-200 rounded-xl shadow-xs p-4 sm:p-5 ${className}`}>
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <div className="text-[13px] font-medium text-[#6B7280]">{label}</div>
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          {label}
+        </div>
         <div
-          className={`mt-2 text-[28px] font-bold leading-tight tabular-nums ${
+          className={`mt-1.5 text-[24px] font-bold tracking-tight leading-tight tabular-nums ${
             trendTone === 'positive'
-              ? 'text-[#16A34A]'
+              ? 'text-emerald-700'
               : trendTone === 'negative'
-                ? 'text-[#DC2626]'
-                : 'text-[#111827]'
+                ? 'text-rose-600'
+                : 'text-slate-900'
           }`}
         >
           {value}
         </div>
-        {trend && <div className="mt-1 text-[13px] text-[#6B7280]">{trend}</div>}
+        {trend && <div className="mt-1 text-[12px] text-slate-500">{trend}</div>}
       </div>
       {icon && (
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#F7F8FA] border border-[#E5E7EB] text-[#0B1B33]">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-50 border border-slate-200 text-slate-500">
           {icon}
         </div>
       )}
     </div>
+  </div>
+);
+
+export interface KpiStatItem {
+  label: string;
+  value: React.ReactNode;
+  subtext?: React.ReactNode;
+  tone?: 'default' | 'positive' | 'negative' | 'warning';
+  onClick?: () => void;
+  actionHint?: React.ReactNode;
+}
+
+export const KpiStatStrip: React.FC<{
+  items: KpiStatItem[];
+  className?: string;
+}> = ({ items, className = '' }) => (
+  <div
+    className={`bg-white border border-slate-200 rounded-xl shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden ${className}`}
+  >
+    {items.map((item, idx) => {
+      const valueColor =
+        item.tone === 'positive'
+          ? 'text-emerald-700'
+          : item.tone === 'negative'
+            ? 'text-rose-600'
+            : item.tone === 'warning'
+              ? 'text-amber-600'
+              : 'text-slate-900';
+
+      if (item.onClick) {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={item.onClick}
+            className="group text-left px-5 py-4 hover:bg-slate-50/80 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900/15"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                {item.label}
+              </span>
+              {item.actionHint}
+            </div>
+            <div className={`mt-1.5 text-[24px] font-bold tracking-tight leading-tight tabular-nums ${valueColor}`}>
+              {item.value}
+            </div>
+            {item.subtext && (
+              <div className="mt-1 text-[12px] text-slate-500 truncate">{item.subtext}</div>
+            )}
+          </button>
+        );
+      }
+
+      return (
+        <div key={idx} className="px-5 py-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              {item.label}
+            </span>
+            {item.actionHint}
+          </div>
+          <div className={`mt-1.5 text-[24px] font-bold tracking-tight leading-tight tabular-nums ${valueColor}`}>
+            {item.value}
+          </div>
+          {item.subtext && (
+            <div className="mt-1 text-[12px] text-slate-500 truncate">{item.subtext}</div>
+          )}
+        </div>
+      );
+    })}
   </div>
 );
 
@@ -312,7 +394,7 @@ export const CenteredModal: React.FC<CenteredModalProps> = ({
 
   return createPortal(
     <div
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs`}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -323,12 +405,12 @@ export const CenteredModal: React.FC<CenteredModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`auzio-modal-in relative w-full ${widthClass} max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden`}
+        className={`auzio-modal-in relative w-full ${widthClass} max-h-[90vh] flex flex-col rounded-xl bg-white shadow-xl border border-slate-200 overflow-hidden`}
       >
         {/* Sticky Header */}
         <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
           <div className="min-w-0">
-            <h2 className="text-[18px] font-semibold text-slate-900 leading-snug truncate">
+            <h2 className="text-[16px] font-semibold tracking-tight text-slate-900 leading-snug truncate">
               {title}
             </h2>
             {subtitle && (
@@ -338,10 +420,10 @@ export const CenteredModal: React.FC<CenteredModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-slate-50 hover:text-slate-700 transition-colors cursor-pointer"
             aria-label="Close modal"
           >
-            <X className="h-5 w-5" strokeWidth={1.75} />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
 
@@ -350,7 +432,7 @@ export const CenteredModal: React.FC<CenteredModalProps> = ({
 
         {/* Sticky Action Footer */}
         {footer && (
-          <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-6 py-4 flex items-center justify-end gap-3">
+          <div className="shrink-0 border-t border-slate-200 bg-slate-50/80 px-6 py-3.5 flex items-center justify-end gap-2.5">
             {footer}
           </div>
         )}
@@ -509,7 +591,7 @@ export const ConfirmModal: React.FC<{
   const bodyText = description || message || '';
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isBusy) {
           onCancel();
@@ -520,17 +602,17 @@ export const ConfirmModal: React.FC<{
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="auzio-modal-in relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+        className="auzio-modal-in relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-xl bg-white shadow-xl border border-slate-200 overflow-hidden"
       >
         <div className="shrink-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
           <div className="flex items-start gap-3 min-w-0">
             {danger && (
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#DC2626]/10 text-[#DC2626]">
-                <AlertTriangle className="h-5 w-5" strokeWidth={1.75} />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 border border-rose-200 text-rose-600">
+                <AlertTriangle className="h-4.5 w-4.5" strokeWidth={1.75} />
               </div>
             )}
             <div className="min-w-0">
-              <h3 className="text-[18px] font-semibold text-slate-900 leading-snug">{title}</h3>
+              <h3 className="text-[16px] font-semibold tracking-tight text-slate-900 leading-snug">{title}</h3>
               {bodyText && <p className="mt-1 text-[13px] text-slate-500 leading-relaxed">{bodyText}</p>}
             </div>
           </div>
@@ -538,10 +620,10 @@ export const ConfirmModal: React.FC<{
             type="button"
             disabled={isBusy}
             onClick={onCancel}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-slate-50 hover:text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
             aria-label="Close modal"
           >
-            <X className="h-5 w-5" strokeWidth={1.75} />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
 
@@ -549,7 +631,7 @@ export const ConfirmModal: React.FC<{
           <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">{children}</div>
         )}
 
-        <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-6 py-4 flex items-center justify-end gap-3">
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50/80 px-6 py-3.5 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onCancel}

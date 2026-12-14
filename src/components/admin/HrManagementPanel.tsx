@@ -1952,7 +1952,7 @@ export function HrManagementPanel({
                   <input
                     type="number"
                     min={0}
-                    step={500}
+                    step="any"
                     value={baseSalaryInput}
                     onChange={(e) => setBaseSalaryInput(e.target.value)}
                     placeholder="120000"
@@ -1983,7 +1983,7 @@ export function HrManagementPanel({
                   <input
                     type="number"
                     min={0}
-                    step={500}
+                    step="any"
                     value={perVehicleCommissionInput}
                     onChange={(e) => setPerVehicleCommissionInput(e.target.value)}
                     placeholder="15000"

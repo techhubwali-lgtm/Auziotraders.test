@@ -3359,7 +3359,7 @@ export async function createSalesRepCustomer(params: {
       defaultPortId: params.defaultPortId.trim().slice(0, 64) || 'southampton-uk',
       phone: params.phone.trim().slice(0, 40),
       secondaryPhone: (params.secondaryPhone || '').trim().slice(0, 40),
-      preferredCurrency: params.preferredCurrency || 'GBP',
+      preferredCurrency: params.preferredCurrency || 'JPY',
       paymentTerms: (params.paymentTerms || '').trim().slice(0, 140),
       preferredCars: (params.preferredCars || '').trim().slice(0, 240),
       consigneeName: (params.consigneeName || params.companyName || params.displayName).trim().slice(0, 120),
@@ -3443,7 +3443,7 @@ export async function updateSalesRepCustomerProfile(params: {
       country: updates.country.trim().slice(0, 80) || 'United Kingdom',
       city: (updates.city || '').trim().slice(0, 80),
       defaultPortId: updates.defaultPortId.trim().slice(0, 64) || 'southampton-uk',
-      preferredCurrency: updates.preferredCurrency || 'GBP',
+      preferredCurrency: updates.preferredCurrency || 'JPY',
       paymentTerms: (updates.paymentTerms || '').trim().slice(0, 140),
       preferredCars: (updates.preferredCars || '').trim().slice(0, 240),
       consigneeName: (updates.consigneeName || '').trim().slice(0, 120),
@@ -4946,7 +4946,7 @@ export function getOrderNativePricing(
   paid: number;
   balance: number;
 } {
-  const curr = normalizeRepCurrency(order.orderCurrency || order.currency || 'GBP');
+  const curr = normalizeRepCurrency(order.orderCurrency || order.currency || 'JPY');
   const rate =
     order.lockedExchangeRate && order.lockedExchangeRate > 0 && order.lockedCurrency === curr
       ? order.lockedExchangeRate
@@ -4975,6 +4975,40 @@ export function getOrderNativePricing(
 
   const balance = Math.max(0, roundExactMoney(cnf - paid));
   return { currency: curr, cnf, paid, balance };
+}
+
+/**
+ * Returns an order's C&F, Paid, and Balance figures standardized in JPY (¥).
+ * If the order is already stored in JPY, returns exact stored Yen amounts;
+ * legacy orders saved in GBP/USD/EUR/PKR are converted cleanly via live fxRates.
+ */
+export function getOrderJpyPricing(
+  order: ExportOrder,
+  fxRates?: Record<string, number>
+): {
+  currency: 'JPY';
+  cnf: number;
+  paid: number;
+  balance: number;
+} {
+  const native = getOrderNativePricing(order, fxRates);
+  if (native.currency === 'JPY') {
+    return {
+      currency: 'JPY',
+      cnf: native.cnf,
+      paid: native.paid,
+      balance: native.balance,
+    };
+  }
+  const cnfJpy = Math.max(0, Math.round(convertRepMoney(native.cnf, native.currency, 'JPY', fxRates)));
+  const paidJpy = Math.max(0, Math.round(convertRepMoney(native.paid, native.currency, 'JPY', fxRates)));
+  const balanceJpy = Math.max(0, Math.round(cnfJpy - paidJpy));
+  return {
+    currency: 'JPY',
+    cnf: cnfJpy,
+    paid: paidJpy,
+    balance: balanceJpy,
+  };
 }
 
 export async function checkGlobalChassisExists(
@@ -5691,8 +5725,8 @@ export async function addSalesRepOrderPayment(params: {
   actorName: string;
 }): Promise<RepOrderPayment> {
   const { order } = params;
-  const pricing = getOrderNativePricing(order, params.fxRates);
-  const amount = Math.max(0, Math.round(Number(params.amount) || 0));
+  const pricing = getOrderJpyPricing(order, params.fxRates);
+  const amount = Math.max(0, roundExactMoney(Number(params.amount) || 0));
   if (amount <= 0) {
     throw new Error('Payment amount must be greater than zero.');
   }
@@ -5713,7 +5747,7 @@ export async function addSalesRepOrderPayment(params: {
     id: generateDocumentId('pay'),
     date: cleanDate,
     amount,
-    currency: pricing.currency,
+    currency: 'JPY',
     method: params.method,
     reference: cleanRef,
     ...(proofUrl ? { proofUrl, proofFileName } : {}),
@@ -5722,29 +5756,46 @@ export async function addSalesRepOrderPayment(params: {
     createdAt: nowIso,
   };
 
-  const existingList = Array.isArray(order.repPayments) ? order.repPayments : [];
-  // If order had an existing legacy paid amount with no repPayments entries yet, preserve it as prior balance paid
+  // Normalize any prior payments into JPY so all ledger items share a single ¥ currency
+  const rawExistingList = Array.isArray(order.repPayments) ? order.repPayments : [];
+  const existingList: RepOrderPayment[] = rawExistingList.map((p) => {
+    const pCurr = normalizeRepCurrency(p.currency || order.orderCurrency || order.currency || 'JPY');
+    if (pCurr === 'JPY') return { ...p, currency: 'JPY' };
+    return {
+      ...p,
+      amount: Math.round(convertRepMoney(Number(p.amount) || 0, pCurr, 'JPY', params.fxRates)),
+      currency: 'JPY',
+    };
+  });
+
   const priorLegacyPaid =
     existingList.length === 0 && pricing.paid > 0 ? pricing.paid : 0;
   const nextPayments = [...existingList, newPayment].slice(-50);
-  const nextPaidNative =
-    priorLegacyPaid + nextPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-  const nextBalanceNative = Math.max(0, pricing.cnf - nextPaidNative);
+  const nextPaidNative = roundExactMoney(
+    priorLegacyPaid + nextPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  );
+  const nextBalanceNative = Math.max(0, roundExactMoney(pricing.cnf - nextPaidNative));
 
-  const rate = getRepFxRateFromUsd(pricing.currency, params.fxRates);
-  const amountUsd = Math.max(1, Math.round(amount / rate));
-  const nextPaidUsd = Math.max(0, Math.round(nextPaidNative / rate));
-  const nextBalanceUsd = Math.max(0, (order.totalCifUsd || Math.round(pricing.cnf / rate)) - nextPaidUsd);
+  const rate = getRepFxRateFromUsd('JPY', params.fxRates);
+  const amountUsd = Math.max(0.01, roundExactMoney(amount / rate));
+  const nextPaidUsd = Math.max(0, roundExactMoney(nextPaidNative / rate));
+  const nextTotalCifUsd = Math.max(0, roundExactMoney(pricing.cnf / rate));
+  const nextBalanceUsd = Math.max(0, roundExactMoney(nextTotalCifUsd - nextPaidUsd));
 
   const batch = writeBatch(db);
   batch.update(doc(db, 'orders', order.id), {
-    orderCurrency: pricing.currency,
+    currency: 'JPY',
+    orderCurrency: 'JPY',
+    lockedCurrency: 'JPY',
+    lockedExchangeRate: rate,
     cnfPriceNative: pricing.cnf,
     paidAmountNative: nextPaidNative,
     balanceAmountNative: nextBalanceNative,
+    totalCifUsd: nextTotalCifUsd,
     paidUsd: nextPaidUsd,
     balanceUsd: nextBalanceUsd,
     repPayments: nextPayments,
+    financialEditedAt: nowIso,
     updatedAt: serverTimestamp(),
   });
 
@@ -5759,7 +5810,7 @@ export async function addSalesRepOrderPayment(params: {
     amountUsd,
     nativeAmount: amount,
     lockedExchangeRate: rate,
-    currency: pricing.currency,
+    currency: 'JPY',
     status: 'reconciled',
     reconciled: true,
     verifiedByName: params.actorName,

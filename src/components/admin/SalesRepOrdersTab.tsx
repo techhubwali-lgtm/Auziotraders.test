@@ -26,8 +26,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { GLOBAL_PORTS, getPortById } from '../../data/ports';
 import {
-  REP_CURRENCY_SYMBOLS,
-  REP_ORDER_CURRENCIES,
   REP_STATUS_ORDER,
   addSalesRepOrderPayment,
   bulkImportSalesRepOrders,
@@ -37,7 +35,7 @@ import {
   createSalesRepOrder,
   deriveRepStatusFromOrder,
   formatRepMoney,
-  getOrderNativePricing,
+  getOrderJpyPricing,
   normalizeChassisKey,
   normalizeRepCurrency,
   permanentlyDeleteOrder,
@@ -56,7 +54,14 @@ import type {
   UserRole,
 } from '../../types/portal';
 import { downloadRepOrderInvoicePdf } from '../../utils/repOrderInvoicePdf';
-import { CenteredModal, ConfirmModal, EmptyState, FieldError } from '../ui/DesignSystem';
+import {
+  CenteredModal,
+  ConfirmModal,
+  EmptyState,
+  FieldError,
+  KpiStatStrip,
+  StatusBadge,
+} from '../ui/DesignSystem';
 import { EditFinancialValueModal } from './EditFinancialValueModal';
 
 interface SalesRepOrdersTabProps {
@@ -87,7 +92,6 @@ type ExcelMappingField =
   | 'chassis'
   | 'supplier'
   | 'cnf'
-  | 'currency'
   | 'paid'
   | 'port'
   | 'status';
@@ -134,9 +138,8 @@ const EXCEL_FIELDS: Array<{ key: ExcelMappingField; label: string; required?: bo
   { key: 'year', label: 'Year' },
   { key: 'chassis', label: 'Chassis No', required: true },
   { key: 'supplier', label: 'Supplier' },
-  { key: 'cnf', label: 'C&F Price', required: true },
-  { key: 'currency', label: 'Currency' },
-  { key: 'paid', label: 'Paid Amount' },
+  { key: 'cnf', label: 'C&F Price (JPY ¥)', required: true },
+  { key: 'paid', label: 'Amount Paid (JPY ¥)' },
   { key: 'port', label: 'Destination Port' },
   { key: 'status', label: 'Status' },
 ];
@@ -193,7 +196,6 @@ function autoMapExcelHeader(headers: string[]): Record<ExcelMappingField, string
     chassis: '',
     supplier: '',
     cnf: '',
-    currency: '',
     paid: '',
     port: '',
     status: '',
@@ -207,7 +209,6 @@ function autoMapExcelHeader(headers: string[]): Record<ExcelMappingField, string
     chassis: [/chassis/i, /vin/i, /frame/i],
     supplier: [/supplier/i, /vendor/i, /source/i],
     cnf: [/c&f/i, /cnf/i, /cif/i, /price/i, /total/i, /amount/i],
-    currency: [/curr/i, /ccy/i],
     paid: [/paid/i, /deposit/i, /received/i],
     port: [/port/i, /dest/i],
     status: [/status/i, /stage/i],
@@ -242,7 +243,7 @@ export function SalesRepOrdersTab({
   onClearInitialOpenOrderId,
   onNotify,
 }: SalesRepOrdersTabProps) {
-  const [summaryCurrency, setSummaryCurrency] = useState<RepOrderCurrency>('GBP');
+  const summaryCurrency: RepOrderCurrency = 'JPY';
   const [filterKey, setFilterKey] = useState<OrderFilterKey>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -320,7 +321,7 @@ export function SalesRepOrdersTab({
     return myOrders
       .map((order) => {
         const status = deriveRepStatusFromOrder(order);
-        const pricing = getOrderNativePricing(order, fxRates);
+        const pricing = getOrderJpyPricing(order, fxRates);
         const papers = getOrderDocs(order);
         const customerProfile =
           customerMap.get(order.customerId) ||
@@ -727,7 +728,6 @@ export function SalesRepOrdersTab({
   const [noQuickCustName, setNoQuickCustName] = useState('');
   const [noQuickCustPhone, setNoQuickCustPhone] = useState('');
   const [noQuickCustType, setNoQuickCustType] = useState<'dealer' | 'customer'>('dealer');
-  const [noCurrency, setNoCurrency] = useState<RepOrderCurrency>('GBP');
   const [noMake, setNoMake] = useState('');
   const [noModel, setNoModel] = useState('');
   const [noYear, setNoYear] = useState(String(new Date().getFullYear() - 4));
@@ -758,7 +758,6 @@ export function SalesRepOrdersTab({
     setNoQuickCustName('');
     setNoQuickCustPhone('');
     setNoQuickCustType('dealer');
-    setNoCurrency(summaryCurrency);
     setNoMake('');
     setNoModel('');
     setNoYear(String(new Date().getFullYear() - 4));
@@ -876,7 +875,7 @@ export function SalesRepOrdersTab({
         customerName,
         customerCompany,
         buyerType,
-        orderCurrency: noCurrency,
+        orderCurrency: 'JPY',
         make: noMake,
         model: noModel,
         year: Number(noYear) || new Date().getFullYear(),
@@ -985,7 +984,6 @@ export function SalesRepOrdersTab({
     chassis: '',
     supplier: '',
     cnf: '',
-    currency: '',
     paid: '',
     port: '',
     status: '',
@@ -1022,9 +1020,8 @@ export function SalesRepOrdersTab({
         Year: 2020,
         'Chassis No': 'ZVW51-6012345',
         Supplier: 'AA Japan',
-        'C&F Price': 8500,
-        Currency: 'GBP',
-        'Paid Amount': 2500,
+        'C&F Price (JPY)': 1650000,
+        'Paid Amount (JPY)': 500000,
         'Destination Port': 'Southampton',
         Status: 'Shipped',
       },
@@ -1035,9 +1032,8 @@ export function SalesRepOrdersTab({
         Year: 2021,
         'Chassis No': 'GR3-1045678',
         Supplier: 'Apex Traders',
-        'C&F Price': 7200,
-        Currency: 'GBP',
-        'Paid Amount': 7200,
+        'C&F Price (JPY)': 1380000,
+        'Paid Amount (JPY)': 1380000,
         'Destination Port': 'Bristol',
         Status: 'Purchased',
       },
@@ -1045,7 +1041,7 @@ export function SalesRepOrdersTab({
     const ws = XLSX.utils.json_to_sheet(sampleData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Orders');
-    XLSX.writeFile(wb, 'Auzio-Sales-Orders-Template.xlsx');
+    XLSX.writeFile(wb, 'Auzio-Sales-Orders-JPY-Template.xlsx');
   };
 
   const handleExcelFileSelected = async (file?: File | null) => {
@@ -1109,9 +1105,7 @@ export function SalesRepOrdersTab({
           ? String(raw[impMapping.supplier] ?? '').trim() || 'AA Japan'
           : 'AA Japan';
         const cnfPriceNative = parseNumericCell(raw[impMapping.cnf]);
-        const currency = impMapping.currency
-          ? normalizeRepCurrency(String(raw[impMapping.currency] ?? ''))
-          : summaryCurrency;
+        const currency: RepOrderCurrency = 'JPY';
         const paidAmountNative = impMapping.paid ? parseNumericCell(raw[impMapping.paid]) : 0;
         const destinationPortName = impMapping.port
           ? String(raw[impMapping.port] ?? '').trim() || 'Southampton'
@@ -1249,113 +1243,83 @@ export function SalesRepOrdersTab({
       {/* =================================================================== */}
       {/* TOP HEADER ROW                                                      */}
       {/* =================================================================== */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-xl border border-[#E2E8F0] p-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white rounded-xl border border-slate-200 shadow-xs px-5 py-4">
         <div>
-          <h2 className="text-[22px] font-bold text-[#0B1426] leading-tight">Orders</h2>
-          <p className="text-[14px] text-[#64748B] mt-0.5">
-            Every car your customers bought, with payments, shipping and papers.
+          <h2 className="text-[18px] font-semibold tracking-tight text-slate-900 leading-tight">
+            Orders
+          </h2>
+          <p className="text-[13px] text-slate-500 mt-0.5">
+            Every car your customers bought, with JPY (¥) payments, shipping, and papers.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Summary Display Currency Selector */}
-          <div className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC]">
-            <span className="text-[12px] font-medium text-[#64748B]">Totals in</span>
-            <select
-              aria-label="Summary display currency"
-              value={summaryCurrency}
-              onChange={(e) => setSummaryCurrency(e.target.value as RepOrderCurrency)}
-              className="bg-transparent text-[13px] font-bold text-[#0B1426] focus:outline-none cursor-pointer"
-            >
-              {REP_ORDER_CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span className="text-[12px] font-medium text-slate-500 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 tabular-nums">
+            JPY (¥)
+          </span>
 
           <button
             type="button"
             onClick={openImportModal}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0B1426] text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
-            <FileSpreadsheet className="w-4 h-4 text-[#15803D]" strokeWidth={1.75} />
-            <span>Import from Excel</span>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" strokeWidth={1.75} />
+            <span>Import Excel</span>
           </button>
 
           <button
             type="button"
             onClick={openNewOrderModal}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" strokeWidth={2.25} />
+            <Plus className="w-4 h-4" strokeWidth={2} />
             <span>New Order</span>
           </button>
         </div>
       </div>
 
       {/* =================================================================== */}
-      {/* 4 SUMMARY CARDS                                                     */}
+      {/* COMPACT 4-COLUMN KPI STAT STRIP                                     */}
       {/* =================================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">Open orders</span>
-            <Car className="w-4 h-4 text-[#0B1426]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {summaryStats.openCount}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2">Not yet delivered</p>
-        </div>
-
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">Money to collect</span>
-            <CreditCard className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#C8102E] mt-2 leading-none tabular-nums">
-            {formatRepMoney(summaryStats.owedAmount, summaryCurrency)}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2 tabular-nums">
-            From {summaryStats.owedCarsCount} {summaryStats.owedCarsCount === 1 ? 'car' : 'cars'}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">On the ship</span>
-            <Ship className="w-4 h-4 text-[#2563EB]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {summaryStats.shippedCount}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2 truncate">{summaryStats.nextArrivalLabel}</p>
-        </div>
-
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">Delivered</span>
-            <PackageCheck className="w-4 h-4 text-[#16A34A]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {summaryStats.deliveredCount}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2">Completed handovers</p>
-        </div>
-      </div>
+      <KpiStatStrip
+        items={[
+          {
+            label: 'Open Orders',
+            value: summaryStats.openCount,
+            subtext: 'Not yet delivered',
+          },
+          {
+            label: 'Money to Collect',
+            value: formatRepMoney(summaryStats.owedAmount, summaryCurrency),
+            subtext: `From ${summaryStats.owedCarsCount} ${summaryStats.owedCarsCount === 1 ? 'car' : 'cars'}`,
+            tone: summaryStats.owedAmount > 0 ? 'negative' : 'positive',
+          },
+          {
+            label: 'On the Ship',
+            value: summaryStats.shippedCount,
+            subtext: summaryStats.nextArrivalLabel,
+          },
+          {
+            label: 'Delivered',
+            value: summaryStats.deliveredCount,
+            subtext: 'Completed handovers',
+            tone: 'positive',
+          },
+        ]}
+      />
 
       {/* =================================================================== */}
-      {/* AUTOMATIC 'TO DO TODAY' BOX                                         */}
+      {/* AUTOMATIC 'TO DO TODAY' BOX (Sleek Light Header)                    */}
       {/* =================================================================== */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-        <div className="px-5 py-3.5 bg-[#0B1426] text-white flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <ClipboardCheck className="w-4 h-4 text-[#F87171]" strokeWidth={2} />
-            <h3 className="text-[14px] font-semibold">To do today</h3>
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-3 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <ClipboardCheck className="w-4 h-4 text-slate-600" strokeWidth={1.75} />
+            <h3 className="text-[13.5px] font-semibold tracking-tight text-slate-900">
+              To do today
+            </h3>
           </div>
-          <span className="text-[12px] text-[#CBD5E1] font-medium">
+          <span className="text-[12px] text-slate-500 font-medium tabular-nums">
             {todoItems.length === 0
               ? 'All caught up'
               : `${todoItems.length} urgent ${todoItems.length === 1 ? 'item' : 'items'}`}
@@ -1363,34 +1327,34 @@ export function SalesRepOrdersTab({
         </div>
 
         {todoItems.length === 0 ? (
-          <div className="px-5 py-4 flex items-center gap-2.5 text-[13px] text-[#475569]">
-            <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+          <div className="px-5 py-3.5 flex items-center gap-2 text-[13px] text-slate-500">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
               No urgent collections, missing Bills of Lading, or pending deliveries today.
             </span>
           </div>
         ) : (
-          <div className="divide-y divide-[#F1F5F9]">
+          <div className="divide-y divide-slate-100">
             {todoItems.map((todo) => (
               <div
                 key={todo.id}
-                className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F8FAFC] transition-colors"
+                className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
               >
-                <div className="flex items-start gap-3 min-w-0">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <span
-                    className={`mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 ${
+                    className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
                       todo.kind === 'collect'
-                        ? 'bg-[#C8102E]'
+                        ? 'bg-rose-500'
                         : todo.kind === 'upload_bl'
-                          ? 'bg-[#D97706]'
-                          : 'bg-[#2563EB]'
+                          ? 'bg-amber-500'
+                          : 'bg-sky-500'
                     }`}
                   />
                   <div className="min-w-0">
-                    <p className="text-[14px] font-semibold text-[#0F172A] truncate">
+                    <p className="text-[13.5px] font-medium text-slate-900 truncate">
                       {todo.text}
                     </p>
-                    <p className="text-[12px] text-[#64748B] truncate">{todo.subtext}</p>
+                    <p className="text-[12px] text-slate-500 truncate">{todo.subtext}</p>
                   </div>
                 </div>
 
@@ -1400,9 +1364,9 @@ export function SalesRepOrdersTab({
                       href={todo.whatsappHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[13px] font-semibold transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[12px] font-medium transition-colors whitespace-nowrap"
                     >
-                      <MessageCircle className="w-4 h-4" />
+                      <MessageCircle className="w-3.5 h-3.5" />
                       <span>WhatsApp</span>
                     </a>
                   )}
@@ -1410,9 +1374,9 @@ export function SalesRepOrdersTab({
                     <button
                       type="button"
                       onClick={() => openOrderDetail(todo.orderId, true)}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#0B1426] hover:bg-[#1E293B] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <Upload className="w-3.5 h-3.5" />
+                      <Upload className="w-3.5 h-3.5 text-slate-500" />
                       <span>Upload</span>
                     </button>
                   )}
@@ -1420,10 +1384,10 @@ export function SalesRepOrdersTab({
                     <button
                       type="button"
                       onClick={() => openOrderDetail(todo.orderId, false)}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0B1426] text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <span>Open</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
                     </button>
                   )}
                 </div>
@@ -1434,12 +1398,11 @@ export function SalesRepOrdersTab({
       </div>
 
       {/* =================================================================== */}
-      {/* FILTERS, SEARCH & ORDERS TABLE (1 ROW = 1 CAR)                      */}
+      {/* FILTERS, SEARCH & REFINED 48px ORDERS TABLE                         */}
       {/* =================================================================== */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-        {/* Filter Bar & Search */}
-        <div className="p-4 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {(
               [
                 { key: 'all', label: 'All', count: filterCounts.all },
@@ -1454,33 +1417,27 @@ export function SalesRepOrdersTab({
                   key={f.key}
                   type="button"
                   onClick={() => setFilterKey(f.key)}
-                  className={`h-9 px-3.5 rounded-lg text-[13px] font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-md text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[#0B1426] text-white'
-                      : 'bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <span>{f.label}</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[11px] font-bold tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-white text-[#475569]'
-                    }`}
-                  >
-                    {f.count}
-                  </span>
+                  <span className="text-[11px] text-slate-400 tabular-nums">{f.count}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="relative w-full lg:w-80">
-            <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="relative w-full lg:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Customer name, Chassis number, or Car"
-              className="w-full h-9 pl-9 pr-3 rounded-lg border border-[#CBD5E1] bg-white text-[13px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0B1426]"
+              placeholder="Customer, Chassis, or Car..."
+              className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50/80 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-slate-400"
             />
           </div>
         </div>
@@ -1489,7 +1446,7 @@ export function SalesRepOrdersTab({
         {filteredRows.length === 0 ? (
           <div className="p-6">
             <EmptyState
-              icon={<Car className="w-6 h-6" />}
+              icon={<Car className="w-5 h-5" />}
               title={
                 enrichedOrders.length === 0
                   ? 'No orders yet'
@@ -1498,7 +1455,7 @@ export function SalesRepOrdersTab({
               description={
                 enrichedOrders.length === 0
                   ? 'Add your first customer order or import your existing Excel spreadsheet to get started.'
-                  : 'Try switching the filter pill or clearing your search.'
+                  : 'Try switching the filter tab or clearing your search.'
               }
               actionLabel={enrichedOrders.length === 0 ? '+ New Order' : undefined}
               onAction={enrichedOrders.length === 0 ? openNewOrderModal : undefined}
@@ -1506,19 +1463,19 @@ export function SalesRepOrdersTab({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[920px]">
+            <table className="auzio-table min-w-[920px]">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[12px] font-semibold text-[#475569] uppercase tracking-wider">
-                  <th className="py-3 px-4">Customer</th>
-                  <th className="py-3 px-4">Car</th>
-                  <th className="py-3 px-4">Port</th>
-                  <th className="py-3 px-4">Payment</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Next step</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+                <tr>
+                  <th>Customer</th>
+                  <th>Vehicle</th>
+                  <th>Port</th>
+                  <th>Payment (JPY)</th>
+                  <th>Status</th>
+                  <th>Next step</th>
+                  <th className="text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8F0] text-[13px]">
+              <tbody>
                 {filteredRows.map(({ order, status, pricing, buyerType, nextStep, nextStepTone }) => {
                   const pct =
                     pricing.cnf > 0
@@ -1526,52 +1483,55 @@ export function SalesRepOrdersTab({
                       : 100;
                   const fullyPaid = pricing.balance <= 0;
                   const stMeta = STATUS_META[status];
+                  const statusTone =
+                    status === 'delivered'
+                      ? 'green'
+                      : status === 'shipped' || status === 'arrived'
+                        ? 'blue'
+                        : status === 'booked'
+                          ? 'amber'
+                          : 'neutral';
 
                   return (
                     <tr
                       key={order.id}
                       onClick={() => openOrderDetail(order.id)}
-                      className="hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                      className="cursor-pointer"
                     >
                       {/* Customer */}
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="font-bold text-[#0F172A] leading-snug">
+                      <td>
+                        <div className="font-medium text-slate-900 leading-snug">
                           {order.customerName}
                         </div>
-                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono text-[11px] font-semibold text-[#475569]">
+                        <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-xs text-slate-500">
                             {order.orderNumber}
                           </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
-                              buyerType === 'dealer'
-                                ? 'bg-[#0B1426]/10 text-[#0B1426]'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {buyerType === 'dealer' ? 'Dealer' : 'Retail buyer'}
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="text-[11.5px] text-slate-500">
+                            {buyerType === 'dealer' ? 'Dealer' : 'Retail'}
                           </span>
                         </div>
                       </td>
 
                       {/* Car */}
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="font-semibold text-[#0F172A] leading-snug">
+                      <td>
+                        <div className="font-medium text-slate-900 leading-snug">
                           {order.vehicleTitle}
                         </div>
-                        <div className="mt-1 font-mono text-[12px] text-[#64748B]">
+                        <div className="mt-0.5 font-mono text-xs text-slate-500">
                           {order.chassisCode || order.vehicleStockCode || '—'}
                         </div>
                       </td>
 
                       {/* Port */}
-                      <td className="py-3.5 px-4 align-top text-[#334155] font-medium">
+                      <td className="text-slate-600 text-[13px]">
                         {order.destinationPortName || '—'}
                       </td>
 
                       {/* Payment (Click-to-Edit) */}
                       <td
-                        className="py-3.5 px-4 align-top min-w-[190px]"
+                        className="min-w-[190px]"
                         onClick={(e) => {
                           e.stopPropagation();
                           setFinancialEditState({
@@ -1585,18 +1545,18 @@ export function SalesRepOrdersTab({
                           title="Click to edit C&F price or paid amount"
                           className="group rounded-lg p-1.5 -m-1.5 hover:bg-slate-100/90 transition-colors cursor-pointer"
                         >
-                          <div className="flex items-center justify-between gap-1.5 text-[13px] font-semibold text-[#0F172A] tabular-nums">
+                          <div className="flex items-center justify-between gap-1.5 text-[12.5px] font-semibold text-slate-900 tabular-nums">
                             <span>
                               {formatRepMoney(pricing.paid, pricing.currency)}{' '}
-                              <span className="font-normal text-[#64748B]">of</span>{' '}
+                              <span className="font-normal text-slate-400">/</span>{' '}
                               {formatRepMoney(pricing.cnf, pricing.currency)}
                             </span>
-                            <Pencil className="w-3 h-3 shrink-0 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                            <Pencil className="w-3 h-3 shrink-0 text-slate-400 group-hover:text-slate-800 transition-colors" />
                           </div>
-                          <div className="mt-1.5 h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+                          <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200 overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all ${
-                                fullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+                                fullyPaid ? 'bg-emerald-600' : 'bg-rose-600'
                               }`}
                               style={{ width: `${pct}%` }}
                             />
@@ -1605,26 +1565,21 @@ export function SalesRepOrdersTab({
                       </td>
 
                       {/* Status */}
-                      <td className="py-3.5 px-4 align-top">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[12px] font-semibold whitespace-nowrap ${stMeta.pillClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${stMeta.dotClass}`} />
-                          {stMeta.label}
-                        </span>
+                      <td>
+                        <StatusBadge tone={statusTone} label={stMeta.label} />
                       </td>
 
                       {/* Next step */}
-                      <td className="py-3.5 px-4 align-top">
+                      <td>
                         <span
-                          className={`text-[13px] font-medium ${
+                          className={`text-[12.5px] font-medium ${
                             nextStepTone === 'red'
-                              ? 'text-[#C8102E] font-semibold'
+                              ? 'text-rose-600'
                               : nextStepTone === 'amber'
-                                ? 'text-[#B45309] font-semibold'
+                                ? 'text-amber-700'
                                 : nextStepTone === 'green'
-                                  ? 'text-[#15803D] font-semibold'
-                                  : 'text-[#334155]'
+                                  ? 'text-emerald-700'
+                                  : 'text-slate-600'
                           }`}
                         >
                           {nextStep}
@@ -1633,17 +1588,17 @@ export function SalesRepOrdersTab({
 
                       {/* Action */}
                       <td
-                        className="py-3.5 px-4 align-top text-right"
+                        className="text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openOrderDetail(order.id)}
-                            className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#0B1426] hover:text-white hover:border-[#0B1426] text-[#0B1426] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <span>Open</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
                           </button>
 
                           {isSuperAdmin && (
@@ -1651,7 +1606,7 @@ export function SalesRepOrdersTab({
                               type="button"
                               onClick={() => setDeleteTarget(order)}
                               title="Delete order (Super Admin only)"
-                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1699,7 +1654,7 @@ export function SalesRepOrdersTab({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[13px] font-semibold transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[13px] font-medium transition-colors whitespace-nowrap"
                 >
                   <MessageCircle className="w-4 h-4" />
                   <span>Send update on WhatsApp</span>
@@ -1714,7 +1669,7 @@ export function SalesRepOrdersTab({
                       fxRates,
                     })
                   }
-                  className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#0B1426] hover:bg-[#1E293B] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-4 h-4" />
                   <span>Download Invoice</span>
@@ -2250,10 +2205,10 @@ export function SalesRepOrdersTab({
                           ? `${formatRepMoney(0, pricing.currency)} Paid in Full`
                           : formatRepMoney(pricing.balance, pricing.currency)}
                       </div>
-                      <div className="mt-2.5 h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+                      <div className="mt-2.5 h-1 w-full rounded-full bg-slate-200 overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
-                            fullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+                            fullyPaid ? 'bg-emerald-600' : 'bg-[#DC2626]'
                           }`}
                           style={{ width: `${pct}%` }}
                         />
@@ -2311,7 +2266,14 @@ export function SalesRepOrdersTab({
                               </div>
                               <div className="text-right shrink-0">
                                 <div className="font-bold text-[#15803D] tabular-nums">
-                                  {formatRepMoney(p.amount, p.currency || pricing.currency)}
+                                  {(() => {
+                                    const pCurr = normalizeRepCurrency(p.currency || order.orderCurrency || order.currency || 'JPY');
+                                    const amtJpy =
+                                      pCurr === 'JPY'
+                                        ? Number(p.amount) || 0
+                                        : Math.round(convertRepMoney(Number(p.amount) || 0, pCurr, 'JPY', fxRates));
+                                    return formatRepMoney(amtJpy, 'JPY');
+                                  })()}
                                 </div>
                                 {p.proofUrl && (
                                   <a
@@ -2504,7 +2466,7 @@ export function SalesRepOrdersTab({
               type="submit"
               form="sales-rep-new-order-form"
               disabled={savingNewOrder || Boolean(noChassisDupMsg)}
-              className="h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+              className="h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-medium cursor-pointer disabled:opacity-50"
             >
               {savingNewOrder ? 'Saving...' : 'Save Order'}
             </button>
@@ -2710,52 +2672,57 @@ export function SalesRepOrdersTab({
             </div>
           </div>
 
-          {/* Pricing & Currency */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5 pt-1 border-t border-[#E2E8F0]">
+          {/* Pricing Locked to JPY (¥) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-2 border-t border-[#E2E8F0]">
             <div>
               <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                Currency *
+                C&amp;F Price (JPY ¥) *
               </label>
-              <select
-                value={noCurrency}
-                onChange={(e) => setNoCurrency(e.target.value as RepOrderCurrency)}
-                className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-[14px] font-semibold"
-              >
-                {REP_ORDER_CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                C&amp;F Price ({REP_CURRENCY_SYMBOLS[noCurrency].trim()}) *
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={noCnfPrice}
-                onChange={(e) => setNoCnfPrice(e.target.value)}
-                placeholder="8500"
-                className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-[14px]"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={noCnfPrice}
+                  onChange={(e) => setNoCnfPrice(e.target.value)}
+                  placeholder="2750000"
+                  className="w-full h-10 px-3 text-[14px] font-semibold tabular-nums focus:outline-none"
+                />
+              </div>
+              {Number(noCnfPrice) > 0 && (
+                <div className="mt-1 text-[11.5px] text-[#64748B] tabular-nums">
+                  {formatRepMoney(Number(noCnfPrice), 'JPY')}
+                </div>
+              )}
               <FieldError message={noErrors.cnf} />
             </div>
 
             <div>
               <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                Deposit Paid (optional)
+                Amount Paid (JPY ¥)
               </label>
-              <input
-                type="number"
-                min={0}
-                value={noInitialPaid}
-                onChange={(e) => setNoInitialPaid(e.target.value)}
-                placeholder="0"
-                className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-[14px]"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={noInitialPaid}
+                  onChange={(e) => setNoInitialPaid(e.target.value)}
+                  placeholder="0"
+                  className="w-full h-10 px-3 text-[14px] font-semibold tabular-nums focus:outline-none"
+                />
+              </div>
+              {Number(noInitialPaid) > 0 && (
+                <div className="mt-1 text-[11.5px] text-[#16A34A] tabular-nums">
+                  {formatRepMoney(Number(noInitialPaid), 'JPY')}
+                </div>
+              )}
             </div>
 
             <div>
@@ -2945,17 +2912,28 @@ export function SalesRepOrdersTab({
 
               <div>
                 <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                  Amount ({REP_CURRENCY_SYMBOLS[addPaymentOrderItem.pricing.currency].trim()}) *
+                  Amount Paid (JPY ¥) *
                 </label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  placeholder={String(addPaymentOrderItem.pricing.balance || 1000)}
-                  className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-[14px] font-semibold"
-                />
+                <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                  <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                    ¥ JPY
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    step="any"
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    placeholder={String(addPaymentOrderItem.pricing.balance || 500000)}
+                    className="w-full h-10 px-3 text-[14px] font-semibold tabular-nums focus:outline-none"
+                  />
+                </div>
+                {Number(payAmount) > 0 && (
+                  <div className="mt-1 text-[11.5px] font-semibold text-[#16A34A] tabular-nums">
+                    {formatRepMoney(Number(payAmount), 'JPY')}
+                  </div>
+                )}
               </div>
             </div>
 

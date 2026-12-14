@@ -70,6 +70,7 @@ interface AddOrEditLeadDrawerProps {
   currentUser: UserProfile | null;
   currentRole: UserRole;
   currency: CurrencyCode;
+  jpyRate?: number;
   onToast?: (msg: string) => void;
 }
 
@@ -81,9 +82,10 @@ export function AddOrEditLeadDrawer({
   users,
   currentUser,
   currentRole,
-  currency,
+  jpyRate = 152,
   onToast,
 }: AddOrEditLeadDrawerProps) {
+  const safeJpyRate = jpyRate > 0 ? jpyRate : 152;
   const isEditMode = Boolean(editingInquiry);
 
   const repOptions = useMemo(() => {
@@ -104,7 +106,7 @@ export function AddOrEditLeadDrawer({
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [vehicleTitle, setVehicleTitle] = useState('');
   const [vehicleStockCode, setVehicleStockCode] = useState('');
-  const [quotedCifUsd, setQuotedCifUsd] = useState('');
+  const [quotedCifJpy, setQuotedCifJpy] = useState('');
   const [assignedRepUid, setAssignedRepUid] = useState(currentUser?.uid || '');
   const [nextFollowUpDate, setNextFollowUpDate] = useState('');
   const [message, setMessage] = useState('');
@@ -125,7 +127,11 @@ export function AddOrEditLeadDrawer({
       setSelectedVehicleId(editingInquiry.vehicleId || '');
       setVehicleTitle(editingInquiry.vehicleTitle || '');
       setVehicleStockCode(editingInquiry.vehicleStockCode || '');
-      setQuotedCifUsd(editingInquiry.quotedCifUsd ? String(editingInquiry.quotedCifUsd) : '');
+      setQuotedCifJpy(
+        editingInquiry.quotedCifUsd
+          ? String(Math.round(editingInquiry.quotedCifUsd * safeJpyRate))
+          : ''
+      );
       setAssignedRepUid(editingInquiry.assignedRepUid || '');
       setNextFollowUpDate(editingInquiry.nextFollowUpDate || '');
       setMessage(editingInquiry.message || '');
@@ -141,14 +147,14 @@ export function AddOrEditLeadDrawer({
       setSelectedVehicleId('');
       setVehicleTitle('');
       setVehicleStockCode('');
-      setQuotedCifUsd('');
+      setQuotedCifJpy('');
       setAssignedRepUid(currentUser?.uid || '');
       setNextFollowUpDate('');
       setMessage('');
       setAdminNotes('');
     }
     setErrors({});
-  }, [open, editingInquiry, currentUser]);
+  }, [open, editingInquiry, currentUser, safeJpyRate]);
 
   const handlePortChange = (nextId: string) => {
     setPortId(nextId);
@@ -162,8 +168,8 @@ export function AddOrEditLeadDrawer({
     if (v) {
       setVehicleTitle(`${v.year} ${v.make} ${v.model}${v.trim ? ` ${v.trim}` : ''}`);
       setVehicleStockCode(v.stockCode || '');
-      if (!quotedCifUsd || Number(quotedCifUsd) === 0) {
-        setQuotedCifUsd(String(Math.round((v.fobPriceUsd || 0) + 1850)));
+      if (!quotedCifJpy || Number(quotedCifJpy) === 0) {
+        setQuotedCifJpy(String(Math.round(((v.fobPriceUsd || 0) + 1850) * safeJpyRate)));
       }
     }
   };
@@ -184,7 +190,7 @@ export function AddOrEditLeadDrawer({
 
     const port = getPortById(portId);
     const rep = repOptions.find((r) => r.uid === assignedRepUid) || null;
-    const cifNum = Math.max(0, Number(quotedCifUsd) || 0);
+    const cifNum = Math.max(0, Math.round((Number(quotedCifJpy) || 0) / safeJpyRate));
 
     setSaving(true);
     try {
@@ -228,7 +234,7 @@ export function AddOrEditLeadDrawer({
             vehicleStockCode: vehicleStockCode.trim() || 'MANUAL',
             vehicleTitle: vehicleTitle.trim(),
             quotedCifUsd: cifNum,
-            currency,
+            currency: 'JPY',
             status: stage,
             message: message.trim(),
             adminNotes: adminNotes.trim(),
@@ -416,7 +422,7 @@ export function AddOrEditLeadDrawer({
                   .slice(0, 100)
                   .map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.stockCode} — {v.year} {v.make} {v.model} (${v.fobPriceUsd.toLocaleString()} FOB)
+                      {v.stockCode} — {v.year} {v.make} {v.model} (¥{Math.round((v.fobPriceUsd || 0) * safeJpyRate).toLocaleString()} FOB)
                     </option>
                   ))}
               </select>
@@ -452,16 +458,27 @@ export function AddOrEditLeadDrawer({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#334155] mb-1">
-                Quoted CIF Price (USD)
+                Quoted CIF Price (JPY ¥)
               </label>
-              <input
-                type="number"
-                min={0}
-                value={quotedCifUsd}
-                onChange={(e) => setQuotedCifUsd(e.target.value)}
-                placeholder="e.g. 24500"
-                className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums focus:outline-none focus:border-[#0F172A]"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0F172A]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={quotedCifJpy}
+                  onChange={(e) => setQuotedCifJpy(e.target.value)}
+                  placeholder="e.g. 2750000"
+                  className="w-full px-3 py-2 text-sm bg-white text-[#0F172A] tabular-nums font-semibold focus:outline-none"
+                />
+              </div>
+              {Number(quotedCifJpy) > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                  ¥{Math.round(Number(quotedCifJpy)).toLocaleString()}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#334155] mb-1">
@@ -748,15 +765,21 @@ export function EditClientDrawer({
           </div>
           <div>
             <label className="block text-xs font-semibold text-[#334155] mb-1">
-              Opening Balance / Advance Credit (JPY)
+              Opening Balance / Advance Credit (JPY ¥)
             </label>
-            <input
-              type="number"
-              min={0}
-              value={openingBalanceJpy}
-              onChange={(e) => setOpeningBalanceJpy(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
-            />
+            <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+              <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                ¥ JPY
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={openingBalanceJpy}
+                onChange={(e) => setOpeningBalanceJpy(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white text-[#0F172A] tabular-nums font-semibold focus:outline-none"
+              />
+            </div>
           </div>
         </div>
       </form>
@@ -984,11 +1007,11 @@ export function ConvertLeadDrawer({
   const [vehicleTitle, setVehicleTitle] = useState('');
   const [stockCode, setStockCode] = useState('');
   const [chassisCode, setChassisCode] = useState('');
-  const [fobUsd, setFobUsd] = useState(15000);
-  const [freightUsd, setFreightUsd] = useState(1450);
-  const [inspectionUsd, setInspectionUsd] = useState(285);
-  const [insuranceUsd, setInsuranceUsd] = useState(250);
-  const [paidUsd, setPaidUsd] = useState(0);
+  const [fobJpy, setFobJpy] = useState(2280000);
+  const [freightJpy, setFreightJpy] = useState(220000);
+  const [inspectionJpy, setInspectionJpy] = useState(43000);
+  const [insuranceJpy, setInsuranceJpy] = useState(38000);
+  const [paidJpy, setPaidJpy] = useState(0);
   const [initialMilestone, setInitialMilestone] = useState<TradeOrderMilestone>('payment_pending');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1006,24 +1029,24 @@ export function ConvertLeadDrawer({
     const total = Math.max(0, Number(inquiry.quotedCifUsd) || 0);
     const estFob = inquiry.fobPriceUsd > 0 ? inquiry.fobPriceUsd : Math.round(total * 0.85);
     const estFreight = inquiry.freightUsd > 0 ? inquiry.freightUsd : Math.max(0, Math.round(total - estFob - 535));
-    setFobUsd(estFob);
-    setFreightUsd(estFreight);
-    setInspectionUsd(inquiry.inspectionUsd > 0 ? inquiry.inspectionUsd : 285);
-    setInsuranceUsd(inquiry.insuranceUsd > 0 ? inquiry.insuranceUsd : 250);
-    setPaidUsd(0);
+    setFobJpy(Math.round(estFob * jpyRate));
+    setFreightJpy(Math.round(estFreight * jpyRate));
+    setInspectionJpy(Math.round((inquiry.inspectionUsd > 0 ? inquiry.inspectionUsd : 285) * jpyRate));
+    setInsuranceJpy(Math.round((inquiry.insuranceUsd > 0 ? inquiry.insuranceUsd : 250) * jpyRate));
+    setPaidJpy(0);
     setInitialMilestone(inquiry.type === 'reservation' ? 'payment_pending' : 'vehicle_purchased');
     setNotes(
       `Converted from CRM inquiry ${inquiry.trackingCode} (${inquiry.buyerName}, ${inquiry.destinationPortName}).`
     );
-  }, [open, inquiry]);
+  }, [open, inquiry, jpyRate]);
 
-  const totalCifUsd = Math.max(
+  const totalCifJpy = Math.max(
     0,
     Math.round(
-      (Number(fobUsd) || 0) +
-        (Number(freightUsd) || 0) +
-        (Number(inspectionUsd) || 0) +
-        (Number(insuranceUsd) || 0)
+      (Number(fobJpy) || 0) +
+        (Number(freightJpy) || 0) +
+        (Number(inspectionJpy) || 0) +
+        (Number(insuranceJpy) || 0)
     )
   );
 
@@ -1074,6 +1097,12 @@ export function ConvertLeadDrawer({
         });
       }
 
+      const fobUsdVal = Math.round((Number(fobJpy) || 0) / jpyRate);
+      const freightUsdVal = Math.round((Number(freightJpy) || 0) / jpyRate);
+      const inspectionUsdVal = Math.round((Number(inspectionJpy) || 0) / jpyRate);
+      const insuranceUsdVal = Math.round((Number(insuranceJpy) || 0) / jpyRate);
+      const paidUsdVal = Math.max(0, Math.round((Number(paidJpy) || 0) / jpyRate));
+
       if (targetType === 'quote') {
         await onCreateQuotation({
           sourcingRequestId: '',
@@ -1085,20 +1114,20 @@ export function ConvertLeadDrawer({
           customerCompany: customer.companyName || customer.displayName,
           destinationPortId: port.id,
           destinationPortName: `${port.name}, ${port.country}`,
-          currency,
-          fobVehicleUsd: Number(fobUsd) || 0,
+          currency: 'JPY',
+          fobVehicleUsd: fobUsdVal,
           auctionFeeUsd: 550,
           exportDocsUsd: 250,
-          jevicInspectionUsd: Number(inspectionUsd) || 0,
-          seaFreightUsd: Number(freightUsd) || 0,
-          marineInsuranceUsd: Number(insuranceUsd) || 0,
-          authorizedMaxBidUsd: Math.round((Number(fobUsd) || 0) * 1.05),
+          jevicInspectionUsd: inspectionUsdVal,
+          seaFreightUsd: freightUsdVal,
+          marineInsuranceUsd: insuranceUsdVal,
+          authorizedMaxBidUsd: Math.round(fobUsdVal * 1.05),
           notes,
         });
         await updateInquiryFollowUp({
           inquiry,
           status: 'proforma_issued',
-          adminNotes: `Converted to itemized CIF Quotation ($${totalCifUsd.toLocaleString()} USD). ${notes}`,
+          adminNotes: `Converted to itemized CIF Quotation (¥${totalCifJpy.toLocaleString()} JPY). ${notes}`,
           nextFollowUpDate: inquiry.nextFollowUpDate || '',
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'Sales',
@@ -1122,13 +1151,13 @@ export function ConvertLeadDrawer({
           destinationPortId: port.id,
           destinationPortName: `${port.name}, ${port.country}`,
           shippingMethod,
-          fobUsd: Number(fobUsd) || 0,
-          freightUsd: Number(freightUsd) || 0,
-          inspectionUsd: Number(inspectionUsd) || 0,
-          insuranceUsd: Number(insuranceUsd) || 0,
-          paidUsd: Math.max(0, Number(paidUsd) || 0),
-          currency,
-          lockedExchangeRate: fxRates[currency] || 1,
+          fobUsd: fobUsdVal,
+          freightUsd: freightUsdVal,
+          inspectionUsd: inspectionUsdVal,
+          insuranceUsd: insuranceUsdVal,
+          paidUsd: paidUsdVal,
+          currency: 'JPY',
+          lockedExchangeRate: jpyRate,
           assignedRepUid: inquiry.assignedRepUid || currentUser?.uid || '',
           assignedRepName: inquiry.assignedRepName || currentUser?.displayName || 'Sales Desk',
           actorRole: currentRole,
@@ -1138,7 +1167,7 @@ export function ConvertLeadDrawer({
         await updateInquiryFollowUp({
           inquiry,
           status: 'deposit_confirmed',
-          adminNotes: `Converted to Export Order ${res.orderNumber} ($${totalCifUsd.toLocaleString()} USD).`,
+          adminNotes: `Converted to Export Order ${res.orderNumber} (¥${totalCifJpy.toLocaleString()} JPY).`,
           nextFollowUpDate: inquiry.nextFollowUpDate || '',
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'Sales',
@@ -1313,44 +1342,68 @@ export function ConvertLeadDrawer({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">FOB (USD)</label>
-            <input
-              type="number"
-              min={0}
-              value={fobUsd}
-              onChange={(e) => setFobUsd(Number(e.target.value))}
-              className="w-full px-2.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
-            />
+            <label className="block text-xs font-semibold text-[#334155] mb-1">FOB (JPY ¥)</label>
+            <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+              <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                ¥
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={fobJpy}
+                onChange={(e) => setFobJpy(Number(e.target.value))}
+                className="w-full px-2 py-2 text-sm bg-white text-[#0F172A] tabular-nums focus:outline-none"
+              />
+            </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">Freight (USD)</label>
-            <input
-              type="number"
-              min={0}
-              value={freightUsd}
-              onChange={(e) => setFreightUsd(Number(e.target.value))}
-              className="w-full px-2.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
-            />
+            <label className="block text-xs font-semibold text-[#334155] mb-1">Freight (JPY ¥)</label>
+            <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+              <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                ¥
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={freightJpy}
+                onChange={(e) => setFreightJpy(Number(e.target.value))}
+                className="w-full px-2 py-2 text-sm bg-white text-[#0F172A] tabular-nums focus:outline-none"
+              />
+            </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">Inspection</label>
-            <input
-              type="number"
-              min={0}
-              value={inspectionUsd}
-              onChange={(e) => setInspectionUsd(Number(e.target.value))}
-              className="w-full px-2.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
-            />
+            <label className="block text-xs font-semibold text-[#334155] mb-1">Inspection (JPY ¥)</label>
+            <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+              <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                ¥
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={inspectionJpy}
+                onChange={(e) => setInspectionJpy(Number(e.target.value))}
+                className="w-full px-2 py-2 text-sm bg-white text-[#0F172A] tabular-nums focus:outline-none"
+              />
+            </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#334155] mb-1">Insurance</label>
-            <input
-              type="number"
-              min={0}
-              value={insuranceUsd}
-              onChange={(e) => setInsuranceUsd(Number(e.target.value))}
-              className="w-full px-2.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
-            />
+            <label className="block text-xs font-semibold text-[#334155] mb-1">Insurance (JPY ¥)</label>
+            <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+              <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                ¥
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={insuranceJpy}
+                onChange={(e) => setInsuranceJpy(Number(e.target.value))}
+                className="w-full px-2 py-2 text-sm bg-white text-[#0F172A] tabular-nums focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 
@@ -1370,15 +1423,21 @@ export function ConvertLeadDrawer({
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#334155] mb-1">
-                Deposit Paid (USD)
+                Deposit Paid (JPY ¥)
               </label>
-              <input
-                type="number"
-                min={0}
-                value={paidUsd}
-                onChange={(e) => setPaidUsd(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={paidJpy}
+                  onChange={(e) => setPaidJpy(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 text-sm bg-white text-[#0F172A] tabular-nums font-semibold focus:outline-none"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#334155] mb-1">
@@ -1400,13 +1459,13 @@ export function ConvertLeadDrawer({
 
         <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-[#991B1B]">Total CIF Amount</div>
+            <div className="text-xs font-semibold text-[#991B1B]">Total CIF Amount (JPY ¥)</div>
             <div className="text-[11px] text-[#7F1D1D]">
               FOB + Sea Freight + Inspection + Marine Insurance
             </div>
           </div>
           <div className="text-xl font-extrabold text-[#0F172A] tabular-nums">
-            ${totalCifUsd.toLocaleString()} USD
+            ¥{totalCifJpy.toLocaleString()}
           </div>
         </div>
 

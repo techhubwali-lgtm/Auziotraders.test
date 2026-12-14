@@ -23,8 +23,6 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { GLOBAL_PORTS, getPortById } from '../../data/ports';
 import {
-  REP_CURRENCY_SYMBOLS,
-  REP_ORDER_CURRENCIES,
   REP_STATUS_ORDER,
   addSalesRepOrderPayment,
   checkGlobalChassisExists,
@@ -32,7 +30,7 @@ import {
   createSalesRepOrder,
   deriveRepStatusFromOrder,
   formatRepMoney,
-  getOrderNativePricing,
+  getOrderJpyPricing,
   normalizeChassisKey,
   normalizeRepCurrency,
   updateSalesRepCustomerProfile,
@@ -51,7 +49,7 @@ import type {
 } from '../../types/portal';
 import { isValidEmail } from '../../utils/formatters';
 import { downloadRepOrderInvoicePdf } from '../../utils/repOrderInvoicePdf';
-import { CenteredModal, EmptyState, FieldError } from '../ui/DesignSystem';
+import { CenteredModal, EmptyState, FieldError, KpiStatStrip, StatusBadge } from '../ui/DesignSystem';
 import { EditFinancialValueModal } from './EditFinancialValueModal';
 
 export type CustomerPageTab = 'cars' | 'payments' | 'logistics' | 'details';
@@ -221,9 +219,6 @@ export function SalesRepCustomerDetailPage({
   const [country, setCountry] = useState(customer.country || 'United Kingdom');
   const [city, setCity] = useState(customer.city || '');
   const [defaultPortId, setDefaultPortId] = useState(customer.defaultPortId || 'southampton-uk');
-  const [preferredCurrency, setPreferredCurrency] = useState<RepOrderCurrency>(
-    normalizeRepCurrency(customer.preferredCurrency || 'GBP')
-  );
   const [consigneeName, setConsigneeName] = useState(customer.consigneeName || '');
   const [consigneeAddress, setConsigneeAddress] = useState(customer.consigneeAddress || '');
   const [notifyParty, setNotifyParty] = useState(customer.notifyParty || '');
@@ -251,7 +246,6 @@ export function SalesRepCustomerDetailPage({
     setCountry(customer.country || 'United Kingdom');
     setCity(customer.city || '');
     setDefaultPortId(customer.defaultPortId || 'southampton-uk');
-    setPreferredCurrency(normalizeRepCurrency(customer.preferredCurrency || 'GBP'));
     setConsigneeName(customer.consigneeName || '');
     setConsigneeAddress(customer.consigneeAddress || '');
     setNotifyParty(customer.notifyParty || '');
@@ -276,9 +270,6 @@ export function SalesRepCustomerDetailPage({
   const [carMileage, setCarMileage] = useState('');
   const [carSupplier, setCarSupplier] = useState('AA Japan');
   const [carAuctionLot, setCarAuctionLot] = useState('');
-  const [carCurrency, setCarCurrency] = useState<RepOrderCurrency>(
-    normalizeRepCurrency(customer.preferredCurrency || 'GBP')
-  );
   const [carCnfPrice, setCarCnfPrice] = useState('');
   const [carPaidNow, setCarPaidNow] = useState('');
   const [carDueDate, setCarDueDate] = useState('');
@@ -315,7 +306,6 @@ export function SalesRepCustomerDetailPage({
     setCarMileage('');
     setCarSupplier('AA Japan');
     setCarAuctionLot('');
-    setCarCurrency(normalizeRepCurrency(customer.preferredCurrency || 'GBP'));
     setCarCnfPrice('');
     setCarPaidNow('');
     setCarDueDate('');
@@ -384,7 +374,7 @@ export function SalesRepCustomerDetailPage({
       })
       .map((order) => {
         const status = deriveRepStatusFromOrder(order);
-        const pricing = getOrderNativePricing(order, fxRates);
+        const pricing = getOrderJpyPricing(order, fxRates);
         const byId = docsByOrder.get(order.id);
         const byNo = docsByOrder.get(order.orderNumber);
         const papers = {
@@ -423,13 +413,13 @@ export function SalesRepCustomerDetailPage({
     });
   }, [customerOrders]);
 
-  // Customer-level financial summary in preferred currency (supports exact decimals & custom override)
+  // Customer-level financial summary standardized strictly in JPY (¥)
   const summary = useMemo(() => {
     const hasCustomOverride =
       customer.customTotalValueNative != null || customer.customTotalPaidNative != null;
-    const curr = hasCustomOverride
-      ? normalizeRepCurrency(customer.customFinancialCurrency || preferredCurrency)
-      : preferredCurrency;
+    const overrideCurr = normalizeRepCurrency(
+      customer.customFinancialCurrency || customer.preferredCurrency || 'JPY'
+    );
     let totalCnf = 0;
     let totalPaid = 0;
     let activeCount = 0;
@@ -437,8 +427,8 @@ export function SalesRepCustomerDetailPage({
     let deliveredCount = 0;
 
     for (const item of customerOrders) {
-      totalCnf += convertRepMoney(item.pricing.cnf, item.pricing.currency, curr, fxRates);
-      totalPaid += convertRepMoney(item.pricing.paid, item.pricing.currency, curr, fxRates);
+      totalCnf += item.pricing.cnf;
+      totalPaid += item.pricing.paid;
       if (item.status !== 'delivered') activeCount += 1;
       if (item.status === 'shipped') shippedCount += 1;
       if (item.status === 'delivered') deliveredCount += 1;
@@ -447,16 +437,40 @@ export function SalesRepCustomerDetailPage({
     const round2 = (n: number) => Math.round(n * 100) / 100;
     const finalCnf =
       customer.customTotalValueNative != null
-        ? Math.max(0, round2(Number(customer.customTotalValueNative) || 0))
+        ? Math.max(
+            0,
+            overrideCurr === 'JPY'
+              ? round2(Number(customer.customTotalValueNative) || 0)
+              : Math.round(
+                  convertRepMoney(
+                    Number(customer.customTotalValueNative) || 0,
+                    overrideCurr,
+                    'JPY',
+                    fxRates
+                  )
+                )
+          )
         : round2(totalCnf);
     const finalPaid =
       customer.customTotalPaidNative != null
-        ? Math.max(0, round2(Number(customer.customTotalPaidNative) || 0))
+        ? Math.max(
+            0,
+            overrideCurr === 'JPY'
+              ? round2(Number(customer.customTotalPaidNative) || 0)
+              : Math.round(
+                  convertRepMoney(
+                    Number(customer.customTotalPaidNative) || 0,
+                    overrideCurr,
+                    'JPY',
+                    fxRates
+                  )
+                )
+          )
         : round2(totalPaid);
     const finalBalance = Math.max(0, round2(finalCnf - finalPaid));
 
     return {
-      currency: curr,
+      currency: 'JPY' as RepOrderCurrency,
       totalCnf: finalCnf,
       totalPaid: finalPaid,
       totalBalance: finalBalance,
@@ -465,7 +479,7 @@ export function SalesRepCustomerDetailPage({
       shippedCount,
       deliveredCount,
     };
-  }, [customer, customerOrders, preferredCurrency, fxRates]);
+  }, [customer, customerOrders, fxRates]);
 
   // Unified chronological payment ledger across all cars
   const allPaymentsLedger = useMemo(() => {
@@ -483,9 +497,14 @@ export function SalesRepCustomerDetailPage({
       proofUrl?: string;
     }> = [];
 
-    for (const { order, pricing } of customerOrders) {
+    for (const { order } of customerOrders) {
       const list = order.repPayments || [];
       for (const p of list) {
+        const pCurr = normalizeRepCurrency(p.currency || order.orderCurrency || order.currency || 'JPY');
+        const amountJpy =
+          pCurr === 'JPY'
+            ? Number(p.amount) || 0
+            : Math.round(convertRepMoney(Number(p.amount) || 0, pCurr, 'JPY', fxRates));
         rows.push({
           id: p.id,
           orderId: order.id,
@@ -493,8 +512,8 @@ export function SalesRepCustomerDetailPage({
           vehicleTitle: order.vehicleTitle,
           chassisCode: order.chassisCode || order.vehicleStockCode || '',
           date: p.date || '',
-          amount: p.amount,
-          currency: pricing.currency,
+          amount: amountJpy,
+          currency: 'JPY',
           method: p.method || 'Bank transfer',
           reference: p.reference || '',
           proofUrl: p.proofUrl,
@@ -599,7 +618,7 @@ export function SalesRepCustomerDetailPage({
         customerName: customer.displayName,
         customerCompany: customer.companyName || customer.displayName,
         buyerType: customer.role === 'dealer' ? 'dealer' : 'customer',
-        orderCurrency: carCurrency,
+        orderCurrency: 'JPY',
         make: carMake,
         model: carModel,
         year: Number(carYear) || new Date().getFullYear(),
@@ -812,7 +831,7 @@ export function SalesRepCustomerDetailPage({
           country,
           city,
           defaultPortId,
-          preferredCurrency,
+          preferredCurrency: 'JPY',
           paymentTerms,
           preferredCars,
           consigneeName,
@@ -862,50 +881,58 @@ export function SalesRepCustomerDetailPage({
         </span>
       </div>
 
-      <section className="rounded-xl bg-[#0B1426] text-white p-6 border border-[#0B1426]">
+      <section className="bg-white border border-slate-200 rounded-xl shadow-xs px-6 py-5">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
-          <div className="space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-white">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-[22px] sm:text-[24px] font-semibold tracking-tight text-slate-900">
                 {customer.displayName}
               </h1>
-              <span className="px-2.5 py-0.5 rounded bg-white/15 text-white text-[11.5px] font-semibold">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-slate-600 text-[11px] font-medium">
                 {customer.role === 'dealer' ? 'Dealer' : 'Retail Buyer'}
               </span>
-              <span className="px-2.5 py-0.5 rounded bg-[#C8102E] text-white text-[11.5px] font-semibold">
-                {preferredCurrency}
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-medium tabular-nums">
+                JPY (¥)
               </span>
             </div>
 
             {customer.companyName && customer.companyName !== customer.displayName && (
-              <div className="text-[14px] font-medium text-[#CBD5E1]">{customer.companyName}</div>
+              <div className="text-[13.5px] font-medium text-slate-600">{customer.companyName}</div>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-[#CBD5E1] pt-1">
-              <span className="font-medium text-white tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-slate-500 pt-0.5">
+              <span className="font-mono text-[12.5px] text-slate-700">
                 {customer.phone || 'No WhatsApp added'}
               </span>
               {customer.secondaryPhone && (
-                <span className="tabular-nums">Alt: {customer.secondaryPhone}</span>
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-[12px]">Alt: {customer.secondaryPhone}</span>
+                </>
               )}
-              {cleanEmail && <span>{cleanEmail}</span>}
+              {cleanEmail && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{cleanEmail}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
               <span>
-                {[customer.city, customer.country || port.country].filter(Boolean).join(', ')} ·{' '}
-                {port.name}
+                {[customer.city, customer.country || port.country].filter(Boolean).join(', ')} ({port.name})
               </span>
             </div>
 
             {(customer.preferredCars || customer.paymentTerms) && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-[#94A3B8] pt-1">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-slate-500 pt-0.5">
                 {customer.preferredCars && (
                   <span>
-                    <strong className="text-[#E2E8F0]">Usually buys:</strong>{' '}
+                    <strong className="font-medium text-slate-700">Usually buys:</strong>{' '}
                     {customer.preferredCars}
                   </span>
                 )}
                 {customer.paymentTerms && (
                   <span>
-                    <strong className="text-[#E2E8F0]">Payment terms:</strong>{' '}
+                    <strong className="font-medium text-slate-700">Terms:</strong>{' '}
                     {customer.paymentTerms}
                   </span>
                 )}
@@ -913,34 +940,15 @@ export function SalesRepCustomerDetailPage({
             )}
           </div>
 
-          {/* Primary Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={openAddCarModal}
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" strokeWidth={2.25} />
-              <span>Add Car Bought</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openPaymentModalForOrder()}
-              disabled={customerOrders.length === 0}
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-white hover:bg-[#F1F5F9] text-[#0B1426] text-[13px] font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <CreditCard className="w-4 h-4" strokeWidth={2} />
-              <span>Add Payment</span>
-            </button>
-
+          {/* Right-Aligned Action Buttons (1 Crimson Primary CTA + Clean White Secondary + Soft WhatsApp) */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <a
               href={generalWaUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[13px] font-semibold transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[13px] font-medium transition-colors whitespace-nowrap"
             >
-              <MessageCircle className="w-4 h-4" strokeWidth={2} />
+              <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
               <span>WhatsApp</span>
             </a>
 
@@ -948,144 +956,115 @@ export function SalesRepCustomerDetailPage({
               <button
                 type="button"
                 onClick={() => onRequestQuote(customer)}
-                className="inline-flex items-center gap-2 h-10 px-3.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap"
               >
-                <FileText className="w-4 h-4" strokeWidth={2} />
+                <FileText className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
                 <span>Quote</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => openPaymentModalForOrder()}
+              disabled={customerOrders.length === 0}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <CreditCard className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
+              <span>Add Payment</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAddCarModal}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2} />
+              <span>Add Car Bought</span>
+            </button>
           </div>
         </div>
       </section>
 
       {/* =================================================================== */}
-      {/* 4 LIVE CUSTOMER KPI CARDS                                           */}
+      {/* COMPACT 4-COLUMN KPI STAT STRIP (Click-to-Edit Total Value / Paid)  */}
       {/* =================================================================== */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0]">
-          <div className="flex items-center justify-between">
-            <span className="text-[12.5px] font-semibold text-[#475569]">Cars Bought</span>
-            <Car className="w-4 h-4 text-[#0B1426]" />
-          </div>
-          <div className="text-[28px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {customerOrders.length}
-          </div>
-          <p className="text-[12px] text-[#64748B] mt-2">
-            {summary.activeCount} open · {summary.deliveredCount} delivered
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() =>
-            setFinancialModal({
-              open: true,
-              mode: 'customer',
-              order: customerOrders.length === 1 ? customerOrders[0].order : null,
-              focusField: 'cnf',
-            })
-          }
-          title="Click to edit Total Value & currency"
-          className="group bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0] hover:border-[#0B1426] hover:bg-[#F8FAFC] hover:shadow-sm transition-all text-left cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-semibold text-[#475569] group-hover:text-[#0B1426]">
-              Total Value
-            </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] group-hover:text-[#0B1426] px-1.5 py-0.5 rounded bg-[#F1F5F9] group-hover:bg-[#E2E8F0] transition-colors">
-              <Pencil className="w-3 h-3" />
-              <span>Edit</span>
-            </span>
-          </div>
-          <div className="text-[26px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {formatRepMoney(summary.totalCnf, summary.currency)}
-          </div>
-          <p className="text-[12px] text-[#64748B] mt-2 flex items-center justify-between gap-1">
-            <span>
-              {summary.isCustomOverride
-                ? `Custom total in ${summary.currency}`
-                : `All cars in ${summary.currency}`}
-            </span>
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            setFinancialModal({
-              open: true,
-              mode: 'customer',
-              order: customerOrders.length === 1 ? customerOrders[0].order : null,
-              focusField: 'paid',
-            })
-          }
-          title="Click to edit Total Paid figure"
-          className="group bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0] hover:border-[#16A34A] hover:bg-[#F0FDF4]/50 hover:shadow-sm transition-all text-left cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-semibold text-[#475569] group-hover:text-[#15803D]">
-              Total Paid
-            </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] group-hover:text-[#15803D] px-1.5 py-0.5 rounded bg-[#F1F5F9] group-hover:bg-[#DCFCE7] transition-colors">
-              <Pencil className="w-3 h-3" />
-              <span>Edit</span>
-            </span>
-          </div>
-          <div className="text-[26px] font-bold text-[#16A34A] mt-2 leading-none tabular-nums">
-            {formatRepMoney(summary.totalPaid, summary.currency)}
-          </div>
-          <p className="text-[12px] text-[#64748B] mt-2">
-            {allPaymentsLedger.length}{' '}
-            {allPaymentsLedger.length === 1 ? 'payment logged' : 'payments logged'}
-          </p>
-        </button>
-
-        <div className="bg-white rounded-xl p-4 sm:p-5 border border-[#E2E8F0]">
-          <div className="flex items-center justify-between">
-            <span className="text-[12.5px] font-semibold text-[#475569]">Balance Due</span>
-            <CreditCard
-              className={`w-4 h-4 ${summary.totalBalance > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'}`}
-            />
-          </div>
-          <div
-            className={`text-[26px] font-bold mt-2 leading-none tabular-nums ${
-              summary.totalBalance > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
-            }`}
-          >
-            {summary.totalBalance > 0
-              ? formatRepMoney(summary.totalBalance, summary.currency)
-              : 'All Paid'}
-          </div>
-          <p className="text-[12px] text-[#64748B] mt-2">
-            {summary.shippedCount > 0
-              ? `${summary.shippedCount} ${summary.shippedCount === 1 ? 'car' : 'cars'} on the water`
-              : 'No cars currently at sea'}
-          </p>
-        </div>
-      </section>
+      <KpiStatStrip
+        items={[
+          {
+            label: 'Cars Bought',
+            value: customerOrders.length,
+            subtext: `${summary.activeCount} open · ${summary.deliveredCount} delivered`,
+          },
+          {
+            label: 'Total Value',
+            value: formatRepMoney(summary.totalCnf, summary.currency),
+            subtext: summary.isCustomOverride
+              ? `Custom total in ${summary.currency}`
+              : `All cars in ${summary.currency}`,
+            actionHint: (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 group-hover:text-slate-700 transition-colors">
+                <Pencil className="w-3 h-3" />
+                <span>Edit</span>
+              </span>
+            ),
+            onClick: () =>
+              setFinancialModal({
+                open: true,
+                mode: 'customer',
+                order: customerOrders.length === 1 ? customerOrders[0].order : null,
+                focusField: 'cnf',
+              }),
+          },
+          {
+            label: 'Total Paid',
+            value: formatRepMoney(summary.totalPaid, summary.currency),
+            subtext: `${allPaymentsLedger.length} ${allPaymentsLedger.length === 1 ? 'payment logged' : 'payments logged'}`,
+            tone: 'positive',
+            actionHint: (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 group-hover:text-emerald-700 transition-colors">
+                <Pencil className="w-3 h-3" />
+                <span>Edit</span>
+              </span>
+            ),
+            onClick: () =>
+              setFinancialModal({
+                open: true,
+                mode: 'customer',
+                order: customerOrders.length === 1 ? customerOrders[0].order : null,
+                focusField: 'paid',
+              }),
+          },
+          {
+            label: 'Balance Due',
+            value:
+              summary.totalBalance > 0
+                ? formatRepMoney(summary.totalBalance, summary.currency)
+                : 'All Paid',
+            subtext:
+              summary.shippedCount > 0
+                ? `${summary.shippedCount} ${summary.shippedCount === 1 ? 'car' : 'cars'} on the water`
+                : 'No cars currently at sea',
+            tone: summary.totalBalance > 0 ? 'negative' : 'positive',
+          },
+        ]}
+      />
 
       {/* =================================================================== */}
-      {/* 4 WORKSPACE TABS: CARS, PAYMENTS, LOGISTICS & PAPERS, DETAILS       */}
+      {/* CLEAN UNDERLINE WORKSPACE TABS                                      */}
       {/* =================================================================== */}
       <div
         role="tablist"
         aria-label="Customer Workspace Tabs"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 bg-[#E2E8F0]/70 rounded-xl border border-[#CBD5E1]"
+        className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto"
       >
         {(
           [
-            { id: 'cars', label: 'Cars & Orders', count: customerOrders.length, icon: Car },
-            { id: 'payments', label: 'Payments', count: allPaymentsLedger.length, icon: CreditCard },
-            {
-              id: 'logistics',
-              label: 'Logistics & Papers',
-              count: customerOrders.length,
-              icon: Ship,
-            },
-            { id: 'details', label: 'Customer Info & Notes', count: null, icon: User },
+            { id: 'cars', label: 'Cars & Orders', count: customerOrders.length },
+            { id: 'payments', label: 'Payments', count: allPaymentsLedger.length },
+            { id: 'logistics', label: 'Logistics & Papers', count: customerOrders.length },
+            { id: 'details', label: 'Customer Info & Notes', count: null },
           ] as const
         ).map((t) => {
-          const Icon = t.icon;
           const isActive = activeTab === t.id;
           return (
             <button
@@ -1094,21 +1073,17 @@ export function SalesRepCustomerDetailPage({
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveTab(t.id)}
-              className={`h-11 px-3 rounded-lg inline-flex items-center justify-center gap-2 text-[13.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              className={`h-10 px-3.5 inline-flex items-center gap-2 text-[13.5px] border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 isActive
-                  ? 'bg-[#0B1426] text-white shadow-sm'
-                  : 'bg-transparent text-[#334155] hover:bg-white/80 hover:text-[#0F172A]'
+                  ? 'border-slate-900 text-slate-900 font-semibold'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 font-medium'
               }`}
             >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#F87171]' : 'text-[#64748B]'}`}
-                strokeWidth={2}
-              />
-              <span className="truncate">{t.label}</span>
+              <span>{t.label}</span>
               {t.count !== null && (
                 <span
-                  className={`tabular-nums text-[11.5px] font-bold px-1.5 py-0.5 rounded ${
-                    isActive ? 'bg-white/15 text-white' : 'bg-white text-[#334155]'
+                  className={`tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-full leading-none ${
+                    isActive ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'
                   }`}
                 >
                   {t.count}
@@ -1124,27 +1099,19 @@ export function SalesRepCustomerDetailPage({
       {/* =================================================================== */}
       {activeTab === 'cars' && (
         <section className="space-y-4">
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-[17px] font-bold text-[#0F172A]">
+              <h2 className="text-[15.5px] font-semibold tracking-tight text-slate-900">
                 Cars Bought by {customer.displayName}
               </h2>
-              <p className="text-[13px] text-[#64748B]">
-                Add new cars, update each car&apos;s stage in one click, log payments, or jump straight to shipping and papers.
+              <p className="text-[13px] text-slate-500">
+                Update stages in one click, edit JPY pricing, log payments, or manage export papers.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={openAddCarModal}
-              className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" strokeWidth={2.25} />
-              <span>Add Car Bought</span>
-            </button>
           </div>
 
           {customerOrders.length === 0 ? (
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-8">
+            <div className="bg-white rounded-xl border border-slate-200 p-8 shadow-xs">
               <EmptyState
                 title={`No cars recorded for ${customer.displayName} yet`}
                 description="Add the first car this customer bought to start tracking payments, shipping, vessel ETA, and export papers."
@@ -1157,6 +1124,14 @@ export function SalesRepCustomerDetailPage({
               {customerOrders.map(({ order, status, pricing, papers }) => {
                 const stMeta = STATUS_META[status];
                 const stageIdx = REP_STATUS_ORDER.indexOf(status);
+                const statusTone =
+                  status === 'delivered'
+                    ? 'green'
+                    : status === 'shipped' || status === 'arrived'
+                      ? 'blue'
+                      : status === 'booked'
+                        ? 'amber'
+                        : 'neutral';
                 const pct =
                   pricing.cnf > 0
                     ? Math.min(100, Math.round((pricing.paid / pricing.cnf) * 100))
@@ -1170,73 +1145,78 @@ export function SalesRepCustomerDetailPage({
                 return (
                   <div
                     key={order.id}
-                    className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs"
+                    className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs"
                   >
                     {/* Top Car Header Row */}
-                    <div className="p-4 sm:p-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                      <div className="space-y-1.5 min-w-0">
+                    <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                      <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[12px] font-bold text-[#64748B] tabular-nums">
+                          <span className="font-mono text-xs text-slate-600">
                             {order.orderNumber}
                           </span>
-                          <span
-                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${stMeta.pillClass}`}
-                          >
-                            {stMeta.label}
-                          </span>
+                          <StatusBadge tone={statusTone} label={stMeta.label} />
                           {order.supplierName && (
-                            <span className="px-2 py-0.5 rounded bg-slate-100 text-[#475569] text-[11px] font-semibold">
+                            <span className="text-[11.5px] text-slate-500">
                               {order.supplierName}
                             </span>
                           )}
                           {order.auctionAndLot && (
-                            <span className="text-[12px] text-[#64748B]">
-                              {order.auctionAndLot}
+                            <span className="text-[11.5px] text-slate-400">
+                              · {order.auctionAndLot}
                             </span>
                           )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-[18px] font-bold text-[#0F172A]">
+                          <h3 className="text-[16px] font-semibold tracking-tight text-slate-900">
                             {order.vehicleTitle}
                           </h3>
                           <button
                             type="button"
                             onClick={() => startEditCar(order)}
-                            className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#475569] hover:text-[#0B1426] px-2 py-0.5 rounded hover:bg-[#F1F5F9] cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-500 hover:text-slate-900 px-2 py-0.5 rounded-md hover:bg-slate-100 cursor-pointer"
                           >
                             <Pencil className="w-3 h-3" />
-                            <span>Edit Car</span>
+                            <span>Edit</span>
                           </button>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-[#475569]">
-                          <span className="font-mono font-semibold text-[#0F172A]">
-                            Chassis: {order.chassisCode || order.vehicleStockCode || '—'}
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-slate-500">
+                          <span className="font-mono text-xs text-slate-600">
+                            {order.chassisCode || order.vehicleStockCode || '—'}
                           </span>
-                          {order.vehicleColour && <span>Colour: {order.vehicleColour}</span>}
-                          {Boolean(order.vehicleMileageKm) && (
-                            <span className="tabular-nums">
-                              {Number(order.vehicleMileageKm).toLocaleString()} km
-                            </span>
+                          {order.vehicleColour && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{order.vehicleColour}</span>
+                            </>
                           )}
+                          {Boolean(order.vehicleMileageKm) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">
+                                {Number(order.vehicleMileageKm).toLocaleString()} km
+                              </span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1">
-                            <Anchor className="w-3.5 h-3.5 text-[#64748B]" />
+                            <Anchor className="w-3.5 h-3.5 text-slate-400" />
                             {order.loadingPort || 'Yokohama'} →{' '}
                             {order.destinationPortName || port.name}
                           </span>
                         </div>
                       </div>
 
-                      {/* Quick Action Buttons */}
+                      {/* Clean Subtle Action Buttons (No multi-color clutter) */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => openPaymentModalForOrder(order.id)}
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[12.5px] font-semibold cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-[12px] font-medium cursor-pointer whitespace-nowrap"
                         >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          <span>+ Add Payment</span>
+                          <CreditCard className="w-3.5 h-3.5 text-slate-500" />
+                          <span>+ Payment</span>
                         </button>
                         <button
                           type="button"
@@ -1244,10 +1224,10 @@ export function SalesRepCustomerDetailPage({
                             setFocusedLogisticsOrderId(order.id);
                             setActiveTab('logistics');
                           }}
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#0B1426] hover:bg-[#1E293B] text-white text-[12.5px] font-semibold cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[12px] font-medium cursor-pointer whitespace-nowrap"
                         >
-                          <Ship className="w-3.5 h-3.5" />
-                          <span>Logistics &amp; Papers</span>
+                          <Ship className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Logistics</span>
                         </button>
                         <button
                           type="button"
@@ -1258,16 +1238,16 @@ export function SalesRepCustomerDetailPage({
                               fxRates,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-[12.5px] font-semibold cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[12px] font-medium cursor-pointer whitespace-nowrap"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Invoice PDF</span>
+                          <Download className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Invoice</span>
                         </button>
                         <a
                           href={carWaUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[12.5px] font-semibold whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[12px] font-medium whitespace-nowrap"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           <span>WhatsApp</span>
@@ -1276,11 +1256,11 @@ export function SalesRepCustomerDetailPage({
                     </div>
 
                     {/* Body: 1-Click 5-Stage Progress + Payment Bar + Shipping/Papers Snapshot */}
-                    <div className="p-4 sm:p-5 space-y-4">
+                    <div className="px-5 py-4 space-y-4">
                       {/* 5-Stage Interactive Progress Bar */}
                       <div>
-                        <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#64748B] mb-2">
-                          Order Stage (click to update)
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                          Order Stage
                         </div>
                         <div className="grid grid-cols-5 gap-1.5">
                           {REP_STATUS_ORDER.map((st, idx) => {
@@ -1292,15 +1272,15 @@ export function SalesRepCustomerDetailPage({
                                 type="button"
                                 disabled={updatingStatusId === order.id}
                                 onClick={() => handleStatusChange(order, st)}
-                                className={`h-9 px-2 rounded-lg text-[12px] font-semibold border transition-all cursor-pointer flex items-center justify-center gap-1 disabled:opacity-60 ${
+                                className={`h-8 px-2 rounded-lg text-[12px] font-medium border transition-all cursor-pointer flex items-center justify-center gap-1 disabled:opacity-60 ${
                                   current
-                                    ? 'bg-[#0B1426] text-white border-[#0B1426] shadow-xs'
+                                    ? 'bg-slate-900 text-white border-slate-900'
                                     : done
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:border-emerald-400'
-                                      : 'bg-[#F8FAFC] text-[#64748B] border-[#E2E8F0] hover:border-[#0B1426] hover:text-[#0F172A]'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:border-emerald-300'
+                                      : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400 hover:text-slate-900'
                                 }`}
                               >
-                                {done && !current && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                {done && !current && <Check className="w-3 h-3 shrink-0" />}
                                 <span className="truncate">{STATUS_META[st].label}</span>
                               </button>
                             );
@@ -1311,21 +1291,21 @@ export function SalesRepCustomerDetailPage({
                       {/* Two-Column Summary: Payment + Shipping/Papers */}
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                         {/* Payment Snapshot */}
-                        <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-2">
+                        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
                           <div className="flex items-center justify-between text-[12.5px]">
-                            <span className="font-semibold text-[#334155]">Payment Progress</span>
+                            <span className="font-medium text-slate-600">Payment Progress</span>
                             <span
-                              className={`font-bold tabular-nums ${
-                                fullyPaid ? 'text-[#16A34A]' : 'text-[#C8102E]'
+                              className={`font-semibold tabular-nums ${
+                                fullyPaid ? 'text-emerald-700' : 'text-rose-600'
                               }`}
                             >
                               {pct}%
                             </span>
                           </div>
-                          <div className="h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
+                          <div className="h-1 rounded-full bg-slate-200 overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all ${
-                                fullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+                                fullyPaid ? 'bg-emerald-600' : 'bg-rose-600'
                               }`}
                               style={{ width: `${pct}%` }}
                             />
@@ -1342,13 +1322,13 @@ export function SalesRepCustomerDetailPage({
                                 })
                               }
                               title="Click to edit C&F price"
-                              className="group inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-white hover:ring-1 hover:ring-[#CBD5E1] text-[#475569] transition-all cursor-pointer"
+                              className="group inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-white hover:ring-1 hover:ring-slate-300 text-slate-600 transition-all cursor-pointer"
                             >
                               <span>C&amp;F:</span>
-                              <strong className="text-[#0F172A]">
+                              <strong className="text-slate-900">
                                 {formatRepMoney(pricing.cnf, pricing.currency)}
                               </strong>
-                              <Pencil className="w-3 h-3 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                              <Pencil className="w-3 h-3 text-slate-400 group-hover:text-slate-800 transition-colors" />
                             </button>
                             <button
                               type="button"
@@ -1361,14 +1341,14 @@ export function SalesRepCustomerDetailPage({
                                 })
                               }
                               title="Click to edit Paid amount"
-                              className="group inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white hover:ring-1 hover:ring-[#BBF7D0] text-[#16A34A] font-semibold transition-all cursor-pointer"
+                              className="group inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white hover:ring-1 hover:ring-emerald-200 text-emerald-700 font-medium transition-all cursor-pointer"
                             >
                               <span>Paid: {formatRepMoney(pricing.paid, pricing.currency)}</span>
-                              <Pencil className="w-3 h-3 text-[#16A34A]/60 group-hover:text-[#15803D] transition-colors" />
+                              <Pencil className="w-3 h-3 text-emerald-600/60 group-hover:text-emerald-700 transition-colors" />
                             </button>
                             <span
-                              className={`font-bold ${
-                                fullyPaid ? 'text-[#16A34A]' : 'text-[#C8102E]'
+                              className={`font-semibold ${
+                                fullyPaid ? 'text-emerald-700' : 'text-rose-600'
                               }`}
                             >
                               {fullyPaid
@@ -2093,19 +2073,12 @@ export function SalesRepCustomerDetailPage({
                 </div>
                 <div>
                   <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                    Preferred Currency
+                    Billing Currency
                   </label>
-                  <select
-                    value={preferredCurrency}
-                    onChange={(e) => setPreferredCurrency(e.target.value as RepOrderCurrency)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-[13.5px] font-semibold"
-                  >
-                    {REP_ORDER_CURRENCIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="h-10 px-3 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] flex items-center justify-between text-[13px] font-bold text-[#0B1426]">
+                    <span>JPY (¥ — Japanese Yen)</span>
+                    <span className="text-[11px] font-semibold text-[#64748B]">Locked</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2327,7 +2300,7 @@ export function SalesRepCustomerDetailPage({
               type="submit"
               form="cust-page-add-car-form"
               disabled={savingCar || Boolean(carChassisDupMsg)}
-              className="h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+              className="h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-medium cursor-pointer disabled:opacity-50"
             >
               {savingCar ? 'Saving Car...' : 'Save Car Bought'}
             </button>
@@ -2455,53 +2428,59 @@ export function SalesRepCustomerDetailPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-[#E2E8F0]">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[#E2E8F0]">
             <div>
               <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                Currency
+                C&amp;F Price (JPY ¥) *
               </label>
-              <select
-                value={carCurrency}
-                onChange={(e) => setCarCurrency(e.target.value as RepOrderCurrency)}
-                className="w-full h-9 px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[13px] font-semibold"
-              >
-                {REP_ORDER_CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                C&amp;F Price ({REP_CURRENCY_SYMBOLS[carCurrency].trim()}) *
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={carCnfPrice}
-                onChange={(e) => setCarCnfPrice(e.target.value)}
-                placeholder="8500"
-                className="w-full h-9 px-3 rounded-lg border border-[#CBD5E1] text-[13px]"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={carCnfPrice}
+                  onChange={(e) => setCarCnfPrice(e.target.value)}
+                  placeholder="2750000"
+                  className="w-full h-9 px-2.5 text-[13px] font-semibold tabular-nums focus:outline-none"
+                />
+              </div>
+              {Number(carCnfPrice) > 0 && (
+                <div className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
+                  {formatRepMoney(Number(carCnfPrice), 'JPY')}
+                </div>
+              )}
               <FieldError message={carErrors.cnf} />
             </div>
             <div>
               <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                Paid So Far
+                Amount Paid (JPY ¥)
               </label>
-              <input
-                type="number"
-                min={0}
-                value={carPaidNow}
-                onChange={(e) => setCarPaidNow(e.target.value)}
-                placeholder="0"
-                className="w-full h-9 px-3 rounded-lg border border-[#CBD5E1] text-[13px]"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={carPaidNow}
+                  onChange={(e) => setCarPaidNow(e.target.value)}
+                  placeholder="0"
+                  className="w-full h-9 px-2.5 text-[13px] font-semibold tabular-nums focus:outline-none"
+                />
+              </div>
+              {Number(carPaidNow) > 0 && (
+                <div className="mt-0.5 text-[11px] text-[#16A34A] tabular-nums">
+                  {formatRepMoney(Number(carPaidNow), 'JPY')}
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                Payment Due
+                Payment Due Date
               </label>
               <input
                 type="date"
@@ -2661,7 +2640,7 @@ export function SalesRepCustomerDetailPage({
               type="submit"
               form="cust-page-record-payment-form"
               disabled={savingPayment}
-              className="h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+              className="h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-medium cursor-pointer disabled:opacity-50"
             >
               {savingPayment ? 'Saving...' : 'Save Payment'}
             </button>
@@ -2726,21 +2705,27 @@ export function SalesRepCustomerDetailPage({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                Amount (
-                {selectedPaymentOrderItem
-                  ? REP_CURRENCY_SYMBOLS[selectedPaymentOrderItem.pricing.currency].trim()
-                  : REP_CURRENCY_SYMBOLS[preferredCurrency].trim()}
-                ) *
+                Amount Paid (JPY ¥) *
               </label>
-              <input
-                type="number"
-                min={1}
-                step="any"
-                value={payAmount}
-                onChange={(e) => setPayAmount(e.target.value)}
-                placeholder="e.g. 2500"
-                className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-[14px] font-semibold"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  placeholder="e.g. 500000"
+                  className="w-full h-10 px-3 text-[14px] font-semibold tabular-nums focus:outline-none"
+                />
+              </div>
+              {Number(payAmount) > 0 && (
+                <div className="mt-1 text-[11.5px] font-semibold text-[#16A34A] tabular-nums">
+                  {formatRepMoney(Number(payAmount), 'JPY')}
+                </div>
+              )}
             </div>
 
             <div>

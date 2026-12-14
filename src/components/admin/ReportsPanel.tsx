@@ -214,7 +214,7 @@ export function ReportsPanel({
             {isRepOnly ? 'My Sales Volume' : 'Order Pipeline Value'}
           </div>
           <div className="mt-1 text-[24px] font-bold text-[#111827] tabular-nums">
-            {formatUsdInCurrency(totalRevenueUsd, currency, rates)}
+            {formatUsdInCurrency(totalRevenueUsd, 'JPY', rates)}
           </div>
         </div>
         {showCompanyFinance && (
@@ -224,7 +224,7 @@ export function ReportsPanel({
                 Owned Inventory Cost Valuation
               </div>
               <div className="mt-1 text-[24px] font-bold text-[#0B1B33] tabular-nums">
-                {formatUsdInCurrency(inventoryCostValuationUsd, currency, rates)}
+                {formatUsdInCurrency(inventoryCostValuationUsd, 'JPY', rates)}
               </div>
               <div className="text-[12px] text-[#6B7280]">
                 {ownedPhysicalStock.length} owned physical unit(s) (excludes unowned auction lots)
@@ -233,7 +233,7 @@ export function ReportsPanel({
             <div className="auzio-card p-5">
               <div className="text-[12px] font-medium text-[#6B7280]">Verified Cash Collected</div>
               <div className="mt-1 text-[24px] font-bold text-[#16A34A] tabular-nums">
-                {formatUsdInCurrency(totalVerifiedCollected, currency, rates)}
+                {formatUsdInCurrency(totalVerifiedCollected, 'JPY', rates)}
               </div>
               <div className="text-[12px] text-[#6B7280]">
                 {containers.length} containers ({delayedContainers} delayed)
@@ -290,7 +290,7 @@ export function ReportsPanel({
                     <td className="py-2.5 text-right tabular-nums">{r.orders}</td>
                     <td className="py-2.5 text-right text-[#16A34A] tabular-nums">{r.delivered}</td>
                     <td className="py-2.5 text-right font-semibold tabular-nums">
-                      {formatUsdInCurrency(r.revenueUsd, currency, rates)}
+                      {formatUsdInCurrency(r.revenueUsd, 'JPY', rates)}
                     </td>
                   </tr>
                 ))}

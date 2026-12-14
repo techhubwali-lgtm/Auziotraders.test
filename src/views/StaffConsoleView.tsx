@@ -441,7 +441,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   ) => hasModulePermission(role, staffProfile, mod, action);
 
   const fxRates = liveFx.ok ? liveFx.rates : settings.exchangeRates;
-  const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
 
   // Shell State & Universal Navigation History Stack
   const [activeSection, setActiveSectionState] = useState<ConsoleSection>('dashboard');
@@ -1069,7 +1069,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           originPort: 'Yokohama',
           volumeM3: 15,
           fobPriceUsd,
-          sellingCurrency: 'GBP',
+          sellingCurrency: 'JPY',
           showOnWebsite: true,
           images: [],
           features: [],
@@ -1110,8 +1110,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       `Chassis: ${v.chassisCode} | Mileage: ${v.mileageKm.toLocaleString()} km`,
       `Engine: ${v.engineCc.toLocaleString()}cc | ${v.fuelType} | ${v.transmission} | ${v.steering}`,
       `Grade: ${v.auctionReport?.exteriorGrade || '—'} / ${v.auctionReport?.interiorGrade || '—'}`,
-      `FOB Price: ${formatUsdInCurrency(v.fobPriceUsd, currency, fxRates)}`,
-      `UK Landed Estimate (incl. 10% duty + 20% VAT): ${formatUsdInCurrency(landed.totalLandedUsd, currency, fxRates)}`,
+      `FOB Price: ${formatUsdInCurrency(v.fobPriceUsd, 'JPY', fxRates)}`,
+      `UK Landed Estimate (incl. 10% duty + 20% VAT): ${formatUsdInCurrency(landed.totalLandedUsd, 'JPY', fxRates)}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(specText);
@@ -1153,7 +1153,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           originPort: 'Yokohama',
           volumeM3: 15,
           fobPriceUsd: order.fobUsd || order.authorizedMaxBidUsd,
-          sellingCurrency: 'GBP',
+          sellingCurrency: 'JPY',
           showOnWebsite: false,
           images: [],
           features: [],
@@ -1330,66 +1330,30 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     .map((p) => p[0]?.toUpperCase() || '')
     .join('') || 'AT';
 
-  // Sales Executive / Sales Rep: Zero-sidebar single-page workspace with clean top header bar
+  // Sales Executive / Sales Rep: Zero-sidebar single-page workspace with unified 56px top nav bar
   if (role === 'sales') {
-    const repDisplayName = staffProfile?.displayName || 'Sales Rep';
     return (
       <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
-        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E2E8F0]">
-          <div className="max-w-[1360px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
-            {/* Left: Auzio Traders Logo — click to return to public website */}
-            <button
-              type="button"
-              onClick={onExitConsole}
-              title={`Return to ${settings.companyName || 'Auzio Traders'} website`}
-              className="flex items-center gap-3 min-w-0 cursor-pointer hover:opacity-80 transition-opacity text-left bg-transparent border-0 p-0"
-            >
-              <img
-                src={settings.logoUrl || OFFICIAL_LOGO_URL}
-                alt={settings.companyName || 'Auzio Traders'}
-                className="h-9 w-auto max-w-[140px] object-contain shrink-0"
-              />
-              <span className="text-[16px] font-bold tracking-tight text-[#0B1B33] whitespace-nowrap shrink-0 hidden sm:inline">
-                {settings.companyName || 'Auzio Traders'}
-              </span>
-            </button>
-
-            {/* Right: Welcome Greeting + Logout Button */}
-            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-              <span className="text-[14px] font-semibold text-[#0F172A] truncate max-w-[180px] sm:max-w-none">
-                Welcome, {repDisplayName}
-              </span>
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#FEF2F2] hover:border-[#FECACA] hover:text-[#DC2626] text-[13px] font-semibold text-[#334155] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogOut className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                <span>Log out</span>
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 py-6">
-          <SalesRepDashboardPanel
-            role={role}
-            staffProfile={staffProfile}
-            currency={currency}
-            fxRates={fxRates}
-            settings={settings}
-            users={users}
-            vehicles={vehicles}
-            orders={orders}
-            documents={documents}
-            quotations={quotations}
-            inquiries={inquiries}
-            sourcingRequests={sourcingRequests}
-            salesTargets={salesTargets}
-            financeRecords={financeRecords}
-            onNotify={onNotify}
-          />
-        </main>
+        <SalesRepDashboardPanel
+          role={role}
+          staffProfile={staffProfile}
+          currency={currency}
+          fxRates={fxRates}
+          settings={settings}
+          users={users}
+          vehicles={vehicles}
+          orders={orders}
+          documents={documents}
+          quotations={quotations}
+          inquiries={inquiries}
+          sourcingRequests={sourcingRequests}
+          salesTargets={salesTargets}
+          financeRecords={financeRecords}
+          onNotify={onNotify}
+          onExitConsole={onExitConsole}
+          onSignOut={onSignOut}
+          staffInitials={staffInitials}
+        />
       </div>
     );
   }
@@ -1399,47 +1363,49 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       {mobileSidebarOpen && (
         <div
           onClick={() => setMobileSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-[#0F172A]/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
         />
       )}
 
-      {/* Deep Navy #0F172A Collapsible Sidebar (260px expanded / 72px collapsed) */}
+      {/* Refined 220px Light Rail Sidebar (Linear / Stripe aesthetic) */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-[#0F172A] text-[#CBD5E1] border-r border-slate-800 transition-all duration-200 shrink-0 ${
-          sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-[260px]'
-        } w-[260px] ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-white text-slate-700 border-r border-slate-200 transition-all duration-200 shrink-0 ${
+          sidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[220px]'
+        } w-[220px] ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
-        {/* Crisp Logo Header */}
-        <div className="h-16 px-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="bg-white rounded-lg px-2 py-1 flex items-center justify-center shrink-0 shadow-xs">
-              <img
-                src={settings.logoUrl || OFFICIAL_LOGO_URL}
-                alt={settings.companyName || 'Auzio Traders'}
-                className={`${sidebarCollapsed ? 'h-7 w-7' : 'h-8 w-auto max-w-[116px]'} object-contain`}
-              />
-            </div>
+        {/* Brand Header (56px aligned with top bar) */}
+        <div className="h-14 px-3 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onExitConsole}
+            title={`Return to ${settings.companyName || 'Auzio Traders'} website`}
+            className="flex items-center gap-2 min-w-0 cursor-pointer hover:opacity-80 transition-opacity text-left bg-transparent border-0 p-0"
+          >
+            <img
+              src={settings.logoUrl || OFFICIAL_LOGO_URL}
+              alt={settings.companyName || 'Auzio Traders'}
+              className={`${sidebarCollapsed ? 'h-6 w-6' : 'h-7 w-auto max-w-[92px]'} object-contain shrink-0`}
+            />
             {!sidebarCollapsed && (
               <div className="leading-tight truncate">
-                <div className="text-[13px] font-bold text-white truncate">
+                <div className="text-[13.5px] font-semibold tracking-tight text-slate-900 truncate">
                   {settings.companyName || 'Auzio Traders'}
                 </div>
-                <div className="text-[12px] text-[#CBD5E1]/75 truncate">Admin Console</div>
               </div>
             )}
-          </div>
+          </button>
           <button
             type="button"
             onClick={() => setMobileSidebarOpen(false)}
-            className="lg:hidden p-1.5 text-[#CBD5E1] hover:text-white cursor-pointer"
+            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
             aria-label="Close menu"
           >
-            <X className="w-5 h-5" strokeWidth={1.75} />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
           <button
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
-            className="hidden lg:flex p-1.5 rounded-lg text-[#CBD5E1] hover:text-white hover:bg-[#13284A] cursor-pointer"
+            className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {sidebarCollapsed ? (
@@ -1450,12 +1416,12 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           </button>
         </div>
 
-        {/* Grouped Navigation (40px rows, 3px red active bar + #13284A bg) */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+        {/* Grouped Light Rail Navigation */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-5">
           {navGroups.map((grp) => (
-            <div key={grp.group} className="space-y-1">
+            <div key={grp.group} className="space-y-0.5">
               {!sidebarCollapsed && (
-                <div className="px-3 pb-1 text-[13px] font-semibold uppercase tracking-[0.06em] text-[#CBD5E1]/65">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   {grp.group}
                 </div>
               )}
@@ -1471,21 +1437,21 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                       setActiveSection(item.id);
                       setMobileSidebarOpen(false);
                     }}
-                    className={`w-full h-10 flex items-center justify-between gap-2.5 px-3 rounded-lg text-[14px] transition-colors cursor-pointer border-l-[3px] ${
+                    className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg text-[13.5px] transition-colors cursor-pointer ${
                       isActive
-                        ? 'border-[#DC2626] bg-[#1E293B] text-white font-semibold'
-                        : 'border-transparent text-[#CBD5E1] hover:bg-white/5 hover:text-white font-medium'
+                        ? 'bg-slate-100 text-slate-900 font-medium'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-normal'
                     }`}
                   >
-                    <span className="flex items-center gap-3 min-w-0">
+                    <span className="flex items-center gap-2.5 min-w-0">
                       <Icon
-                        className={`w-5 h-5 shrink-0 ${isActive ? 'text-white' : 'text-[#94A3B8]'}`}
+                        className={`w-4 h-4 shrink-0 ${isActive ? 'text-slate-900' : 'text-slate-400'}`}
                         strokeWidth={1.75}
                       />
                       {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
                     {!sidebarCollapsed && item.badge ? (
-                      <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-[#DC2626] text-white tabular-nums">
+                      <span className="px-1.5 py-0.5 text-[11px] font-medium rounded-full bg-rose-50 text-rose-700 border border-rose-200 tabular-nums leading-none">
                         {item.badge}
                       </span>
                     ) : null}
@@ -1496,18 +1462,18 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           ))}
         </nav>
 
-        {/* Bottom User Card (Initials Circle, Name, Muted Role) */}
-        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
-          <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#13284A] border border-white/10 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-            <span className="w-8 h-8 rounded-full bg-[#C8102E] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+        {/* Bottom User Card (Clean Light Surface) */}
+        <div className="p-2.5 border-t border-slate-200 space-y-2 shrink-0 bg-white">
+          <div className={`flex items-center gap-2.5 px-2 py-2 rounded-lg bg-slate-50 border border-slate-200/80 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+            <span className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
               {staffInitials}
             </span>
             {!sidebarCollapsed && (
               <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-white truncate">
+                <div className="text-[12.5px] font-semibold text-slate-900 truncate">
                   {staffProfile?.displayName || 'Team Member'}
                 </div>
-                <div className="text-[12px] text-[#CBD5E1]/75 truncate">{roleLabel}</div>
+                <div className="text-[11px] text-slate-500 truncate">{roleLabel}</div>
               </div>
             )}
           </div>
@@ -1516,9 +1482,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               type="button"
               onClick={onExitConsole}
               title="Return to Public Website"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-2.5 text-[12px] font-semibold text-[#CBD5E1] hover:text-white bg-white/5 hover:bg-[#13284A] border border-white/10 rounded-lg cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2 text-[12px] font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg cursor-pointer transition-colors"
             >
-              <ArrowLeft className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
               {!sidebarCollapsed && <span>Website</span>}
             </button>
             <button
@@ -1526,9 +1492,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               onClick={onSignOut}
               title="Sign Out"
               aria-label="Sign Out"
-              className="w-9 h-9 inline-flex items-center justify-center text-[#CBD5E1] hover:text-white bg-white/5 hover:bg-[#C8102E] border border-white/10 rounded-lg cursor-pointer"
+              className="w-8 h-8 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-lg cursor-pointer transition-colors"
             >
-              <LogOut className="w-4 h-4" strokeWidth={1.75} />
+              <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -1536,64 +1502,64 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* 64px White Top Bar (Strictly Light Theme) */}
-        <header className="sticky top-0 z-30 h-16 bg-white border-b border-[#E2E8F0] px-4 sm:px-6 flex items-center justify-between gap-4">
+        {/* 56px White Architectural Top Bar */}
+        <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
               aria-label="Open navigation"
-              className="lg:hidden p-2 rounded-lg border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC] cursor-pointer shrink-0"
+              className="lg:hidden p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
             >
-              <Menu className="w-5 h-5" strokeWidth={1.75} />
+              <Menu className="w-4 h-4" strokeWidth={1.75} />
             </button>
             <button
               type="button"
               onClick={handleBackNavigation}
               title="Go back to previous view"
               aria-label="Go back"
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#CBD5E1] text-[12px] font-semibold text-[#0F172A] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-medium text-slate-700 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2} />
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} />
               <span className="hidden sm:inline">Back</span>
             </button>
-            <div className="min-w-0 flex items-center gap-2 text-[14px] truncate">
+            <div className="min-w-0 flex items-center gap-1.5 text-[13.5px] truncate">
               {activeNavGroup && (
                 <>
-                  <span className="text-[#64748B] font-medium hidden sm:inline">
+                  <span className="text-slate-400 font-medium hidden sm:inline">
                     {activeNavGroup.group}
                   </span>
-                  <span className="text-[#CBD5E1] hidden sm:inline" aria-hidden="true">
+                  <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
                     /
                   </span>
                 </>
               )}
-              <h1 className="text-[16px] sm:text-[18px] font-semibold text-[#0F172A] leading-tight truncate">
+              <h1 className="text-[15px] font-semibold tracking-tight text-slate-900 leading-tight truncate">
                 {activeNavMeta?.label || 'Dashboard'}
               </h1>
             </div>
           </div>
 
-          {/* Center: Global Search (max-width 480px) */}
-          <div className="relative flex-1 max-w-[480px] hidden md:block">
-            <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
+          {/* Center: Global Search (max-width 420px) */}
+          <div className="relative flex-1 max-w-[420px] hidden md:block">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
             <input
               type="text"
               value={universalSearch}
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
               onChange={(e) => setUniversalSearch(e.target.value)}
-              placeholder="Search orders, stock codes, leads, invoices..."
-              className="auzio-input h-10 w-full pl-10 bg-[#F7F8FA]"
+              placeholder="Search orders, chassis, leads, invoices..."
+              className="h-9 w-full pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50/80 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-400 focus:outline-none transition-colors"
             />
             {searchFocused && universalSearch.trim().length >= 2 && (
-              <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-[#E5E7EB] rounded-xl shadow-xl overflow-hidden z-50">
+              <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden z-50">
                 {universalResults.length === 0 ? (
-                  <div className="p-4 text-[13px] text-[#6B7280] text-center">
+                  <div className="p-4 text-[13px] text-slate-500 text-center">
                     No matching records for &ldquo;{universalSearch}&rdquo;
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#E5E7EB] max-h-80 overflow-y-auto">
+                  <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
                     {universalResults.map((res) => (
                       <button
                         key={res.id}
@@ -1604,15 +1570,15 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           setUniversalSearch('');
                           setSearchFocused(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 hover:bg-[#F7F8FA] flex items-center justify-between gap-3 cursor-pointer"
+                        className="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center justify-between gap-3 cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="text-[13px] font-semibold text-[#111827] truncate">
+                          <div className="text-[13px] font-medium text-slate-900 truncate">
                             {res.title}
                           </div>
-                          <div className="text-[12px] text-[#6B7280] truncate">{res.subtitle}</div>
+                          <div className="text-[12px] text-slate-500 truncate">{res.subtitle}</div>
                         </div>
-                        <span className="auzio-badge bg-[#F7F8FA] text-[#6B7280] border border-[#E5E7EB] shrink-0">
+                        <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md shrink-0">
                           {res.category}
                         </span>
                       </button>
@@ -1623,9 +1589,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             )}
           </div>
 
-          {/* Right Controls: Quick Action (Primary Red), Notifications, Subtle System Status, User Avatar */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            {/* Quick Action */}
+          {/* Right Controls: Single Primary Red CTA, Notifications, User Avatar */}
+          <div className="flex items-center gap-2 shrink-0">
             <div className="relative">
               <button
                 type="button"
@@ -1634,13 +1599,13 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                   setNotificationsOpen(false);
                   setProfileMenuOpen(false);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-[10px] bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Plus className="w-4 h-4" strokeWidth={2} />
                 <span className="hidden sm:inline">Quick Action</span>
               </button>
               {quickMenuOpen && (
-                <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden text-[13px]">
+                <div className="absolute right-0 top-full mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg z-50 overflow-hidden text-[13px]">
                   {[
                     { id: 'add_vehicle', label: 'Add Vehicle to Stock', mod: 'inventory' as AdminModuleKey, act: 'create' as const },
                     { id: 'add_lead', label: 'CRM & Leads', mod: 'crm' as AdminModuleKey, act: 'view' as const },
@@ -2241,10 +2206,10 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               </td>
                               <td className="px-4 py-3 text-right tabular-nums">
                                 <div className="font-bold text-[#111827]">
-                                  {formatUsdInCurrency(v.fobPriceUsd, currency, fxRates)}
+                                  {formatUsdInCurrency(v.fobPriceUsd, 'JPY', fxRates)}
                                 </div>
                                 <div className="text-[11px] text-[#6B7280]">
-                                  UK Est. {formatUsdInCurrency(landed.totalLandedUsd, currency, fxRates)}
+                                  UK Est. {formatUsdInCurrency(landed.totalLandedUsd, 'JPY', fxRates)}
                                 </div>
                               </td>
                               <td className="px-4 py-3 space-y-1">
@@ -2412,47 +2377,47 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               )}
 
               {auctionSubTab === 'bidding' && (
-                <div className="max-w-2xl bg-[#0B1B33] text-white rounded-2xl p-6 space-y-5">
-                  <div className="flex items-center gap-2 text-[12px] font-semibold text-red-300 uppercase tracking-wider">
+                <div className="max-w-2xl bg-white border border-slate-200 rounded-xl shadow-xs p-6 space-y-5">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-rose-600 uppercase tracking-wider">
                     <ShieldCheck className="w-4 h-4" />
                     <span>Enforced Max Bid Ceiling Guard &amp; Auction Outcome</span>
                   </div>
-                  <p className="text-[13px] text-slate-300 leading-relaxed">
-                    Any proposed bid exceeding the buyer&apos;s authorized ceiling is blocked automatically and logged. Marking an auction <strong>Won</strong> automatically reserves the vehicle in Inventory and advances the Order to <em>Vehicle Purchased</em>.
+                  <p className="text-[13px] text-slate-600 leading-relaxed">
+                    Any proposed bid exceeding the buyer&apos;s authorized ceiling is blocked automatically and logged. Marking an auction <strong className="text-slate-900">Won</strong> automatically reserves the vehicle in Inventory and advances the Order to <em>Vehicle Purchased</em>.
                   </p>
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-[12px] text-slate-300 mb-1">Target Export Order</label>
+                      <label className="block text-[12px] font-medium text-slate-600 mb-1">Target Export Order</label>
                       <select
                         value={bidOrderId}
                         onChange={(e) => {
                           setBidOrderId(e.target.value);
                           setBidGuardResult(null);
                         }}
-                        className="w-full px-3.5 py-2.5 text-[14px] bg-white/10 border border-white/20 rounded-lg text-white"
+                        className="auzio-input"
                       >
-                        <option value="" className="text-slate-900">Select Order...</option>
+                        <option value="">Select Order...</option>
                         {orders
                           .filter((o) => !o.archived)
                           .map((o) => (
-                            <option key={o.id} value={o.id} className="text-slate-900">
-                              {o.orderNumber} — {o.vehicleTitle} (Max Ceiling: $
-                              {o.authorizedMaxBidUsd.toLocaleString()})
+                            <option key={o.id} value={o.id}>
+                              {o.orderNumber} — {o.vehicleTitle} (Max Ceiling: ¥
+                              {Math.round(o.authorizedMaxBidUsd * (fxRates.JPY || 152)).toLocaleString()})
                             </option>
                           ))}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[12px] text-slate-300 mb-1">
-                        Proposed Auction Bid (USD)
+                      <label className="block text-[12px] font-medium text-slate-600 mb-1">
+                        Proposed Auction Bid (USD Equiv.)
                       </label>
                       <input
                         type="number"
                         min={500}
-                        step={100}
+                        step="any"
                         value={bidAmountUsd}
                         onChange={(e) => setBidAmountUsd(Number(e.target.value))}
-                        className="w-full px-3.5 py-2.5 text-[15px] tabular-nums bg-white/10 border border-white/20 rounded-lg text-white"
+                        className="auzio-input tabular-nums font-semibold"
                       />
                     </div>
                     <div className="flex flex-wrap gap-2.5">
@@ -2466,7 +2431,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           setBidGuardResult({
                             ok: res.ok,
                             text: res.ok
-                              ? `Bid of $${bidAmountUsd.toLocaleString()} USD approved within $${target.authorizedMaxBidUsd.toLocaleString()} ceiling and logged.`
+                              ? `Bid approved within ceiling and logged.`
                               : res.error || 'Bid blocked.',
                           });
                         }}
@@ -2481,7 +2446,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           const target = orders.find((o) => o.id === bidOrderId);
                           if (target) void handleMarkAuctionWon(target);
                         }}
-                        className="px-4 py-2 text-[13px] font-semibold bg-[#16A34A] hover:bg-emerald-700 text-white rounded-lg cursor-pointer disabled:opacity-50"
+                        className="auzio-btn-secondary border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                       >
                         Mark Won
                       </button>
@@ -2492,23 +2457,23 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                           const target = orders.find((o) => o.id === bidOrderId);
                           if (target) void handleMarkAuctionLost(target);
                         }}
-                        className="px-4 py-2 text-[13px] font-semibold bg-white/10 hover:bg-white/20 text-white rounded-lg cursor-pointer disabled:opacity-50"
+                        className="auzio-btn-secondary"
                       >
                         Mark Lost
                       </button>
                     </div>
                     {bidGuardResult && (
                       <div
-                        className={`p-3.5 rounded-lg text-[12px] flex items-start gap-2 ${
+                        className={`p-3.5 rounded-lg text-[12.5px] flex items-start gap-2 border ${
                           bidGuardResult.ok
-                            ? 'bg-emerald-950 border border-emerald-700 text-emerald-200'
-                            : 'bg-red-950 border border-red-700 text-red-200'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
                         }`}
                       >
                         {bidGuardResult.ok ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
                         ) : (
-                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                         )}
                         <span>{bidGuardResult.text}</span>
                       </div>
@@ -2992,6 +2957,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           existingVehicles={vehicles}
           existingInternalCost={editingVehicle ? vehicleInternalCosts[editingVehicle.id] || null : null}
           canManageCost={canViewCostAndMargin(role)}
+          jpyRate={fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152}
           actorRole={role}
           actorName={staffProfile?.displayName || 'Staff'}
           isImportMode={isImportMode}

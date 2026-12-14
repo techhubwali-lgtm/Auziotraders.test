@@ -1808,8 +1808,8 @@ export function CatalogView({
                         key={vehicle.id}
                         className="auzio-card-web auzio-card-hover overflow-hidden flex flex-col h-full"
                       >
-                        {/* 16:10 Rounded-Top Image with Stock Code & Grade Badges */}
-                        <div className="relative aspect-[16/10] bg-[#F7F8FA] overflow-hidden shrink-0">
+                        {/* 16:10 Rounded-Top Image with Auction Lot & Grade Badges */}
+                        <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden shrink-0">
                           <button
                             type="button"
                             onClick={() => onSelectVehicle(vehicle)}
@@ -1822,19 +1822,19 @@ export function CatalogView({
                             />
                           </button>
 
-                          <div className="absolute top-3 left-3 auzio-badge bg-[#0B1B33]/90 text-white tabular-nums">
-                            {isLiveFeed
-                              ? `LOT #${vehicle.auctionSourceMeta?.lotNumber}`
-                              : vehicle.stockCode}
-                          </div>
+                          {isLiveFeed && vehicle.auctionSourceMeta?.lotNumber && (
+                            <div className="absolute top-3 left-3 auzio-badge bg-[#0F172A]/90 text-white tabular-nums">
+                              LOT #{vehicle.auctionSourceMeta.lotNumber}
+                            </div>
+                          )}
 
-                          <div className="absolute top-3 right-3 auzio-badge bg-white/95 text-[#111827] border border-[#E5E7EB] tabular-nums">
+                          <div className="absolute top-3 right-3 auzio-badge bg-white/95 text-[#0F172A] border border-slate-200 tabular-nums">
                             Grade {vehicle.auctionReport.exteriorGrade}/
                             {vehicle.auctionReport.interiorGrade}
                           </div>
 
                           {isLiveFeed && vehicle.auctionSourceMeta?.auctionDate && (
-                            <div className="absolute bottom-3 left-3 auzio-badge bg-[#0B1B33]/90 text-white tabular-nums">
+                            <div className="absolute bottom-3 left-3 auzio-badge bg-[#0F172A]/90 text-white tabular-nums">
                               {vehicle.auctionSourceMeta.auctionHouse} ·{' '}
                               {vehicle.auctionSourceMeta.auctionDate}
                             </div>
@@ -1844,8 +1844,8 @@ export function CatalogView({
                             <div
                               className={`absolute bottom-3 right-3 auzio-badge uppercase ${
                                 vehicle.auctionSourceMeta.auctionStatus.toLowerCase() === 'sold'
-                                  ? 'bg-[#16A34A] text-white'
-                                  : 'bg-[#0B1B33]/90 text-white'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-[#0F172A]/90 text-white'
                               }`}
                             >
                               {vehicle.auctionSourceMeta.auctionStatus}
@@ -1853,7 +1853,7 @@ export function CatalogView({
                           )}
 
                           {!isLiveFeed && vehicle.status !== 'available' && (
-                            <div className="absolute bottom-3 left-3 auzio-badge bg-[#C8102E] text-white uppercase">
+                            <div className="absolute bottom-3 left-3 auzio-badge bg-[#DC2626] text-white uppercase">
                               {vehicle.status}
                             </div>
                           )}
@@ -1865,12 +1865,12 @@ export function CatalogView({
                             <div
                               className={`text-[12px] font-semibold flex items-center justify-between gap-1.5 ${
                                 isSoldStat
-                                  ? 'text-[#6B7280]'
+                                  ? 'text-slate-500'
                                   : isAuction
-                                    ? 'text-[#C8102E]'
+                                    ? 'text-[#DC2626]'
                                     : listingKey === 'partner_stock'
-                                      ? 'text-[#2563EB]'
-                                      : 'text-[#16A34A]'
+                                      ? 'text-blue-600'
+                                      : 'text-emerald-600'
                               }`}
                             >
                               <span className="flex items-center gap-1.5 min-w-0">
@@ -1894,7 +1894,7 @@ export function CatalogView({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     title="View auction sheet"
-                                    className="text-[#6B7280] hover:text-[#C8102E] shrink-0"
+                                    className="text-slate-500 hover:text-[#DC2626] shrink-0"
                                   >
                                     <ExternalLink className="w-4 h-4" strokeWidth={1.75} />
                                   </a>
@@ -1905,11 +1905,11 @@ export function CatalogView({
                               <button
                                 type="button"
                                 onClick={() => onSelectVehicle(vehicle)}
-                                className="text-left auzio-h3 text-[#111827] hover:text-[#C8102E] transition-colors cursor-pointer line-clamp-1"
+                                className="text-left auzio-h3 text-[#0F172A] hover:text-[#DC2626] transition-colors cursor-pointer line-clamp-1"
                               >
                                 {vehicle.year} {vehicle.make} {vehicle.model}
                               </button>
-                              <div className="text-[13px] text-[#6B7280] truncate mt-1 tabular-nums">
+                              <div className="text-[13px] text-slate-500 truncate mt-1 tabular-nums">
                                 {vehicle.year} ·{' '}
                                 {vehicle.mileageKm > 0
                                   ? `${vehicle.mileageKm.toLocaleString()} km`
@@ -1923,17 +1923,17 @@ export function CatalogView({
                           <div className="space-y-2">
                             {isLiveFeed && rawJpy > 0 && (
                               <div className="flex items-baseline justify-between gap-2 text-[12px] px-1">
-                                <span className="text-[#6B7280]">
+                                <span className="text-slate-500">
                                   {vehicle.auctionSourceMeta?.priceBasis === 'finish'
                                     ? 'Sold Hammer'
                                     : vehicle.auctionSourceMeta?.priceBasis === 'average'
                                       ? 'Auction Avg'
                                       : 'Auction Start'}
                                 </span>
-                                <span className="font-semibold text-[#C8102E] tabular-nums text-right">
+                                <span className="font-semibold text-[#DC2626] tabular-nums text-right">
                                   {formatJpyConverted(rawJpy, currency, settings.exchangeRates)}
                                   {currency !== 'JPY' && (
-                                    <span className="font-normal text-[#6B7280] ml-1">
+                                    <span className="font-normal text-slate-500 ml-1">
                                       (¥{rawJpy.toLocaleString()})
                                     </span>
                                   )}
@@ -1941,35 +1941,35 @@ export function CatalogView({
                               </div>
                             )}
 
-                            <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl px-3.5 py-3 space-y-1">
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 space-y-1">
                               <div className="flex items-center justify-between text-[12px]">
-                                <span className="font-semibold text-[#6B7280]">
+                                <span className="font-semibold text-slate-500">
                                   {cif.rateAvailable ? 'Est. CIF Total' : 'Ocean Shipping'}
                                 </span>
-                                <span className="text-[#6B7280] truncate max-w-[50%]">
+                                <span className="text-slate-500 truncate max-w-[50%]">
                                   to {activePort.name}
                                 </span>
                               </div>
                               <div className="flex items-baseline justify-between gap-2">
                                 {cif.rateAvailable ? (
-                                  <div className="text-[20px] font-bold tabular-nums text-[#111827]">
+                                  <div className="text-[20px] font-bold tabular-nums text-[#0F172A]">
                                     {fmt(cif.totalCifUsd)}
                                   </div>
                                 ) : (
-                                  <div className="text-[14px] font-semibold text-[#0B1B33]">
+                                  <div className="text-[14px] font-semibold text-[#0F172A]">
                                     Custom Quote
                                   </div>
                                 )}
-                                <span className="text-[12px] text-[#6B7280] tabular-nums">
+                                <span className="text-[12px] text-slate-500 tabular-nums">
                                   {isSoldStat ? 'Ref. FOB' : `FOB ${fmt(vehicle.fobPriceUsd)}`}
                                 </span>
                               </div>
                               {ukLandedEst && (
-                                <div className="pt-1.5 mt-1 border-t border-[#E5E7EB] flex items-baseline justify-between gap-2 text-[12px]">
-                                  <span className="text-[#6B7280]">
+                                <div className="pt-1.5 mt-1 border-t border-slate-200 flex items-baseline justify-between gap-2 text-[12px]">
+                                  <span className="text-slate-500">
                                     UK Landed Est. (10% duty, 20% VAT)
                                   </span>
-                                  <span className="font-semibold text-[#0B1B33] tabular-nums shrink-0">
+                                  <span className="font-semibold text-[#0F172A] tabular-nums shrink-0">
                                     {fmt(ukLandedEst.totalLandedUsd)}
                                   </span>
                                 </div>
@@ -2024,12 +2024,12 @@ export function CatalogView({
                                   aria-label={isSaved ? 'Remove from saved cars' : 'Save vehicle'}
                                   className={`w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-[10px] border transition-colors cursor-pointer ${
                                     isSaved
-                                      ? 'bg-[#FEF2F2] text-[#C8102E] border-[#FECACA]'
-                                      : 'bg-white text-[#6B7280] border-[#E5E7EB] hover:border-[#C8102E] hover:text-[#C8102E]'
+                                      ? 'bg-red-50 text-[#DC2626] border-red-200'
+                                      : 'bg-white text-slate-500 border-slate-200 hover:border-[#DC2626] hover:text-[#DC2626]'
                                   }`}
                                 >
                                   <Heart
-                                    className={`w-4 h-4 ${isSaved ? 'fill-[#C8102E]' : ''}`}
+                                    className={`w-4 h-4 ${isSaved ? 'fill-[#DC2626]' : ''}`}
                                     strokeWidth={1.75}
                                   />
                                 </button>

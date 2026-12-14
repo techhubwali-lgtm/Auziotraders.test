@@ -2130,7 +2130,7 @@ export function CustomerPortalView({
                     <input
                       type="number"
                       min={5000}
-                      step={5000}
+                      step="any"
                       value={srMileageMax}
                       onChange={(e) => setSrMileageMax(Number(e.target.value))}
                       className="auzio-input tabular-nums"
@@ -2217,7 +2217,7 @@ export function CustomerPortalView({
                         type="number"
                         required
                         min={1000}
-                        step={500}
+                        step="any"
                         value={srMaxBudgetUsd}
                         onChange={(e) => setSrMaxBudgetUsd(Number(e.target.value))}
                         className="col-span-2 auzio-input tabular-nums font-semibold"

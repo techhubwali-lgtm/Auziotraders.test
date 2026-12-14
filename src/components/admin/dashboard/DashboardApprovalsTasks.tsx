@@ -118,7 +118,8 @@ export function DashboardApprovalsTasks({
   onUpdateTaskDetails,
   onNavigateSection,
 }: DashboardApprovalsTasksProps) {
-  const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  void currency;
+  const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
   const todayStr = new Date().toISOString().slice(0, 10);
 
   // Approvals state
@@ -449,7 +450,7 @@ export function DashboardApprovalsTasks({
       {/* PENDING APPROVALS CENTER (Crisp Light Enterprise Surface) */}
       {/* ===================================================================== */}
       {showApprovals && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -634,7 +635,7 @@ export function DashboardApprovalsTasks({
       {/* TASK & REMINDER MANAGEMENT (Crisp Light Enterprise Surface) */}
       {/* ===================================================================== */}
       {showTasks && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">

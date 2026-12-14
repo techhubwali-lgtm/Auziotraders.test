@@ -1,32 +1,21 @@
-import { CheckCircle2, Pencil, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Lock, Pencil, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  REP_CURRENCY_SYMBOLS,
-  REP_ORDER_CURRENCIES,
   convertRepMoney,
   formatRepMoney,
-  getOrderNativePricing,
+  getOrderJpyPricing,
   normalizeRepCurrency,
   updateCustomerFinancialOverride,
   updateOrderFinancialValues,
 } from '../../services/enterpriseService';
 import type {
   ExportOrder,
-  RepOrderCurrency,
   UserProfile,
   UserRole,
 } from '../../types/portal';
 import { CenteredModal } from '../ui/DesignSystem';
 
 const CUSTOMER_OVERRIDE_KEY = '__CUSTOMER_OVERRIDE__';
-
-const CURRENCY_LABELS: Record<RepOrderCurrency, string> = {
-  GBP: 'GBP (£)',
-  JPY: 'JPY (¥)',
-  USD: 'USD ($)',
-  EUR: 'EUR (€)',
-  PKR: 'PKR (Rs)',
-};
 
 export interface EditFinancialValueModalProps {
   open: boolean;
@@ -73,7 +62,6 @@ export function EditFinancialValueModal({
   );
 
   const [targetId, setTargetId] = useState<string>('');
-  const [currency, setCurrency] = useState<RepOrderCurrency>('GBP');
   const [cnfInput, setCnfInput] = useState<string>('');
   const [paidInput, setPaidInput] = useState<string>('');
   const [note, setNote] = useState<string>('');
@@ -86,25 +74,42 @@ export function EditFinancialValueModal({
   const loadValuesForTarget = (selectedTargetId: string) => {
     setError('');
     if (selectedTargetId === CUSTOMER_OVERRIDE_KEY && customer) {
-      const curr = normalizeRepCurrency(
-        customer.customFinancialCurrency || customer.preferredCurrency || 'GBP'
+      const storedOverrideCurr = normalizeRepCurrency(
+        customer.customFinancialCurrency || customer.preferredCurrency || 'JPY'
       );
-      let summedCnf = 0;
-      let summedPaid = 0;
+      let summedCnfJpy = 0;
+      let summedPaidJpy = 0;
       for (const ord of activeOrders) {
-        const p = getOrderNativePricing(ord, fxRates);
-        summedCnf += convertRepMoney(p.cnf, p.currency, curr, fxRates);
-        summedPaid += convertRepMoney(p.paid, p.currency, curr, fxRates);
+        const p = getOrderJpyPricing(ord, fxRates);
+        summedCnfJpy += p.cnf;
+        summedPaidJpy += p.paid;
       }
       const initialCnf =
         customer.customTotalValueNative != null
-          ? round2(Number(customer.customTotalValueNative))
-          : round2(summedCnf);
+          ? storedOverrideCurr === 'JPY'
+            ? round2(Number(customer.customTotalValueNative))
+            : Math.round(
+                convertRepMoney(
+                  Number(customer.customTotalValueNative),
+                  storedOverrideCurr,
+                  'JPY',
+                  fxRates
+                )
+              )
+          : round2(summedCnfJpy);
       const initialPaid =
         customer.customTotalPaidNative != null
-          ? round2(Number(customer.customTotalPaidNative))
-          : round2(summedPaid);
-      setCurrency(curr);
+          ? storedOverrideCurr === 'JPY'
+            ? round2(Number(customer.customTotalPaidNative))
+            : Math.round(
+                convertRepMoney(
+                  Number(customer.customTotalPaidNative),
+                  storedOverrideCurr,
+                  'JPY',
+                  fxRates
+                )
+              )
+          : round2(summedPaidJpy);
       setCnfInput(String(initialCnf));
       setPaidInput(String(initialPaid));
       return;
@@ -116,12 +121,10 @@ export function EditFinancialValueModal({
       initialOrder;
 
     if (matchedOrder) {
-      const pricing = getOrderNativePricing(matchedOrder, fxRates);
-      setCurrency(pricing.currency);
+      const pricing = getOrderJpyPricing(matchedOrder, fxRates);
       setCnfInput(String(pricing.cnf));
       setPaidInput(String(pricing.paid));
     } else {
-      setCurrency(normalizeRepCurrency(customer?.preferredCurrency || 'GBP'));
       setCnfInput('0');
       setPaidInput('0');
     }
@@ -148,7 +151,6 @@ export function EditFinancialValueModal({
     setTargetId(nextTarget);
     loadValuesForTarget(nextTarget);
 
-    // Focus the clicked financial input cleanly after render
     const timer = window.setTimeout(() => {
       if (initialFocusField === 'paid') {
         paidRef.current?.focus();
@@ -199,11 +201,11 @@ export function EditFinancialValueModal({
     const rawPaid = Number(paidInput);
 
     if (cnfInput.trim() === '' || !Number.isFinite(rawCnf) || rawCnf < 0) {
-      setError('Please enter a valid Total Value / C&F Price (0 or higher).');
+      setError('Please enter a valid C&F Price in JPY (¥) (0 or higher).');
       return;
     }
     if (paidInput.trim() === '' || !Number.isFinite(rawPaid) || rawPaid < 0) {
-      setError('Please enter a valid Total Paid amount (0 or higher).');
+      setError('Please enter a valid Amount Paid in JPY (¥) (0 or higher).');
       return;
     }
 
@@ -213,14 +215,14 @@ export function EditFinancialValueModal({
       if (targetId === CUSTOMER_OVERRIDE_KEY && customer) {
         await updateCustomerFinancialOverride({
           customer,
-          currency,
+          currency: 'JPY',
           customTotalValueNative: rawCnf,
           customTotalPaidNative: rawPaid,
           actorRole,
           actorName,
         });
         onSaved?.(
-          `Updated ${customer.displayName}'s totals to ${formatRepMoney(rawCnf, currency)} (${formatRepMoney(rawPaid, currency)} paid).`
+          `Updated ${customer.displayName}'s totals to ${formatRepMoney(rawCnf, 'JPY')} (${formatRepMoney(rawPaid, 'JPY')} paid).`
         );
         onClose();
         return;
@@ -234,7 +236,7 @@ export function EditFinancialValueModal({
 
       const updated = await updateOrderFinancialValues({
         order: selectedOrderObj,
-        currency,
+        currency: 'JPY',
         cnfPriceNative: rawCnf,
         paidAmountNative: rawPaid,
         fxRates,
@@ -244,11 +246,10 @@ export function EditFinancialValueModal({
         note: note.trim() || undefined,
       });
 
-      // If this customer previously had a custom override while editing a single order, clear override if 1 car
       if (customer && hasExistingOverride && activeOrders.length === 1) {
         await updateCustomerFinancialOverride({
           customer,
-          currency,
+          currency: 'JPY',
           customTotalValueNative: null,
           customTotalPaidNative: null,
           actorRole,
@@ -257,7 +258,7 @@ export function EditFinancialValueModal({
       }
 
       onSaved?.(
-        `Updated ${selectedOrderObj.orderNumber}: C&F ${formatRepMoney(updated.cnfPriceNative, updated.currency)} · Paid ${formatRepMoney(updated.paidAmountNative, updated.currency)} · Due ${formatRepMoney(updated.balanceAmountNative, updated.currency)}.`
+        `Updated ${selectedOrderObj.orderNumber}: C&F ${formatRepMoney(updated.cnfPriceNative, 'JPY')} · Paid ${formatRepMoney(updated.paidAmountNative, 'JPY')} · Due ${formatRepMoney(updated.balanceAmountNative, 'JPY')}.`
       );
       onClose();
     } catch (err) {
@@ -274,7 +275,7 @@ export function EditFinancialValueModal({
     try {
       await updateCustomerFinancialOverride({
         customer,
-        currency,
+        currency: 'JPY',
         customTotalValueNative: null,
         customTotalPaidNative: null,
         actorRole,
@@ -293,9 +294,7 @@ export function EditFinancialValueModal({
     ? `${selectedOrderObj.orderNumber} · ${selectedOrderObj.vehicleTitle} (${selectedOrderObj.customerName})`
     : customer
       ? `${customer.displayName} · Custom Customer Totals`
-      : 'Update exact C&F price, paid amount, and currency';
-
-  const currSymbol = REP_CURRENCY_SYMBOLS[currency] || '£';
+      : 'Update exact C&F price and paid amount in JPY (¥)';
 
   return (
     <CenteredModal
@@ -335,7 +334,7 @@ export function EditFinancialValueModal({
               type="submit"
               form="edit-financial-value-form"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-medium shadow-xs transition-colors cursor-pointer disabled:opacity-50"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>{saving ? 'Saving...' : 'Save Changes'}</span>
@@ -345,6 +344,15 @@ export function EditFinancialValueModal({
       }
     >
       <form id="edit-financial-value-form" onSubmit={handleSave} className="space-y-4">
+        {/* Locked Currency Indicator */}
+        <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+          <span className="text-[12px] font-medium text-slate-600">Input Currency</span>
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-white border border-slate-200 px-2.5 py-1 text-[12px] font-semibold text-slate-900">
+            <Lock className="w-3 h-3 text-slate-500" />
+            <span>JPY (¥ — Japanese Yen)</span>
+          </span>
+        </div>
+
         {/* Target selector when customer has multiple cars */}
         {showTargetSelector && (
           <div>
@@ -365,10 +373,10 @@ export function EditFinancialValueModal({
               className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-[13px] font-medium text-slate-900 focus:outline-none focus:border-[#0B1426]"
             >
               {activeOrders.map((ord) => {
-                const p = getOrderNativePricing(ord, fxRates);
+                const p = getOrderJpyPricing(ord, fxRates);
                 return (
                   <option key={ord.id} value={ord.id}>
-                    {ord.orderNumber} — {ord.vehicleTitle} (C&amp;F {formatRepMoney(p.cnf, p.currency)})
+                    {ord.orderNumber} — {ord.vehicleTitle} (C&amp;F {formatRepMoney(p.cnf, 'JPY')})
                   </option>
                 );
               })}
@@ -378,50 +386,24 @@ export function EditFinancialValueModal({
             </select>
             {targetId === CUSTOMER_OVERRIDE_KEY && (
               <p className="mt-1 text-[11.5px] text-slate-500">
-                Overrides the customer&apos;s top Total Value &amp; Total Paid summary cards directly.
+                Overrides the customer&apos;s top Total Value &amp; Total Paid summary cards directly in JPY (¥).
               </p>
             )}
           </div>
         )}
 
-        {/* Currency Selector */}
-        <div>
-          <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
-            Currency
-          </label>
-          <div className="grid grid-cols-5 gap-1.5">
-            {REP_ORDER_CURRENCIES.map((code) => {
-              const active = currency === code;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setCurrency(code)}
-                  className={`h-9 rounded-lg border text-[12px] font-bold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#0B1426] text-white border-[#0B1426] shadow-xs'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50 hover:border-slate-400'
-                  }`}
-                >
-                  {CURRENCY_LABELS[code]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Exact Numeric Inputs (step="any" — zero step restrictions) */}
+        {/* Exact Numeric Inputs (step="any" — zero step restrictions, locked ¥ JPY badge) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label
               htmlFor="edit-fin-cnf"
               className="block text-[12px] font-semibold text-slate-700 mb-1.5"
             >
-              Total Value / C&amp;F Price ({currSymbol})
+              C&amp;F Price (JPY ¥)
             </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] font-bold text-slate-500">
-                {currSymbol}
+            <div className="flex items-stretch rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-[#0B1426] focus-within:ring-2 focus-within:ring-[#0B1426]/10">
+              <span className="inline-flex items-center px-2.5 bg-slate-100 border-r border-slate-200 text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                ¥ JPY
               </span>
               <input
                 ref={cnfRef}
@@ -432,9 +414,12 @@ export function EditFinancialValueModal({
                 required
                 value={cnfInput}
                 onChange={(e) => setCnfInput(e.target.value)}
-                placeholder="e.g. 8450.50"
-                className="w-full h-11 pl-9 pr-3 rounded-lg border border-slate-300 bg-white text-[15px] font-bold text-slate-900 tabular-nums focus:outline-none focus:border-[#0B1426] focus:ring-2 focus:ring-[#0B1426]/10"
+                placeholder="e.g. 2750000"
+                className="w-full h-11 px-3 bg-white text-[15px] font-bold text-slate-900 tabular-nums focus:outline-none"
               />
+            </div>
+            <div className="mt-1 text-[11.5px] font-medium text-slate-500 tabular-nums">
+              {formatRepMoney(parsedCnf, 'JPY')}
             </div>
           </div>
 
@@ -443,11 +428,11 @@ export function EditFinancialValueModal({
               htmlFor="edit-fin-paid"
               className="block text-[12px] font-semibold text-slate-700 mb-1.5"
             >
-              Total Paid ({currSymbol})
+              Amount Paid (JPY ¥)
             </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] font-bold text-slate-500">
-                {currSymbol}
+            <div className="flex items-stretch rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-[#0B1426] focus-within:ring-2 focus-within:ring-[#0B1426]/10">
+              <span className="inline-flex items-center px-2.5 bg-slate-100 border-r border-slate-200 text-[12px] font-bold text-[#0B1426] select-none shrink-0">
+                ¥ JPY
               </span>
               <input
                 ref={paidRef}
@@ -458,9 +443,12 @@ export function EditFinancialValueModal({
                 required
                 value={paidInput}
                 onChange={(e) => setPaidInput(e.target.value)}
-                placeholder="e.g. 2500"
-                className="w-full h-11 pl-9 pr-3 rounded-lg border border-slate-300 bg-white text-[15px] font-bold text-[#16A34A] tabular-nums focus:outline-none focus:border-[#0B1426] focus:ring-2 focus:ring-[#0B1426]/10"
+                placeholder="e.g. 500000"
+                className="w-full h-11 px-3 bg-white text-[15px] font-bold text-[#16A34A] tabular-nums focus:outline-none"
               />
+            </div>
+            <div className="mt-1 text-[11.5px] font-medium text-[#16A34A] tabular-nums">
+              {formatRepMoney(parsedPaid, 'JPY')}
             </div>
           </div>
         </div>
@@ -490,15 +478,15 @@ export function EditFinancialValueModal({
           <div className="flex items-center justify-between gap-2 text-[12.5px]">
             <span className="font-semibold text-slate-700 flex items-center gap-1.5">
               <Pencil className="w-3.5 h-3.5 text-slate-500" />
-              Live Recalculated Balance
+              Live Recalculated Balance (JPY ¥)
             </span>
             <span className="font-bold text-slate-900 tabular-nums">{previewPct}% paid</span>
           </div>
 
-          <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+          <div className="h-1 w-full rounded-full bg-slate-200 overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-200 ${
-                isFullyPaid ? 'bg-[#16A34A]' : 'bg-[#C8102E]'
+                isFullyPaid ? 'bg-emerald-600' : 'bg-[#DC2626]'
               }`}
               style={{ width: `${previewPct}%` }}
             />
@@ -507,21 +495,21 @@ export function EditFinancialValueModal({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[13px] tabular-nums">
             <span className="text-slate-600">
               C&amp;F:{' '}
-              <strong className="text-slate-900">{formatRepMoney(parsedCnf, currency)}</strong>
+              <strong className="text-slate-900">{formatRepMoney(parsedCnf, 'JPY')}</strong>
             </span>
             <span className="text-[#16A34A] font-semibold">
-              Paid: {formatRepMoney(parsedPaid, currency)}
+              Paid: {formatRepMoney(parsedPaid, 'JPY')}
             </span>
             <span className={`font-bold ${isFullyPaid ? 'text-[#16A34A]' : 'text-[#C8102E]'}`}>
               {isFullyPaid
                 ? 'Paid in Full'
-                : `Balance Due: ${formatRepMoney(previewBalance, currency)}`}
+                : `Balance Due: ${formatRepMoney(previewBalance, 'JPY')}`}
             </span>
           </div>
         </div>
 
         <p className="text-[11.5px] text-slate-500 leading-relaxed">
-          Saving immediately updates Balance Due, Payment Progress %, Operations &gt; Orders, Accounts, and all live KPI dashboards.
+          All staff inputs and dashboard totals are standardized in Japanese Yen (¥) across Customer Workspace, Operations &gt; Orders, Accounts, and KPI Dashboards.
         </p>
 
         {error && (

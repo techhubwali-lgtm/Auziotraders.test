@@ -171,20 +171,20 @@ export function Navbar({
 
   return (
     <header
-      className={`sticky top-0 z-50 no-print bg-[#0B1B33] text-white border-b border-white/10 transition-shadow duration-200 ${
-        scrolled ? 'shadow-lg shadow-[#0B1B33]/25' : ''
+      className={`sticky top-0 z-50 no-print bg-[#0F172A] text-white border-b border-white/10 transition-shadow duration-200 ${
+        scrolled ? 'shadow-lg shadow-slate-900/25' : ''
       }`}
     >
-      {/* Top Utility Bar (Navy-2) */}
-      <div className="bg-[#13284A] border-b border-white/10">
+      {/* Top Utility Bar */}
+      <div className="bg-[#1E293B] border-b border-white/10">
         <div className="auzio-container py-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-          <div className="hidden md:flex items-center gap-5 text-[#CBD5E1]">
+          <div className="hidden md:flex items-center gap-5 text-slate-300">
             {contactPhone && (
               <a
                 href={`tel:${contactPhone.replace(/\s+/g, '')}`}
                 className="inline-flex items-center gap-2 hover:text-white transition-colors whitespace-nowrap"
               >
-                <Phone className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                <Phone className="w-4 h-4 text-[#DC2626]" strokeWidth={1.75} />
                 <span className="tabular-nums">{contactPhone}</span>
               </a>
             )}
@@ -193,7 +193,7 @@ export function Navbar({
                 href={`mailto:${contactEmail}`}
                 className="inline-flex items-center gap-2 hover:text-white transition-colors whitespace-nowrap"
               >
-                <Mail className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
+                <Mail className="w-4 h-4 text-[#DC2626]" strokeWidth={1.75} />
                 <span>{contactEmail}</span>
               </a>
             )}
@@ -274,15 +274,15 @@ export function Navbar({
               key={item.id}
               type="button"
               onClick={item.onClick}
-              className={`relative px-4 py-2 rounded-[10px] text-[14px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              className={`relative px-4 py-2 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 item.active
-                  ? 'text-white bg-[#13284A]'
-                  : 'text-[#CBD5E1] hover:text-white hover:bg-white/10'
+                  ? 'text-white bg-white/10'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
               }`}
             >
               {item.label}
               {item.active && (
-                <span className="absolute inset-x-4 -bottom-0.5 h-[2px] rounded-full bg-[#C8102E]" />
+                <span className="absolute inset-x-4 -bottom-0.5 h-[2px] rounded-full bg-[#DC2626]" />
               )}
             </button>
           ))}

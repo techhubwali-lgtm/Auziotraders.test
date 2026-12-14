@@ -358,10 +358,10 @@ export function LandingView({
   );
 
   return (
-    <div className="bg-[#F7F8FA] text-[#111827]">
+    <div className="bg-[#F8FAFC] text-[#0F172A]">
       {/* Optional Admin CMS Promotional Banner */}
       {landingContent.promoBannerEnabled && landingContent.promoBannerText && (
-        <div className="bg-[#C8102E] text-white">
+        <div className="bg-[#DC2626] text-white">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-center gap-3 text-xs font-semibold text-center">
             <span>{landingContent.promoBannerText}</span>
             {landingContent.promoBannerCtaLabel && (
@@ -405,12 +405,12 @@ export function LandingView({
         />
 
         {/* Main Hero Content */}
-        <div className="relative auzio-container pt-8 pb-8 sm:pt-12 sm:pb-12">
+        <div className="relative auzio-container py-12 md:py-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
             {/* Left Column: Display Copy & Equal-Height CTA Row */}
             <div className="lg:col-span-7 space-y-5">
               <div className="inline-flex items-center gap-3 auzio-eyebrow text-[#F87171]">
-                <span className="w-8 h-px bg-[#C8102E] shrink-0" aria-hidden="true" />
+                <span className="w-8 h-px bg-[#DC2626] shrink-0" aria-hidden="true" />
                 <span>{landingContent.heroSecondaryHeadline}</span>
               </div>
 
@@ -453,7 +453,7 @@ export function LandingView({
 
             {/* Right Column: Active Export Corridor Glassmorphism Card */}
             <div className="lg:col-span-5">
-              <div className="rounded-2xl bg-[#0B1426]/68 backdrop-blur-md border border-white/15 p-6 shadow-[0_18px_44px_rgba(0,0,0,0.42)] space-y-5">
+              <div className="rounded-xl bg-[#0F172A]/72 backdrop-blur-md border border-white/15 p-6 shadow-xl space-y-5">
                 <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
                   <div>
                     <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#CBD5E1]">
@@ -628,23 +628,23 @@ export function LandingView({
         </div>
 
         {/* 4-Item Claims Strip with Icons & Thin Dividers */}
-        <div className="relative border-t border-white/10 bg-[#0B1426]/85 backdrop-blur-sm">
+        <div className="relative border-t border-white/10 bg-[#0F172A]/85 backdrop-blur-sm">
           <div className="auzio-container py-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-0 sm:divide-x sm:divide-white/15 text-[13px] text-[#CBD5E1]">
               <div className="flex items-center gap-2 sm:px-4 first:sm:pl-0">
-                <Anchor className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <Anchor className="w-4 h-4 text-[#DC2626] shrink-0" strokeWidth={1.75} />
                 <span>Yokohama Export Coordination</span>
               </div>
               <div className="flex items-center gap-2 sm:px-4">
-                <FileCheck2 className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <FileCheck2 className="w-4 h-4 text-[#DC2626] shrink-0" strokeWidth={1.75} />
                 <span>Itemized FOB &amp; CIF Proforma Invoices</span>
               </div>
               <div className="flex items-center gap-2 sm:px-4">
-                <Ship className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <Ship className="w-4 h-4 text-[#DC2626] shrink-0" strokeWidth={1.75} />
                 <span>UK &amp; Worldwide Ro-Ro / Container Shipping</span>
               </div>
               <div className="flex items-center gap-2 sm:px-4">
-                <ShieldCheck className="w-4 h-4 text-[#C8102E] shrink-0" strokeWidth={1.75} />
+                <ShieldCheck className="w-4 h-4 text-[#DC2626] shrink-0" strokeWidth={1.75} />
                 <span>Verified Pre-Export Documentation</span>
               </div>
             </div>
@@ -708,7 +708,7 @@ export function LandingView({
       ====================================================================== */}
       <section
         id="vehicle-catalog"
-        className="relative py-12 sm:py-16 bg-[#F7F8FA] border-b border-[#E5E7EB] scroll-mt-24"
+        className="relative py-12 md:py-16 bg-[#F8FAFC] border-b border-slate-200 scroll-mt-24"
       >
         <RevealOnScroll className="auzio-container mb-8">
           <SectionHeader
@@ -802,19 +802,19 @@ export function LandingView({
             {WHY_CHOOSE_ITEMS.map((item, idx) => {
               const Icon = WHY_ICONS[idx % WHY_ICONS.length];
               return (
-                <RevealOnScroll key={item.id} delayMs={idx * 75} className="h-full">
+                <RevealOnScroll key={item.id} delayMs={idx * 65} className="h-full">
                   <div className="auzio-card-web auzio-service-card h-full p-6 flex flex-col justify-between">
                     <div>
-                      <div className="w-12 h-12 rounded-xl bg-[#0B1B33] text-white flex items-center justify-center mb-5">
+                      <div className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 text-[#0F172A] flex items-center justify-center mb-5">
                         <Icon className="w-5 h-5" strokeWidth={1.75} />
                       </div>
-                      <h3 className="auzio-h3 text-[#111827]">{item.title}</h3>
-                      <p className="text-[14px] text-[#6B7280] mt-2 leading-relaxed">{item.description}</p>
+                      <h3 className="auzio-h3 text-[#0F172A]">{item.title}</h3>
+                      <p className="text-[14px] text-slate-600 mt-2 leading-relaxed">{item.description}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => onNavigateView('how_to_buy', { anchor: 'services' })}
-                      className="mt-5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#C8102E] hover:text-[#A50D26] cursor-pointer"
+                      className="mt-5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#DC2626] hover:text-[#B91C1C] cursor-pointer"
                     >
                       <span>Explore Service</span>
                       <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
@@ -830,7 +830,7 @@ export function LandingView({
       {/* =====================================================================
           SECTION 5: GLOBAL SHIPPING NETWORK
       ====================================================================== */}
-      <section id="shipping-network" className="auzio-section bg-[#F7F8FA] scroll-mt-24">
+      <section id="shipping-network" className="auzio-section bg-[#F8FAFC] scroll-mt-24">
         <div className="auzio-container space-y-8">
           <RevealOnScroll>
             <SectionHeader
@@ -853,8 +853,8 @@ export function LandingView({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Destination Country & Port Rate Lookup Card */}
             <div className="lg:col-span-7 auzio-card-web p-6 space-y-5">
-              <div className="flex items-center gap-2.5 auzio-h3 text-[#111827]">
-                <Globe2 className="w-5 h-5 text-[#C8102E]" strokeWidth={1.75} />
+              <div className="flex items-center gap-2.5 auzio-h3 text-[#0F172A]">
+                <Globe2 className="w-5 h-5 text-[#DC2626]" strokeWidth={1.75} />
                 <span>Check Destination Port Availability &amp; Rates</span>
               </div>
 
@@ -1160,7 +1160,7 @@ export function LandingView({
 
               {/* Yokohama Port Operations Visual Banner */}
               <RevealOnScroll delayMs={80}>
-                <div className="relative rounded-2xl overflow-hidden border border-[#0B1B33]/15 shadow-[0_12px_28px_-10px_rgba(11,27,51,0.22)] bg-[#0B1426]">
+                <div className="relative rounded-xl overflow-hidden border border-slate-200 shadow-sm bg-[#0F172A]">
                   <img
                     src={contactYokohamaOfficeImg}
                     alt="Auzio Traders Yokohama Port Export Operations Office overlooking Yokohama Bay"
@@ -1170,7 +1170,7 @@ export function LandingView({
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1426]/92 via-[#0B1426]/35 to-transparent"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0F172A]/90 via-[#0F172A]/30 to-transparent"
                   />
                   <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 flex items-end justify-between gap-3">
                     <div>
@@ -1181,9 +1181,8 @@ export function LandingView({
                         Yokohama Port Operations Desk
                       </div>
                     </div>
-                    <div className="text-right text-[11px] font-medium text-[#CBD5E1] tabular-nums shrink-0">
-                      <div>JPYOK Terminal</div>
-                      <div>35.44° N, 139.64° E</div>
+                    <div className="text-right text-[12px] font-mono text-slate-300 shrink-0">
+                      JPYOK
                     </div>
                   </div>
                 </div>
@@ -1391,7 +1390,7 @@ export function LandingView({
           SECTION 8: FINAL CALL-TO-ACTION BANNER (Navy Pattern, No Stock Photo)
       ====================================================================== */}
       <section className="relative auzio-navy-pattern text-white overflow-hidden">
-        <RevealOnScroll className="relative auzio-container py-16 sm:py-24 text-center space-y-5">
+        <RevealOnScroll className="relative auzio-container py-16 text-center space-y-5">
           <div className="inline-flex items-center gap-2 auzio-eyebrow text-[#F87171]">
             <Compass className="w-4 h-4" strokeWidth={1.75} />
             <span>Global Vehicle Export From Japan</span>

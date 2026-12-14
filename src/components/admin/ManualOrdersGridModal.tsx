@@ -261,7 +261,7 @@ export function ManualOrdersGridModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
@@ -270,12 +270,12 @@ export function ManualOrdersGridModal({
         role="dialog"
         aria-modal="true"
         aria-label="Manual Multi-Row Order Entry"
-        className="auzio-modal-in relative flex max-h-[90vh] w-full max-w-[1520px] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+        className="auzio-modal-in relative flex max-h-[90vh] w-full max-w-[1520px] flex-col rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0F172A] text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 border border-slate-200 text-slate-700">
               <Table2 className="h-5 w-5" />
             </div>
             <div>
@@ -443,7 +443,7 @@ export function ManualOrdersGridModal({
                       <input
                         type="number"
                         min={0}
-                        step={10000}
+                        step="any"
                         value={row.totalJpy}
                         onChange={(e) => updateRow(row.id, 'totalJpy', e.target.value)}
                         placeholder="1850000"
@@ -454,7 +454,7 @@ export function ManualOrdersGridModal({
                       <input
                         type="number"
                         min={0}
-                        step={10000}
+                        step="any"
                         value={row.paidJpy}
                         onChange={(e) => updateRow(row.id, 'paidJpy', e.target.value)}
                         placeholder="0"

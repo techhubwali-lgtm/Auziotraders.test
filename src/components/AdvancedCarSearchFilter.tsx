@@ -488,7 +488,7 @@ export function AdvancedCarSearchFilter({
             <input
               type="number"
               min={0}
-              step={500}
+              step="any"
               aria-label={`Minimum price in ${currency}`}
               value={filters.priceMin || ''}
               onChange={(e) => onChange({ priceMin: e.target.value, priceRange: 'ALL' })}
@@ -498,7 +498,7 @@ export function AdvancedCarSearchFilter({
             <input
               type="number"
               min={0}
-              step={500}
+              step="any"
               aria-label={`Maximum price in ${currency}`}
               value={filters.priceMax || ''}
               onChange={(e) => onChange({ priceMax: e.target.value, priceRange: 'ALL' })}

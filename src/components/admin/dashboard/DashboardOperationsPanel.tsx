@@ -173,7 +173,7 @@ export function DashboardOperationsPanel({
       {/* RECENT ORDERS TABLE (Crisp White Enterprise Card) */}
       {/* ===================================================================== */}
       {showRecentOrders && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-slate-100 border border-[#E2E8F0] text-[#0F172A] flex items-center justify-center shrink-0">
@@ -436,7 +436,7 @@ export function DashboardOperationsPanel({
       {/* LOGISTICS & GLOBAL BUSINESS OVERVIEW (Crisp White Enterprise Card) */}
       {/* ===================================================================== */}
       {showLogistics && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-5">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">

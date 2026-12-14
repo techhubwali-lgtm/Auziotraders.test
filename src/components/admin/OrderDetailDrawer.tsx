@@ -23,6 +23,8 @@ import { createExportDocument, postOrderMessage } from '../../services/firestore
 import {
   advanceOrderMilestoneWithHistory,
   assignOrderLogistics,
+  formatRepMoney,
+  getOrderJpyPricing,
   logOrderPaymentAndSyncAccounts,
   releaseDocumentWithLockCheck,
 } from '../../services/enterpriseService';
@@ -111,9 +113,8 @@ export function OrderDetailDrawer({
   const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('roro');
   const [savingLogistics, setSavingLogistics] = useState(false);
 
-  // Payment logging state
+  // Payment logging state (locked to JPY ¥)
   const [payAmount, setPayAmount] = useState('');
-  const [payCurrency, setPayCurrency] = useState<CurrencyCode>('JPY');
   const [payRef, setPayRef] = useState('');
   const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
   const [payNotes, setPayNotes] = useState('');
@@ -144,11 +145,10 @@ export function OrderDetailDrawer({
     setEtdDate(order.etdDate || '');
     setEtaDate(order.etaDate || '');
     setShippingMethod(order.shippingMethod || 'roro');
-    setPayCurrency(currency || 'JPY');
     setPayAmount('');
     setPayRef('');
     setPayNotes('');
-  }, [order, currency]);
+  }, [order]);
 
   const orderFinance = useMemo(
     () => (order ? financeRecords.filter((f) => f.orderId === order.id && !f.archived) : []),
@@ -169,7 +169,10 @@ export function OrderDetailDrawer({
 
   const balanceUsd = Math.max(0, (order.totalCifUsd || 0) - paidUsd);
   const jpyRate = rates.JPY && rates.JPY > 0 ? rates.JPY : 152;
-  const totalJpy = Math.round((order.totalCifUsd || 0) * jpyRate);
+  const jpyPricing = getOrderJpyPricing(order, rates);
+  const totalJpy = jpyPricing.cnf;
+  const paidJpy = Math.max(jpyPricing.paid, Math.round(paidUsd * jpyRate));
+  const balanceJpy = Math.max(0, totalJpy - paidJpy);
   const actorName = currentUser?.displayName || currentUser?.email || 'Staff';
 
   const currentStageIdx = TRADE_MILESTONE_ORDER.indexOf(order.milestone);
@@ -248,13 +251,12 @@ export function OrderDetailDrawer({
     }
     setSavingPayment(true);
     try {
-      const fxRate = payCurrency === 'USD' ? 1 : rates[payCurrency] || (payCurrency === 'JPY' ? 152 : 1);
-      const res = await logOrderPaymentAndSyncAccounts({
+      await logOrderPaymentAndSyncAccounts({
         order,
         existingFinance: financeRecords,
         amountNative: numericAmt,
-        currency: payCurrency,
-        fxRateToUsd: fxRate,
+        currency: 'JPY',
+        fxRateToUsd: jpyRate,
         referenceCode: payRef,
         transactionDate: payDate,
         notes: payNotes,
@@ -265,7 +267,7 @@ export function OrderDetailDrawer({
       setPayRef('');
       setPayNotes('');
       onToast(
-        `Logged ${payCurrency} ${Math.round(numericAmt).toLocaleString()} ($${res.amountUsd.toLocaleString()}) and synced to Accounts`
+        `Logged ¥${Math.round(numericAmt).toLocaleString()} (JPY) and synced to Accounts`
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to log payment.');
@@ -427,17 +429,17 @@ export function OrderDetailDrawer({
                 )}
               </div>
               <div className="mt-1 text-[16px] font-bold text-[#0F172A] tabular-nums">
-                {formatUsdInCurrency(order.totalCifUsd, currency, rates)}
+                {formatRepMoney(totalJpy, 'JPY')}
               </div>
               <div className="text-[11px] text-[#64748B] tabular-nums">
-                ¥{totalJpy.toLocaleString()}
+                JPY (¥)
               </div>
             </button>
             <button
               type="button"
               disabled={!canEdit && !isSuperAdmin}
               onClick={() => setFinancialEditField('paid')}
-              title={canEdit || isSuperAdmin ? 'Click to edit Verified Paid amount' : undefined}
+              title={canEdit || isSuperAdmin ? 'Click to edit Verified Paid amount (JPY ¥)' : undefined}
               className={`group rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-left transition-all ${
                 canEdit || isSuperAdmin
                   ? 'hover:border-[#16A34A] hover:bg-[#F0FDF4]/60 hover:shadow-xs cursor-pointer'
@@ -451,23 +453,23 @@ export function OrderDetailDrawer({
                 )}
               </div>
               <div className="mt-1 text-[16px] font-bold text-[#16A34A] tabular-nums">
-                {formatUsdInCurrency(paidUsd, currency, rates)}
+                {formatRepMoney(paidJpy, 'JPY')}
               </div>
               <div className="text-[11px] text-[#64748B] tabular-nums">
-                {order.totalCifUsd > 0 ? Math.min(100, Math.round((paidUsd / order.totalCifUsd) * 100)) : 0}% settled
+                {totalJpy > 0 ? Math.min(100, Math.round((paidJpy / totalJpy) * 100)) : 0}% settled
               </div>
             </button>
             <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
               <div className="text-[11px] font-medium text-[#64748B]">Balance Due</div>
               <div
                 className={`mt-1 text-[16px] font-bold tabular-nums ${
-                  balanceUsd > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
+                  balanceJpy > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
                 }`}
               >
-                {formatUsdInCurrency(balanceUsd, currency, rates)}
+                {formatRepMoney(balanceJpy, 'JPY')}
               </div>
               <div className="text-[11px] text-[#64748B]">
-                {balanceUsd === 0 ? 'Cleared' : 'Pending settlement'}
+                {balanceJpy === 0 ? 'Cleared' : 'Pending settlement'}
               </div>
             </div>
           </div>
@@ -819,31 +821,38 @@ export function OrderDetailDrawer({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[12px] font-medium text-[#64748B] mb-1">Amount *</label>
-                    <input
-                      type="number"
-                      min={1}
-                      step="any"
-                      required
-                      value={payAmount}
-                      onChange={(e) => setPayAmount(e.target.value)}
-                      placeholder="e.g. 500000"
-                      className="auzio-input tabular-nums"
-                    />
+                    <label className="block text-[12px] font-medium text-[#64748B] mb-1">
+                      Amount Paid (JPY ¥) *
+                    </label>
+                    <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                      <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                        ¥ JPY
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        required
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        placeholder="e.g. 500000"
+                        className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                      />
+                    </div>
+                    {Number(payAmount) > 0 && (
+                      <p className="mt-1 text-[11px] font-medium text-[#16A34A] tabular-nums">
+                        ¥{Math.round(Number(payAmount)).toLocaleString()}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[12px] font-medium text-[#64748B] mb-1">Currency</label>
-                    <select
-                      value={payCurrency}
-                      onChange={(e) => setPayCurrency(e.target.value as CurrencyCode)}
-                      className="auzio-input"
-                    >
-                      <option value="JPY">JPY (¥)</option>
-                      <option value="USD">USD ($)</option>
-                      <option value="GBP">GBP (£)</option>
-                      <option value="PKR">PKR</option>
-                      <option value="KES">KES</option>
-                    </select>
+                    <div className="auzio-input bg-[#F8FAFC] flex items-center justify-between font-semibold text-[#0B1426]">
+                      <span>JPY (¥)</span>
+                      <span className="rounded bg-[#0B1426] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                        Locked
+                      </span>
+                    </div>
                   </div>
                   <div>
                     <label className="block text-[12px] font-medium text-[#64748B] mb-1">Payment Date</label>
@@ -912,7 +921,9 @@ export function OrderDetailDrawer({
                             rec.type === 'payment' ? 'text-[#16A34A]' : 'text-[#0F172A]'
                           }`}
                         >
-                          {formatUsdInCurrency(rec.amountUsd, currency, rates)}
+                          {rec.currency === 'JPY' && typeof rec.nativeAmount === 'number' && rec.nativeAmount > 0
+                            ? formatRepMoney(rec.nativeAmount, 'JPY')
+                            : formatUsdInCurrency(rec.amountUsd, 'JPY', rates)}
                         </div>
                         <StatusBadge tone={rec.reconciled ? 'green' : 'amber'}>
                           {rec.reconciled ? 'Verified' : rec.status}

@@ -27,6 +27,8 @@ import {
   assignOrderLogistics,
   bulkImportHistoricalOrders,
   createConnectedExportOrder,
+  formatRepMoney,
+  getOrderJpyPricing,
   permanentlyDeleteOrder,
   type HistoricalOrderCsvInput,
 } from '../../services/enterpriseService';
@@ -222,7 +224,6 @@ export function OrdersManagerPanel({
   // Import CSV & Manual Multi-Row Entry Modals
   const [showImportCsv, setShowImportCsv] = useState(false);
   const [showManualGrid, setShowManualGrid] = useState(false);
-  const [csvCurrency, setCsvCurrency] = useState<CurrencyCode>('JPY');
   const [csvParsedRows, setCsvParsedRows] = useState<HistoricalOrderCsvInput[]>([]);
   const [csvFileName, setCsvFileName] = useState('');
   const [importingCsv, setImportingCsv] = useState(false);
@@ -524,12 +525,12 @@ export function OrdersManagerPanel({
     );
   };
 
-  const handleParseImportCsv = async (file: File | null, targetCurrency: CurrencyCode = csvCurrency) => {
+  const handleParseImportCsv = async (file: File | null) => {
     if (!file) return;
     setCsvFileName(file.name);
     const text = await file.text();
     const rawRows = parseCsvText(text);
-    const fxRate = targetCurrency === 'USD' ? 1 : rates[targetCurrency] || (targetCurrency === 'JPY' ? 152 : 1);
+    const fxRate = jpyRate;
 
     const parsed: HistoricalOrderCsvInput[] = [];
     for (const r of rawRows) {
@@ -605,7 +606,7 @@ export function OrdersManagerPanel({
         vesselName: vessel.trim(),
         shippingMethod,
         milestone: mapCsvStageToMilestone(stageRaw),
-        currency: targetCurrency,
+        currency: 'JPY',
         lockedExchangeRate: fxRate,
         assignedRepUid: currentUser?.uid || '',
         assignedRepName: currentUser?.displayName || currentUser?.email || 'Operations',
@@ -1099,8 +1100,8 @@ export function OrdersManagerPanel({
                     >
                       {/* Order # */}
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="font-bold text-[#0F172A] tabular-nums">{ord.orderNumber}</div>
-                        <div className="text-[11px] text-[#64748B] tabular-nums">
+                        <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">{ord.orderNumber}</div>
+                        <div className="text-[11px] text-slate-500 tabular-nums">
                           ETA: {ord.etaDate ? formatDate(ord.etaDate) : 'TBD'}
                         </div>
                       </td>
@@ -1145,41 +1146,49 @@ export function OrdersManagerPanel({
                         </div>
                       </td>
 
-                      {/* Financial Summary (Click-to-Edit Total vs Paid vs Balance Due) */}
-                      <td
-                        className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums"
-                        onClick={(e) => {
-                          if (!canEditFinancials) return;
-                          e.stopPropagation();
-                          setFinancialEditOrder(ord);
-                        }}
-                      >
-                        <div
-                          title={canEditFinancials ? 'Click to edit financial values' : undefined}
-                          className={
-                            canEditFinancials
-                              ? 'group inline-block rounded-lg px-2 py-1 -mx-2 -my-1 hover:bg-[#F1F5F9] transition-colors cursor-pointer'
-                              : ''
-                          }
-                        >
-                          <div className="font-bold text-[#0F172A] inline-flex items-center justify-end gap-1">
-                            <span>{formatUsdInCurrency(totalUsd, currency, rates)}</span>
-                            {canEditFinancials && (
-                              <Pencil className="h-3 w-3 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[#16A34A]">
-                            Paid: {formatUsdInCurrency(paidUsd, currency, rates)}
-                          </div>
-                          <div
-                            className={`text-[11px] font-semibold ${
-                              balanceUsd > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
-                            }`}
+                      {/* Financial Summary (Click-to-Edit Total vs Paid vs Balance Due in JPY ¥) */}
+                      {(() => {
+                        const jpyPricing = getOrderJpyPricing(ord, rates);
+                        const paidJpy = Math.max(jpyPricing.paid, Math.round(paidUsd * jpyRate));
+                        const totalJpyVal = jpyPricing.cnf;
+                        const balJpy = Math.max(0, totalJpyVal - paidJpy);
+                        return (
+                          <td
+                            className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums"
+                            onClick={(e) => {
+                              if (!canEditFinancials) return;
+                              e.stopPropagation();
+                              setFinancialEditOrder(ord);
+                            }}
                           >
-                            Bal: {formatUsdInCurrency(balanceUsd, currency, rates)}
-                          </div>
-                        </div>
-                      </td>
+                            <div
+                              title={canEditFinancials ? 'Click to edit financial values (JPY ¥)' : undefined}
+                              className={
+                                canEditFinancials
+                                  ? 'group inline-block rounded-lg px-2 py-1 -mx-2 -my-1 hover:bg-[#F1F5F9] transition-colors cursor-pointer'
+                                  : ''
+                              }
+                            >
+                              <div className="font-bold text-[#0F172A] inline-flex items-center justify-end gap-1">
+                                <span>{formatRepMoney(totalJpyVal, 'JPY')}</span>
+                                {canEditFinancials && (
+                                  <Pencil className="h-3 w-3 text-[#94A3B8] group-hover:text-[#0B1426] transition-colors" />
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#16A34A]">
+                                Paid: {formatRepMoney(paidJpy, 'JPY')}
+                              </div>
+                              <div
+                                className={`text-[11px] font-semibold ${
+                                  balJpy > 0 ? 'text-[#C8102E]' : 'text-[#16A34A]'
+                                }`}
+                              >
+                                Bal: {formatRepMoney(balJpy, 'JPY')}
+                              </div>
+                            </div>
+                          </td>
+                        );
+                      })()}
 
                       {/* 4-Icon Document Status Strip */}
                       <td className="px-4 py-3.5 whitespace-nowrap">
@@ -1366,15 +1375,12 @@ export function OrdersManagerPanel({
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
                 Currency of Amounts in CSV
               </label>
-              <select
-                value={csvCurrency}
-                onChange={(e) => setCsvCurrency(e.target.value as CurrencyCode)}
-                className="auzio-input"
-              >
-                <option value="JPY">JPY (¥) — Japanese Yen</option>
-                <option value="USD">USD ($) — US Dollar</option>
-                <option value="GBP">GBP (£) — British Pound</option>
-              </select>
+              <div className="auzio-input bg-[#F8FAFC] flex items-center justify-between font-semibold text-[#0B1426]">
+                <span>JPY (¥) — Japanese Yen</span>
+                <span className="rounded bg-[#0B1426] px-2 py-0.5 text-[10px] font-bold text-white uppercase">
+                  Locked
+                </span>
+              </div>
             </div>
             <div>
               <label className="block text-[12px] font-medium text-[#64748B] mb-1">
@@ -1383,7 +1389,7 @@ export function OrdersManagerPanel({
               <input
                 type="file"
                 accept=".csv,text/csv"
-                onChange={(e) => void handleParseImportCsv(e.target.files?.[0] || null, csvCurrency)}
+                onChange={(e) => void handleParseImportCsv(e.target.files?.[0] || null)}
                 className="block w-full rounded-lg border border-[#E2E8F0] bg-white p-2 text-[13px] text-[#0F172A]"
               />
             </div>
@@ -1395,7 +1401,7 @@ export function OrdersManagerPanel({
                 <span className="font-semibold text-[#0F172A]">
                   Preview: {csvFileName} ({csvParsedRows.length} valid row{csvParsedRows.length === 1 ? '' : 's'})
                 </span>
-                <span className="text-[#64748B]">Converted using live {csvCurrency} FX rate</span>
+                <span className="text-[#64748B]">All CSV figures imported in JPY (¥)</span>
               </div>
               {csvParsedRows.length === 0 ? (
                 <div className="p-5 text-center text-[13px] text-[#DC2626]">
@@ -1409,8 +1415,8 @@ export function OrdersManagerPanel({
                         <th className="px-3 py-2">Order ID</th>
                         <th className="px-3 py-2">Customer</th>
                         <th className="px-3 py-2">Vehicle / VIN</th>
-                        <th className="px-3 py-2 text-right">Total (USD)</th>
-                        <th className="px-3 py-2 text-right">Paid (USD)</th>
+                        <th className="px-3 py-2 text-right">Total (JPY ¥)</th>
+                        <th className="px-3 py-2 text-right">Paid (JPY ¥)</th>
                         <th className="px-3 py-2">Stage</th>
                       </tr>
                     </thead>
@@ -1428,10 +1434,10 @@ export function OrdersManagerPanel({
                             )}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums font-semibold">
-                            ${r.totalUsd.toLocaleString()}
+                            ¥{Math.round(r.totalUsd * (r.lockedExchangeRate || jpyRate)).toLocaleString()}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums text-[#16A34A]">
-                            ${r.paidUsd.toLocaleString()}
+                            ¥{Math.round(r.paidUsd * (r.lockedExchangeRate || jpyRate)).toLocaleString()}
                           </td>
                           <td className="px-3 py-2">
                             {TRADE_MILESTONE_META[r.milestone]?.shortLabel || r.milestone}
@@ -1636,50 +1642,73 @@ export function OrdersManagerPanel({
             </div>
           </div>
 
-          {/* Pricing in JPY + Balance Preview */}
+          {/* Pricing in JPY (¥ Locked) + Balance Preview */}
           <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-bold text-[#0B1426]">Order Pricing</span>
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#0B1426] px-2 py-0.5 text-[11px] font-semibold text-white">
+                ¥ JPY Only
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                  Total FOB/CIF Price (JPY) *
+                  Total FOB/CIF Price (JPY ¥) *
                 </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={10000}
-                  value={newTotalJpy}
-                  onChange={(e) => setNewTotalJpy(e.target.value)}
-                  placeholder="1850000"
-                  className="auzio-input bg-white tabular-nums font-semibold"
-                />
+                <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                  <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                    ¥ JPY
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={newTotalJpy}
+                    onChange={(e) => setNewTotalJpy(e.target.value)}
+                    placeholder="1850000"
+                    className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                  />
+                </div>
+                {Number(newTotalJpy) > 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                    Formatted: ¥{Math.round(Number(newTotalJpy)).toLocaleString()}
+                  </p>
+                )}
                 <FieldError error={newErrors.totalJpy} />
               </div>
               <div>
                 <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                  Amount Already Paid (JPY)
+                  Amount Already Paid (JPY ¥)
                 </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={10000}
-                  value={newPaidJpy}
-                  onChange={(e) => setNewPaidJpy(e.target.value)}
-                  placeholder="0"
-                  className="auzio-input bg-white tabular-nums text-[#16A34A] font-semibold"
-                />
+                <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                  <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                    ¥ JPY
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={newPaidJpy}
+                    onChange={(e) => setNewPaidJpy(e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums text-[#16A34A] font-semibold focus:outline-none"
+                  />
+                </div>
+                {Number(newPaidJpy) > 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#16A34A] tabular-nums">
+                    Formatted: ¥{Math.round(Number(newPaidJpy)).toLocaleString()}
+                  </p>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums text-[#475569]">
               <span>
                 Balance Due:{' '}
-                <strong className="text-[#0F172A]">
-                  ¥{Math.max(0, (Number(newTotalJpy) || 0) - (Number(newPaidJpy) || 0)).toLocaleString()}
+                <strong className="text-[#C8102E]">
+                  ¥{Math.max(0, Math.round((Number(newTotalJpy) || 0) - (Number(newPaidJpy) || 0))).toLocaleString()}
                 </strong>
               </span>
-              <span>
-                USD Equiv: ≈ ${Math.round((Number(newTotalJpy) || 0) / jpyRate).toLocaleString()} (Paid: $
-                {Math.round((Number(newPaidJpy) || 0) / jpyRate).toLocaleString()})
-              </span>
+              <span className="text-[11px] text-[#64748B]">All order amounts saved in JPY (¥)</span>
             </div>
           </div>
 

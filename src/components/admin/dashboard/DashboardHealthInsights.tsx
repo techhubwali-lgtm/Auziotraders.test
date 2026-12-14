@@ -357,7 +357,7 @@ export function DashboardHealthInsights({
       {/* WEBSITE PERFORMANCE OVERVIEW */}
       {/* ===================================================================== */}
       {showWebsite && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
@@ -453,7 +453,7 @@ export function DashboardHealthInsights({
       {(showAiInsights || showHealth) && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           {showAiInsights && (
-            <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -542,7 +542,7 @@ export function DashboardHealthInsights({
           )}
 
           {showHealth && (
-            <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+            <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
@@ -660,7 +660,7 @@ export function DashboardHealthInsights({
       {/* RECENT ACTIVITY & IMMUTABLE AUDIT LOGS */}
       {/* ===================================================================== */}
       {showAuditLogs && canViewAudit && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">

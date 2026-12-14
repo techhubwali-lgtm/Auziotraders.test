@@ -1385,7 +1385,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen flex flex-col bg-[#F7F8FA] text-[#111827]">
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
         {gmpQuotaExceeded && (
           <div className="bg-red-50 border-b border-red-200 text-red-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
             <span>
@@ -2088,6 +2088,11 @@ export default function App() {
         {importingLiveLot && (
           <AdminVehicleModal
             vehicle={importingLiveLot}
+            jpyRate={
+              effectiveSettings.exchangeRates?.JPY && effectiveSettings.exchangeRates.JPY > 0
+                ? effectiveSettings.exchangeRates.JPY
+                : 152
+            }
             isImportMode
             onClose={() => setImportingLiveLot(null)}
             onSaved={(msg) => notify(msg)}

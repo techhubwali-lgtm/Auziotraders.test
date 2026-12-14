@@ -755,10 +755,10 @@ export function CarapisDealerStock({
   return (
     <div className="space-y-4">
       {/* Compact Multi-Dealer Source & UK Budget Bar (Synced with Tokyo Auction Search & Sidebar) */}
-      <div className="bg-white border border-[#dce6f4] rounded-2xl p-3.5 sm:p-4 shadow-[0_4px_20px_-6px_rgba(12,42,94,0.08)] space-y-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 shadow-xs space-y-3">
         {/* Region Switcher + Quick UK Price Ceiling + Reset */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="inline-flex flex-wrap items-center bg-[#f1f6fd] border border-[#dce6f4] rounded-xl p-1 text-xs gap-1">
+          <div className="inline-flex flex-wrap items-center bg-slate-50 border border-slate-200 rounded-xl p-1 text-xs gap-1">
             {(
               [
                 { id: 'ALL', label: `All Dealers (${availableSources.length})`, count: listings.length },
@@ -774,10 +774,10 @@ export function CarapisDealerStock({
                 key={tab.id}
                 type="button"
                 onClick={() => updateLocalFilter({ regionTab: tab.id })}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
                   localFilters.regionTab === tab.id
-                    ? 'bg-[#0B1B33] text-white shadow-xs'
-                    : 'text-[#6B7280] hover:text-[#111827] hover:bg-white/80'
+                    ? 'bg-[#0F172A] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-[#0F172A] hover:bg-white'
                 }`}
               >
                 {tab.id === 'INTERNATIONAL' && <Globe2 className="w-3.5 h-3.5" />}
@@ -798,7 +798,7 @@ export function CarapisDealerStock({
                 id="dealer-max-gbp"
                 type="number"
                 min={0}
-                step={1000}
+                step="any"
                 placeholder="e.g. 15000"
                 value={localFilters.maxPriceGbp}
                 onChange={(e) => updateLocalFilter({ maxPriceGbp: e.target.value })}
@@ -964,13 +964,13 @@ export function CarapisDealerStock({
           {[1, 2, 3, 4, 5, 6].map((idx) => (
             <div
               key={idx}
-              className="bg-white border border-[#dce6f4] rounded-2xl overflow-hidden animate-pulse"
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs animate-pulse"
             >
-              <div className="aspect-[4/3] bg-[#e5eef9]" />
+              <div className="aspect-[4/3] bg-slate-100" />
               <div className="p-4 space-y-3">
-                <div className="h-3 bg-[#e5eef9] rounded w-1/3" />
-                <div className="h-4 bg-[#e5eef9] rounded w-3/4" />
-                <div className="h-14 bg-[#f2f7fe] rounded-xl" />
+                <div className="h-3 bg-slate-100 rounded w-1/3" />
+                <div className="h-4 bg-slate-100 rounded w-3/4" />
+                <div className="h-14 bg-slate-50 rounded-xl" />
               </div>
             </div>
           ))}
@@ -979,8 +979,8 @@ export function CarapisDealerStock({
 
       {/* Error State */}
       {!loading && error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-start gap-2.5 text-xs text-red-950">
-          <AlertTriangle className="w-4 h-4 text-[#c8102e] shrink-0 mt-0.5" />
+        <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-xs text-red-950">
+          <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">{error}</p>
             <p className="text-red-900/80 mt-0.5">
@@ -993,9 +993,9 @@ export function CarapisDealerStock({
 
       {/* Empty Cache / Source Awaiting Next Daily Sync / No Filter Match */}
       {!loading && !error && sortedListings.length === 0 && (
-        <div className="bg-white border border-[#dce6f4] rounded-2xl p-10 text-center space-y-3 shadow-2xs">
-          <Car className="w-10 h-10 text-[#9db4d4] mx-auto" />
-          <div className="text-base font-bold text-[#0c0f16]">
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3 shadow-xs">
+          <Car className="w-10 h-10 text-slate-300 mx-auto" />
+          <div className="text-base font-bold text-[#0F172A]">
             {selectedSourceMeta && selectedSourceMeta.cachedCount === 0
               ? `${selectedSourceMeta.name} (${selectedSourceMeta.country}) is queued for the next daily round-robin sync`
               : listings.length === 0
@@ -1016,7 +1016,7 @@ export function CarapisDealerStock({
             <button
               type="button"
               onClick={resetAllFilters}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C8102E] hover:bg-[#A50D26] rounded-xl cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>View All {listings.length.toLocaleString()} Cached Vehicles</span>
@@ -1041,13 +1041,13 @@ export function CarapisDealerStock({
               return (
                 <article
                   key={car.id}
-                  className={`bg-white border border-[#dce6f4] rounded-2xl overflow-hidden flex hover:border-[#9dc0ef] hover:shadow-[0_12px_28px_-10px_rgba(12,42,94,0.16)] transition-all ${
+                  className={`bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden flex hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md transition-all duration-200 ${
                     viewMode === 'list' ? 'flex-col sm:flex-row' : 'flex-col'
                   }`}
                 >
                   {/* First Photo */}
                   <div
-                    className={`relative bg-[#e9f1fb] overflow-hidden shrink-0 ${
+                    className={`relative bg-slate-100 overflow-hidden shrink-0 ${
                       viewMode === 'list' ? 'sm:w-72 aspect-[4/3]' : 'aspect-[4/3]'
                     }`}
                   >
@@ -1064,7 +1064,7 @@ export function CarapisDealerStock({
                           className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
                         />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-[#edf4fc] text-[#8ba5c9] gap-1.5">
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400 gap-1.5">
                           <ImageOff className="w-7 h-7" />
                           <span className="text-[11px] font-medium">Photos on request</span>
                         </div>
@@ -1072,7 +1072,7 @@ export function CarapisDealerStock({
                     </button>
 
                     {/* Source + Country Label */}
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#0b2347]/92 text-red-300 text-[11px] font-bold rounded-lg backdrop-blur-xs shadow-xs">
+                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#0F172A]/90 text-white text-[11px] font-semibold rounded-lg backdrop-blur-xs shadow-xs">
                       {car.sourceLabel}
                       {car.country && car.country !== 'Japan' ? ` · ${car.country}` : ''}
                     </div>
@@ -1084,15 +1084,15 @@ export function CarapisDealerStock({
                       onClick={() => toggleSaved(car.id)}
                       className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center border shadow-xs transition-colors cursor-pointer ${
                         isSaved
-                          ? 'bg-rose-500 border-rose-500 text-white'
-                          : 'bg-white/95 border-[#dce6f4] text-[#0b2347] hover:bg-white'
+                          ? 'bg-[#DC2626] border-[#DC2626] text-white'
+                          : 'bg-white/95 border-slate-200 text-[#0F172A] hover:bg-white'
                       }`}
                     >
                       <Heart className={`w-4 h-4 ${isSaved ? 'fill-white' : ''}`} />
                     </button>
 
                     {car.photos.length > 1 && (
-                      <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 bg-[#0b2347]/80 text-white tabular-nums text-[10px] font-semibold rounded-md">
+                      <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 bg-[#0F172A]/80 text-white tabular-nums text-[10px] font-semibold rounded-md">
                         {car.photos.length} photos
                       </div>
                     )}
@@ -1105,24 +1105,24 @@ export function CarapisDealerStock({
                         <button
                           type="button"
                           onClick={() => openDetail(car)}
-                          className="text-left text-[15px] font-semibold text-[#111827] hover:text-[#C8102E] leading-snug cursor-pointer line-clamp-2"
+                          className="text-left text-[15px] font-semibold text-[#0F172A] hover:text-[#DC2626] leading-snug transition-colors cursor-pointer line-clamp-2"
                         >
                           {car.make} {car.model}
                           {car.trim ? ` ${car.trim}` : ''}
                         </button>
                         <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 mt-1">
-                          <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="truncate">{car.location}</span>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-2 text-[11px] text-[#354c6b] font-medium border-t border-[#eef3fa]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-2 text-[11px] text-slate-600 font-medium border-t border-slate-100">
                         <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
                           <span className="tabular-nums">{car.year}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <Gauge className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <Gauge className="w-3.5 h-3.5 text-slate-400" />
                           <span className="tabular-nums">
                             {car.mileageKm !== null
                               ? `${car.mileageKm.toLocaleString()} km`
@@ -1130,11 +1130,11 @@ export function CarapisDealerStock({
                           </span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <Fuel className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <Fuel className="w-3.5 h-3.5 text-slate-400" />
                           <span>{car.fuelType}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <Settings2 className="w-3.5 h-3.5 text-[#5b7db1]" />
+                          <Settings2 className="w-3.5 h-3.5 text-slate-400" />
                           <span>{car.transmission}</span>
                         </span>
                       </div>
@@ -1143,42 +1143,42 @@ export function CarapisDealerStock({
                     {/* One Final Price Block (Gated by Dealer Login) */}
                     <div className="space-y-2.5">
                       {canViewDealerPrices ? (
-                        <div className="bg-[#f2f7fe] border border-[#dce8fa] rounded-xl px-3.5 py-2.5">
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#546e91]">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                               Estimated UK Landed Price
                             </span>
                             <button
                               type="button"
                               onClick={() => openDetail(car)}
                               title="Includes vehicle price, Auzio export fee, UK ocean freight & FX"
-                              className="text-[#C8102E] hover:text-[#A50D26] cursor-pointer"
+                              className="text-slate-400 hover:text-[#DC2626] transition-colors cursor-pointer"
                             >
                               <Info className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <div className="text-[22px] leading-tight font-extrabold tabular-nums text-[#111827] mt-0.5">
+                          <div className="text-[22px] leading-tight font-bold tabular-nums text-[#0F172A] mt-0.5">
                             {pricing.rateAvailable
                               ? formatGbpAmount(pricing.finalGbp)
                               : 'FX Loading...'}
                           </div>
-                          <div className="text-[11px] tabular-nums text-[#6B7280] mt-0.5">
+                          <div className="text-[11px] tabular-nums text-slate-500 mt-0.5">
                             Original dealer price: {formatOriginalVehiclePrice(car)}
                           </div>
-                          <div className="text-[10px] text-[#6B7280] mt-1">
+                          <div className="text-[10px] text-slate-500 mt-1">
                             Price and availability to be confirmed.
                           </div>
                         </div>
                       ) : (
-                        <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl p-3 text-center space-y-2">
-                          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                            <Lock className="w-3.5 h-3.5 text-[#C8102E]" />
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center space-y-2">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+                            <Lock className="w-3.5 h-3.5 text-[#DC2626]" />
                             <span>Dealer Price Hidden</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => onOpenLogin('login')}
-                            className="w-full py-2 px-3 rounded-xl bg-[#0B1B33] hover:bg-[#13284A] text-white text-xs font-semibold transition-colors cursor-pointer"
+                            className="w-full py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
                           >
                             Log in to see price
                           </button>
@@ -1193,14 +1193,14 @@ export function CarapisDealerStock({
                         <button
                           type="button"
                           onClick={() => openDetail(car)}
-                          className="py-2.5 px-3 text-xs font-bold text-[#0c3c78] bg-white border border-[#c7d9f5] hover:bg-[#edf4ff] rounded-xl transition-colors cursor-pointer"
+                          className="py-2.5 px-3 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
                         >
                           View Details
                         </button>
                         <button
                           type="button"
                           onClick={() => openInquiry(car)}
-                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold text-white bg-gradient-to-r from-[#c8102e] to-[#dc2626] hover:from-[#a30d25] hover:to-[#b91c1c] rounded-xl shadow-xs transition-all cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg shadow-xs transition-colors cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>Send Enquiry</span>
@@ -1215,10 +1215,10 @@ export function CarapisDealerStock({
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="bg-white border border-[#dce6f4] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs shadow-2xs">
-              <span className="tabular-nums text-[#4a6280]">
-                Page <strong className="text-[#0c0f16]">{safePage}</strong> of{' '}
-                <strong className="text-[#0c0f16]">{totalPages}</strong> (
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs shadow-xs">
+              <span className="tabular-nums text-slate-600">
+                Page <strong className="text-[#0F172A]">{safePage}</strong> of{' '}
+                <strong className="text-[#0F172A]">{totalPages}</strong> (
                 {sortedListings.length.toLocaleString()} vehicles)
               </span>
               <div className="flex items-center gap-2">
@@ -1226,7 +1226,7 @@ export function CarapisDealerStock({
                   type="button"
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex items-center gap-1 px-3.5 py-1.5 font-bold text-[#0c3c78] bg-[#f1f6fd] border border-[#dce6f4] hover:bg-[#e5effc] disabled:opacity-40 rounded-xl cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   Prev

@@ -30,6 +30,7 @@ interface AdminVehicleModalProps {
   existingVehicles?: Vehicle[];
   existingInternalCost?: VehicleInternalCost | null;
   canManageCost?: boolean;
+  jpyRate?: number;
   actorRole?: UserRole;
   actorName?: string;
   isImportMode?: boolean;
@@ -54,12 +55,14 @@ export function AdminVehicleModal({
   existingVehicles = [],
   existingInternalCost = null,
   canManageCost = false,
+  jpyRate = 152,
   actorRole = 'manager',
   actorName = 'Staff',
   isImportMode = false,
   onClose,
   onSaved,
 }: AdminVehicleModalProps) {
+  const safeJpyRate = jpyRate > 0 ? jpyRate : 152;
   const [stockCode, setStockCode] = useState(
     vehicle?.stockCode || generateNextStockCode(existingVehicles)
   );
@@ -90,23 +93,22 @@ export function AdminVehicleModal({
     vehicle?.originPort || 'Yokohama'
   );
   const [volumeM3, setVolumeM3] = useState(vehicle?.volumeM3 || 14.5);
-  const [fobPriceUsd, setFobPriceUsd] = useState(vehicle?.fobPriceUsd || 12000);
-  const [sellingCurrency, setSellingCurrency] = useState<CurrencyCode>(
-    vehicle?.sellingCurrency || 'GBP'
+  const [fobPriceJpy, setFobPriceJpy] = useState(
+    Math.round((vehicle?.fobPriceUsd || 12000) * safeJpyRate)
   );
   const [status, setStatus] = useState<VehicleStatus>(vehicle?.status || 'available');
   const [showOnWebsite, setShowOnWebsite] = useState(vehicle?.showOnWebsite !== false);
   const [featured, setFeatured] = useState(Boolean(vehicle?.featured));
 
-  // Private cost price (Owner / Admin / Manager / Finance only)
-  const [costPriceUsd, setCostPriceUsd] = useState<number>(
-    existingInternalCost?.costPriceUsd ?? vehicle?.costPriceUsd ?? 0
+  // Private cost price in JPY ¥ (Owner / Admin / Manager / Finance only)
+  const [costPriceJpy, setCostPriceJpy] = useState<number>(
+    Math.round((existingInternalCost?.costPriceUsd ?? vehicle?.costPriceUsd ?? 0) * safeJpyRate)
   );
-  const [auctionFeeUsd, setAuctionFeeUsd] = useState<number>(
-    existingInternalCost?.auctionFeeUsd ?? 0
+  const [auctionFeeJpy, setAuctionFeeJpy] = useState<number>(
+    Math.round((existingInternalCost?.auctionFeeUsd ?? 0) * safeJpyRate)
   );
-  const [inlandTransportUsd, setInlandTransportUsd] = useState<number>(
-    existingInternalCost?.inlandTransportUsd ?? 0
+  const [inlandTransportJpy, setInlandTransportJpy] = useState<number>(
+    Math.round((existingInternalCost?.inlandTransportUsd ?? 0) * safeJpyRate)
   );
   const [supplierName, setSupplierName] = useState<string>(
     existingInternalCost?.supplierName || ''
@@ -224,10 +226,10 @@ export function AdminVehicleModal({
     if (!isValidYear(Number(year))) {
       errs.year = `Enter a valid year between 1980 and ${new Date().getFullYear() + 1}.`;
     }
-    if (!Number.isFinite(Number(fobPriceUsd)) || Number(fobPriceUsd) < 500) {
-      errs.fobPriceUsd = 'Selling price must be at least $500 USD equivalent.';
+    if (!Number.isFinite(Number(fobPriceJpy)) || Number(fobPriceJpy) < 50000) {
+      errs.fobPriceUsd = 'Selling price must be at least ¥50,000 JPY.';
     }
-    if (canManageCost && costPriceUsd < 0) {
+    if (canManageCost && costPriceJpy < 0) {
       errs.costPriceUsd = 'Cost price cannot be negative.';
     }
     if (images.length === 0) {
@@ -280,8 +282,8 @@ export function AdminVehicleModal({
           bodyType,
           originPort,
           volumeM3: Math.max(5, Math.min(40, Number(volumeM3))),
-          fobPriceUsd: Math.round(Number(fobPriceUsd)),
-          sellingCurrency,
+          fobPriceUsd: Math.round(Number(fobPriceJpy) / safeJpyRate),
+          sellingCurrency: 'JPY' as CurrencyCode,
           showOnWebsite,
           auctionSheetUrl,
           status,
@@ -318,10 +320,10 @@ export function AdminVehicleModal({
         await saveVehicleInternalCost(
           savedId,
           {
-            costPriceUsd: Math.round(Number(costPriceUsd) || 0),
-            costCurrency: 'USD',
-            auctionFeeUsd: Math.round(Number(auctionFeeUsd) || 0),
-            inlandTransportUsd: Math.round(Number(inlandTransportUsd) || 0),
+            costPriceUsd: Math.round((Number(costPriceJpy) || 0) / safeJpyRate),
+            costCurrency: 'JPY',
+            auctionFeeUsd: Math.round((Number(auctionFeeJpy) || 0) / safeJpyRate),
+            inlandTransportUsd: Math.round((Number(inlandTransportJpy) || 0) / safeJpyRate),
             repairCostUsd: existingInternalCost?.repairCostUsd || 0,
             supplierName: supplierName.trim(),
           },
@@ -349,10 +351,10 @@ export function AdminVehicleModal({
     }
   };
 
-  const estMarginUsd = canManageCost
+  const estMarginJpy = canManageCost
     ? Math.round(
-        Number(fobPriceUsd || 0) -
-          (Number(costPriceUsd || 0) + Number(auctionFeeUsd || 0) + Number(inlandTransportUsd || 0))
+        Number(fobPriceJpy || 0) -
+          (Number(costPriceJpy || 0) + Number(auctionFeeJpy || 0) + Number(inlandTransportJpy || 0))
       )
     : 0;
 
@@ -489,33 +491,40 @@ export function AdminVehicleModal({
             <div>
               <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
                 {listingType === 'auction_listing'
-                  ? 'Estimated Auction Price (USD) *'
-                  : 'Selling Price (USD Base) *'}
+                  ? 'Estimated Auction Price (JPY ¥) *'
+                  : 'Selling Price (JPY ¥) *'}
               </label>
-              <input
-                type="number"
-                min={500}
-                value={fobPriceUsd}
-                onChange={(e) => setFobPriceUsd(Number(e.target.value))}
-                className="auzio-input tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={fobPriceJpy}
+                  onChange={(e) => setFobPriceJpy(Number(e.target.value))}
+                  placeholder="1850000"
+                  className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                />
+              </div>
+              {fobPriceJpy > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                  ¥{Math.round(fobPriceJpy).toLocaleString()}
+                </p>
+              )}
               <FieldError error={fieldErrors.fobPriceUsd} />
             </div>
             <div>
               <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-                Display Currency
+                Input Currency
               </label>
-              <select
-                value={sellingCurrency}
-                onChange={(e) => setSellingCurrency(e.target.value as CurrencyCode)}
-                className="auzio-input"
-              >
-                <option value="GBP">GBP (£)</option>
-                <option value="USD">USD ($)</option>
-                <option value="JPY">JPY (¥)</option>
-                <option value="PKR">PKR</option>
-                <option value="KES">KES</option>
-              </select>
+              <div className="auzio-input bg-[#F8FAFC] flex items-center justify-between font-semibold text-[#0B1426]">
+                <span>JPY (¥) — Japanese Yen</span>
+                <span className="rounded bg-[#0B1426] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                  Locked
+                </span>
+              </div>
             </div>
           </div>
 
@@ -525,48 +534,66 @@ export function AdminVehicleModal({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-[12px] font-semibold text-[#111827]">
                   <Lock className="h-3.5 w-3.5 text-[#D97706]" />
-                  Internal Cost & Acquisition (Manager / Owner / Finance Only)
+                  Internal Cost &amp; Acquisition (JPY ¥ — Manager / Owner / Finance Only)
                 </div>
-                {costPriceUsd > 0 && (
+                {costPriceJpy > 0 && (
                   <span
                     className={`text-[12px] font-semibold tabular-nums ${
-                      estMarginUsd >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
+                      estMarginJpy >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
                     }`}
                   >
-                    Est. Margin: ${estMarginUsd.toLocaleString()}
+                    Est. Margin: ¥{estMarginJpy.toLocaleString()}
                   </span>
                 )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Cost Price (USD)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={costPriceUsd}
-                    onChange={(e) => setCostPriceUsd(Number(e.target.value))}
-                    className="auzio-input tabular-nums"
-                  />
+                  <label className="block text-[12px] text-[#6B7280] mb-1">Cost Price (JPY ¥)</label>
+                  <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+                    <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                      ¥
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={costPriceJpy}
+                      onChange={(e) => setCostPriceJpy(Number(e.target.value))}
+                      className="w-full h-10 px-2.5 text-[13px] bg-white tabular-nums focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Auction Fee (USD)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={auctionFeeUsd}
-                    onChange={(e) => setAuctionFeeUsd(Number(e.target.value))}
-                    className="auzio-input tabular-nums"
-                  />
+                  <label className="block text-[12px] text-[#6B7280] mb-1">Auction Fee (JPY ¥)</label>
+                  <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+                    <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                      ¥
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={auctionFeeJpy}
+                      onChange={(e) => setAuctionFeeJpy(Number(e.target.value))}
+                      className="w-full h-10 px-2.5 text-[13px] bg-white tabular-nums focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-[12px] text-[#6B7280] mb-1">Inland Transport</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={inlandTransportUsd}
-                    onChange={(e) => setInlandTransportUsd(Number(e.target.value))}
-                    className="auzio-input tabular-nums"
-                  />
+                  <label className="block text-[12px] text-[#6B7280] mb-1">Inland Transport (JPY ¥)</label>
+                  <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+                    <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426]">
+                      ¥
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={inlandTransportJpy}
+                      onChange={(e) => setInlandTransportJpy(Number(e.target.value))}
+                      className="w-full h-10 px-2.5 text-[13px] bg-white tabular-nums focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[12px] text-[#6B7280] mb-1">Supplier / Yard</label>

@@ -779,7 +779,7 @@ export function JpDirectDealersStock({
                     type="button"
                     onClick={handleManualAdminSync}
                     disabled={syncingNow}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#C8102E] hover:bg-[#a60d25] text-white font-semibold text-xs cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3 h-3 ${syncingNow ? 'animate-spin' : ''}`} />
                     {syncingNow ? 'Syncing...' : 'Refresh Cache'}
@@ -1112,7 +1112,7 @@ export function JpDirectDealersStock({
             <input
               type="number"
               min={0}
-              step={10000}
+              step="any"
               value={maxMileage}
               onChange={(e) => {
                 setMaxMileage(e.target.value);
@@ -1124,7 +1124,7 @@ export function JpDirectDealersStock({
             <input
               type="number"
               min={0}
-              step={1000}
+              step="any"
               value={maxPriceLocal}
               onChange={(e) => {
                 setMaxPriceLocal(e.target.value);
@@ -1212,13 +1212,13 @@ export function JpDirectDealersStock({
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="bg-white border border-slate-200 rounded-2xl overflow-hidden animate-pulse"
+              className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden animate-pulse"
             >
-              <div className="aspect-[16/10] bg-slate-200" />
+              <div className="aspect-[16/10] bg-slate-100" />
               <div className="p-4 space-y-2.5">
-                <div className="h-4 bg-slate-200 rounded w-3/4" />
+                <div className="h-4 bg-slate-100 rounded w-3/4" />
                 <div className="h-3 bg-slate-100 rounded w-1/2" />
-                <div className="h-8 bg-slate-200 rounded w-1/3" />
+                <div className="h-8 bg-slate-100 rounded w-1/3" />
               </div>
             </div>
           ))}
@@ -1227,9 +1227,9 @@ export function JpDirectDealersStock({
 
       {/* Empty State */}
       {!loading && !liveSearching && activeListings.length === 0 && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
+        <div className="bg-white border border-slate-200 rounded-xl shadow-xs p-10 text-center space-y-3">
           <Car className="w-10 h-10 text-slate-300 mx-auto" />
-          <div className="text-base font-bold text-slate-900">
+          <div className="text-base font-bold text-[#0F172A]">
             {cachedData && cachedData.totalCached === 0
               ? 'Initial Japan Dealer Sync Running...'
               : 'No matching vehicles in current view'}
@@ -1244,7 +1244,7 @@ export function JpDirectDealersStock({
               <button
                 type="button"
                 onClick={() => void runLiveJapanSearch(1)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#c8102e] hover:bg-[#a30d25] rounded-xl cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg transition-colors cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5" />
                 Search Full Japan Stock
@@ -1253,7 +1253,7 @@ export function JpDirectDealersStock({
             <button
               type="button"
               onClick={resetAllLocalFilters}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
             >
               Clear Filters
             </button>
@@ -1281,7 +1281,7 @@ export function JpDirectDealersStock({
             return (
               <article
                 key={car.refId}
-                className="group bg-white border border-[#E5E7EB] hover:border-[#0B1B33] rounded-xl overflow-hidden shadow-xs transition-all flex flex-col"
+                className="group bg-white border border-slate-200 hover:border-slate-300 rounded-xl overflow-hidden shadow-xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col"
               >
                 {/* Photo */}
                 <button
@@ -1303,27 +1303,24 @@ export function JpDirectDealersStock({
                     </div>
                   )}
 
-                  {/* Top Badges */}
-                  <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-                    <span className="px-2 py-0.5 rounded-md bg-[#0B1B33]/90 text-white text-xs font-semibold tabular-nums">
-                      {car.refId}
-                    </span>
-                    {showThirdPartyBadges && (
-                      <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/90 text-white text-xs font-semibold">
+                  {/* Top Badges (Staff-only dealer network label when enabled) */}
+                  {showThirdPartyBadges && (
+                    <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
+                      <span className="px-2 py-0.5 rounded-md bg-[#0F172A]/90 text-white text-xs font-semibold">
                         {car.source === 'flex_japan' ? 'FLEX Japan' : 'Apple Network'}
                       </span>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   {/* Repair History Badge */}
                   <div className="absolute bottom-2.5 left-2.5">
                     {car.repairHistory === 'No Repair History' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#16A34A] text-white text-xs font-semibold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-xs font-semibold">
                         <ShieldCheck className="w-3 h-3" />
                         No Repair History
                       </span>
                     ) : car.repairHistory === 'Repair History Noted' ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D97706] text-white text-xs font-semibold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600 text-white text-xs font-semibold">
                         <AlertTriangle className="w-3 h-3" />
                         Repair History Noted
                       </span>
@@ -1338,23 +1335,23 @@ export function JpDirectDealersStock({
                       <button
                         type="button"
                         onClick={() => openDetailModal(car)}
-                        className="text-left text-[16px] font-semibold text-[#111827] hover:text-[#C8102E] line-clamp-1 cursor-pointer"
+                        className="text-left text-[16px] font-semibold text-[#0F172A] hover:text-[#DC2626] transition-colors line-clamp-1 cursor-pointer"
                       >
                         {car.year > 0 ? `${car.year} ` : ''}
                         {car.make} {car.model}
                       </button>
                       {car.trim && (
-                        <p className="text-xs text-[#6B7280] line-clamp-1 mt-0.5">
+                        <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
                           {car.trim}
                         </p>
                       )}
                     </div>
 
                     {/* Core Specs Grid */}
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-[#6B7280] pt-1">
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-500 pt-1">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-[#111827] tabular-nums">
+                        <span className="font-semibold text-[#0F172A] tabular-nums">
                           {car.yearLabel}
                         </span>
                       </div>
@@ -1386,26 +1383,26 @@ export function JpDirectDealersStock({
                   </div>
 
                   {/* Landed Pricing + CTA */}
-                  <div className="pt-3 border-t border-[#E5E7EB] space-y-2.5">
+                  <div className="pt-3 border-t border-slate-200 space-y-2.5">
                     {canViewDealerPrices ? (
                       <div>
                         <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#6B7280]">
+                          <span className="text-xs font-semibold text-slate-500">
                             Est. CIF ({displayCurrency})
                           </span>
-                          <span className="text-[18px] font-bold text-[#111827] tabular-nums">
+                          <span className="text-[18px] font-bold text-[#0F172A] tabular-nums">
                             {landed.formattedFinal}
                           </span>
                         </div>
                         {ukEstimate && (
-                          <div className="flex items-center justify-between text-xs text-[#0B1B33] bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg px-2.5 py-1 mt-1.5">
+                          <div className="flex items-center justify-between text-xs text-[#0F172A] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 mt-1.5">
                             <span>UK Landed (est. +10% duty, 20% VAT)</span>
                             <span className="font-bold tabular-nums">
                               {formatUsdInCurrency(ukEstimate.totalLandedUsd, displayCurrency, effectiveUsdRates)}
                             </span>
                           </div>
                         )}
-                        <div className="flex items-center justify-between text-xs text-[#6B7280] mt-1 tabular-nums">
+                        <div className="flex items-center justify-between text-xs text-slate-500 mt-1 tabular-nums">
                           <span>Japan Base: {formatJpyAmount(car.priceJpy)}</span>
                           {car.color && car.color !== 'Not Specified' && (
                             <span className="truncate max-w-[110px]">{car.color}</span>
@@ -1413,15 +1410,15 @@ export function JpDirectDealersStock({
                         </div>
                       </div>
                     ) : (
-                      <div className="bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg p-2.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                          <Lock className="w-3.5 h-3.5 text-[#C8102E]" />
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+                          <Lock className="w-3.5 h-3.5 text-[#DC2626]" />
                           <span>Dealer Pricing</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => onOpenLogin('login')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B1B33] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
                         >
                           <LogIn className="w-3 h-3" />
                           Log in
@@ -1433,14 +1430,14 @@ export function JpDirectDealersStock({
                       <button
                         type="button"
                         onClick={() => openDetailModal(car)}
-                        className="px-3 py-2 text-xs font-semibold text-[#111827] bg-white border border-[#E5E7EB] hover:bg-[#F7F8FA] rounded-lg cursor-pointer transition-colors"
+                        className="px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer transition-colors"
                       >
                         Specs &amp; Photos
                       </button>
                       <button
                         type="button"
                         onClick={() => openInquiryModal(car)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#C8102E] hover:bg-[#a60d25] rounded-lg cursor-pointer transition-colors"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg cursor-pointer transition-colors"
                       >
                         <Send className="w-3.5 h-3.5" />
                         Inquire / Quote

@@ -66,7 +66,8 @@ export function DashboardFinancialSales({
   overviewCompact = false,
   onNavigateSection,
 }: DashboardFinancialSalesProps) {
-  const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  void currency;
+  const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
   const [salesGranularity, setSalesGranularity] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
   const [finFullscreen, setFinFullscreen] = useState(false);
 
@@ -208,7 +209,7 @@ export function DashboardFinancialSales({
           className={
             finFullscreen
               ? 'fixed inset-0 z-50 bg-[#F8FAFC] overflow-y-auto p-6 space-y-6'
-              : 'bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-5'
+              : 'bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-5'
           }
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -574,7 +575,7 @@ export function DashboardFinancialSales({
       {/* SALES PERFORMANCE ANALYTICS (Crisp White Enterprise Card) */}
       {/* ===================================================================== */}
       {showSales && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-6">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
@@ -832,7 +833,7 @@ export function DashboardFinancialSales({
       {/* CRM SALES PIPELINE & FOLLOW-UPS (Crisp White Enterprise Card) */}
       {/* ===================================================================== */}
       {showCrmPipeline && (
-        <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-5">
+        <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">

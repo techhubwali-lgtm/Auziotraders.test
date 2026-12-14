@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ClipboardList,
   FileText,
+  LogOut,
   MessageCircle,
   Pencil,
   PhoneCall,
@@ -17,19 +18,16 @@ import {
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { OFFICIAL_LOGO_URL } from '../../data/landingDefaults';
 import { isSuperAdminRole } from '../../data/permissions';
 import { GLOBAL_PORTS, getPortById } from '../../data/ports';
 import {
-  REP_CURRENCY_SYMBOLS,
-  REP_ORDER_CURRENCIES,
-  convertRepMoney,
   createConnectedExportOrder,
   createSalesRepCustomer,
   createSalesRepDailyLead,
   createSalesRepQuoteRequest,
   formatRepMoney,
-  getOrderNativePricing,
-  normalizeRepCurrency,
+  getOrderJpyPricing,
   permanentlyDeleteInquiry,
   updateSalesRepCustomerNote,
   updateSalesRepLeadNote,
@@ -42,7 +40,6 @@ import type {
   FinanceRecord,
   Inquiry,
   Quotation,
-  RepOrderCurrency,
   SalesTarget,
   SourcingRequest,
   UserProfile,
@@ -50,7 +47,14 @@ import type {
   Vehicle,
 } from '../../types/portal';
 import { formatDate, formatUsdInCurrency, isValidEmail } from '../../utils/formatters';
-import { ConfirmModal, EmptyState, FieldError, SlideDrawer } from '../ui/DesignSystem';
+import {
+  ConfirmModal,
+  EmptyState,
+  FieldError,
+  KpiStatStrip,
+  SlideDrawer,
+  StatusBadge,
+} from '../ui/DesignSystem';
 import {
   SalesRepCustomerDetailPage,
   type CustomerPageTab,
@@ -82,6 +86,9 @@ interface SalesRepDashboardPanelProps {
   salesTargets: SalesTarget[];
   financeRecords: FinanceRecord[];
   onNotify: (msg: string) => void;
+  onExitConsole?: () => void;
+  onSignOut?: () => void;
+  staffInitials?: string;
 }
 
 const CALL_STATUS_META: Record<
@@ -181,6 +188,9 @@ export function SalesRepDashboardPanel({
   sourcingRequests,
   financeRecords,
   onNotify,
+  onExitConsole,
+  onSignOut,
+  staffInitials = 'SR',
 }: SalesRepDashboardPanelProps) {
   const repUid = staffProfile?.uid || '';
   const repName = staffProfile?.displayName || 'Sales Rep';
@@ -304,18 +314,23 @@ export function SalesRepDashboardPanel({
     return myOrders.length + activeQuotes + openSourcing;
   }, [myOrders, myQuotations, mySourcing]);
 
-  const myActiveDealsValueUsd = useMemo(() => {
-    const orderTotal = myOrders.reduce((sum, o) => sum + (Number(o.totalCifUsd) || 0), 0);
+  const jpyRate = fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152;
+
+  const myActiveDealsValueJpy = useMemo(() => {
+    const orderTotal = myOrders.reduce(
+      (sum, o) => sum + getOrderJpyPricing(o, fxRates).cnf,
+      0
+    );
     const quoteTotal = myQuotations
       .filter((q) => q.status === 'draft' || q.status === 'sent')
-      .reduce((sum, q) => sum + (Number(q.totalCifUsd) || 0), 0);
+      .reduce((sum, q) => sum + Math.round((Number(q.totalCifUsd) || 0) * jpyRate), 0);
     const sourcingTotal = mySourcing
       .filter((s) => s.status === 'new' || s.status === 'options_sent')
-      .reduce((sum, s) => sum + (Number(s.maxBudgetUsd) || 0), 0);
-    return orderTotal + quoteTotal + sourcingTotal;
-  }, [myOrders, myQuotations, mySourcing]);
+      .reduce((sum, s) => sum + Math.round((Number(s.maxBudgetUsd) || 0) * jpyRate), 0);
+    return Math.round(orderTotal + quoteTotal + sourcingTotal);
+  }, [myOrders, myQuotations, mySourcing, fxRates, jpyRate]);
 
-  const fmt = (usd: number) => formatUsdInCurrency(usd, currency, fxRates);
+  const fmt = (usd: number) => formatUsdInCurrency(usd, 'JPY', fxRates);
 
   // Filtered lists
   const filteredLeads = useMemo(() => {
@@ -570,7 +585,6 @@ export function SalesRepDashboardPanel({
   const [custCountry, setCustCountry] = useState('United Kingdom');
   const [custCity, setCustCity] = useState('');
   const [custPortId, setCustPortId] = useState('southampton-uk');
-  const [custPrefCurrency, setCustPrefCurrency] = useState<RepOrderCurrency>('GBP');
   const [custConsigneeName, setCustConsigneeName] = useState('');
   const [custConsigneeAddress, setCustConsigneeAddress] = useState('');
   const [custNotifyParty, setCustNotifyParty] = useState('');
@@ -592,7 +606,6 @@ export function SalesRepDashboardPanel({
     setCustCountry('United Kingdom');
     setCustCity('');
     setCustPortId('southampton-uk');
-    setCustPrefCurrency('GBP');
     setCustConsigneeName('');
     setCustConsigneeAddress('');
     setCustNotifyParty('');
@@ -647,7 +660,7 @@ export function SalesRepDashboardPanel({
         country: custCountry || port.country || 'United Kingdom',
         city: custCity,
         defaultPortId: port.id,
-        preferredCurrency: custPrefCurrency,
+        preferredCurrency: 'JPY',
         consigneeName: custConsigneeName,
         consigneeAddress: custConsigneeAddress,
         notifyParty: custNotifyParty,
@@ -715,7 +728,7 @@ export function SalesRepDashboardPanel({
   const [qsModel, setQsModel] = useState('');
   const [qsYear, setQsYear] = useState('2020');
   const [qsPortId, setQsPortId] = useState('southampton-uk');
-  const [qsBudgetUsd, setQsBudgetUsd] = useState('');
+  const [qsBudgetJpy, setQsBudgetJpy] = useState('');
   const [qsNotes, setQsNotes] = useState('');
   const [qsErrors, setQsErrors] = useState<Record<string, string>>({});
   const [savingQuoteOrSale, setSavingQuoteOrSale] = useState(false);
@@ -730,7 +743,7 @@ export function SalesRepDashboardPanel({
     setQsModel('');
     setQsYear('2020');
     setQsPortId(cust.defaultPortId || 'southampton-uk');
-    setQsBudgetUsd('');
+    setQsBudgetJpy('');
     setQsNotes('');
     setQsErrors({});
   };
@@ -742,7 +755,7 @@ export function SalesRepDashboardPanel({
       setQsMake(v.make);
       setQsModel(`${v.model} ${v.trim || ''}`.trim());
       setQsYear(String(v.year));
-      setQsBudgetUsd(String(v.fobPriceUsd || ''));
+      setQsBudgetJpy(v.fobPriceUsd ? String(Math.round(v.fobPriceUsd * jpyRate)) : '');
     }
   };
 
@@ -752,12 +765,14 @@ export function SalesRepDashboardPanel({
     const errs: Record<string, string> = {};
     if (qsMake.trim().length < 2) errs.make = 'Enter the car make (e.g. Toyota).';
     if (qsModel.trim().length < 1) errs.model = 'Enter the car model (e.g. Prado).';
-    if (qsActionMode === 'sale' && !(Number(qsBudgetUsd) > 0)) {
-      errs.budget = 'Enter the agreed sale price in USD.';
+    if (qsActionMode === 'sale' && !(Number(qsBudgetJpy) > 0)) {
+      errs.budget = 'Enter the agreed sale price in JPY (¥).';
     }
     setQsErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
+    const budgetJpyNum = Math.max(0, Number(qsBudgetJpy) || 0);
+    const budgetUsdEquiv = Math.round(budgetJpyNum / jpyRate);
     const port = getPortById(qsPortId);
     setSavingQuoteOrSale(true);
     try {
@@ -772,8 +787,8 @@ export function SalesRepDashboardPanel({
           model: qsModel,
           yearMin: Number(qsYear) || 2020,
           yearMax: Number(qsYear) || 2020,
-          maxBudgetUsd: Number(qsBudgetUsd) || 12000,
-          budgetCurrency: currency,
+          maxBudgetUsd: budgetUsdEquiv || 12000,
+          budgetCurrency: 'JPY',
           destinationCountry: port.country || quoteDrawerCustomer.country || 'United Kingdom',
           destinationPortId: port.id,
           notes: qsNotes,
@@ -803,13 +818,13 @@ export function SalesRepDashboardPanel({
           destinationPortId: port.id,
           destinationPortName: port.name,
           shippingMethod: 'roro',
-          fobUsd: Number(qsBudgetUsd) || 0,
+          fobUsd: budgetUsdEquiv,
           freightUsd: 1450,
           inspectionUsd: 285,
           insuranceUsd: 180,
-          currency,
-          lockedExchangeRate: fxRates[currency] || 1,
-          authorizedMaxBidUsd: Number(qsBudgetUsd) || 0,
+          currency: 'JPY',
+          lockedExchangeRate: jpyRate,
+          authorizedMaxBidUsd: budgetUsdEquiv,
           assignedRepUid: repUid,
           assignedRepName: repName,
           teamLeadUid: staffProfile?.teamLeadUid,
@@ -827,714 +842,831 @@ export function SalesRepDashboardPanel({
     }
   };
 
+  const repNavTabs = [
+    { id: 'leads' as const, label: 'Daily Leads', count: myLeads.length },
+    { id: 'customers' as const, label: 'Customers', count: myCustomers.length },
+    { id: 'orders' as const, label: 'Orders', count: myOrders.length },
+  ];
+
+  const hasStandaloneHeader = Boolean(onExitConsole || onSignOut);
+
   return (
-    <div className="space-y-6">
-      {activeDetailCustomer ? (
-        <SalesRepCustomerDetailPage
-          key={`${activeDetailCustomer.uid}-${customerDetailTab}-${customerDetailAutoAddCar}`}
-          customer={activeDetailCustomer}
-          initialTab={customerDetailTab}
-          openAddCarInitially={customerDetailAutoAddCar}
-          onBack={() => {
-            setCustomerDetailUid(null);
-            setCustomerDetailAutoAddCar(false);
-          }}
-          onRequestQuote={(cust) => openQuoteSaleDrawer(cust)}
-          role={role}
-          repUid={repUid}
-          repName={repName}
-          teamLeadUid={staffProfile?.teamLeadUid}
-          fxRates={fxRates}
-          settings={settings}
-          myOrders={myOrders}
-          allOrders={orders}
-          documents={documents}
-          onNotify={onNotify}
-        />
-      ) : (
-        <>
+    <div className={hasStandaloneHeader ? 'min-h-screen flex flex-col bg-[#F8FAFC]' : 'space-y-6'}>
       {/* =================================================================== */}
-      {/* TOP WELCOME BANNER WITH ONLY 2 LARGE ACTION BUTTONS                 */}
+      {/* SINGLE CLEAN 56px TOP NAVIGATION BAR (Zero Left Sidebar)            */}
       {/* =================================================================== */}
-      <section className="rounded-xl bg-[#0B1B33] text-white p-6 sm:p-7 border border-[#0B1B33]">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-1.5 max-w-2xl">
-            <h1 className="text-[24px] sm:text-[28px] font-bold tracking-tight text-white">
-              Welcome, {repName}
-            </h1>
-            <p className="text-[14px] sm:text-[15px] text-[#CBD5E1] leading-relaxed">
-              Log your daily dealer calls, look after your customers, and ask for car quotes in one simple place.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+      {hasStandaloneHeader && (
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
+          <div className="max-w-[1360px] mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-4">
+            {/* Left: Auzio Traders Brand Mark */}
             <button
               type="button"
-              onClick={openNewLeadDrawer}
-              className="inline-flex items-center gap-2 h-11 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[14px] font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              onClick={onExitConsole}
+              title={`Return to ${settings.companyName || 'Auzio Traders'} website`}
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer hover:opacity-80 transition-opacity text-left bg-transparent border-0 p-0 shrink-0"
             >
-              <Plus className="w-4 h-4 shrink-0" strokeWidth={2.25} />
-              <span>Add Daily Lead</span>
-            </button>
-            <button
-              type="button"
-              onClick={openAddCustomerDrawer}
-              className="inline-flex items-center gap-2 h-11 px-5 rounded-lg bg-white hover:bg-[#F1F5F9] text-[#0B1B33] text-[14px] font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <UserPlus className="w-4 h-4 shrink-0" strokeWidth={2} />
-              <span>Add Customer</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* =================================================================== */}
-      {/* 3 SIMPLE KPI CARDS                                                  */}
-      {/* =================================================================== */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <button
-          type="button"
-          onClick={() => setActiveTab('leads')}
-          className={`bg-white rounded-xl p-5 border text-left transition-colors cursor-pointer ${
-            activeTab === 'leads'
-              ? 'border-[#0B1B33] shadow-xs'
-              : 'border-[#E2E8F0] hover:border-[#94A3B8]'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">My Leads Today</span>
-            <PhoneCall className="w-4 h-4 text-[#C8102E]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {leadsAddedTodayCount}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2 tabular-nums">
-            {activeLeadsCount} total active leads
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('customers')}
-          className={`bg-white rounded-xl p-5 border text-left transition-colors cursor-pointer ${
-            activeTab === 'customers'
-              ? 'border-[#0B1B33] shadow-xs'
-              : 'border-[#E2E8F0] hover:border-[#94A3B8]'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">My Customers</span>
-            <Users className="w-4 h-4 text-[#0B1B33]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {myCustomers.length}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2 tabular-nums">
-            {dealerCustomerCount} dealers · {retailCustomerCount} retail buyers
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('orders')}
-          className={`bg-white rounded-xl p-5 border text-left transition-colors cursor-pointer ${
-            activeTab === 'orders'
-              ? 'border-[#0B1B33] shadow-xs'
-              : 'border-[#E2E8F0] hover:border-[#94A3B8]'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#475569]">My Active Deals</span>
-            <ClipboardList className="w-4 h-4 text-[#15803D]" strokeWidth={1.75} />
-          </div>
-          <div className="text-[30px] font-bold text-[#0F172A] mt-2 leading-none tabular-nums">
-            {myActiveDealsCount}
-          </div>
-          <p className="text-[13px] text-[#64748B] mt-2 tabular-nums">
-            Value: <strong className="text-[#0F172A] font-semibold">{fmt(myActiveDealsValueUsd)}</strong>
-          </p>
-        </button>
-      </section>
-
-      {/* =================================================================== */}
-      {/* 3 LARGE, EASY-TO-READ WORKSPACE TABS                                */}
-      {/* =================================================================== */}
-      <div
-        role="tablist"
-        aria-label="Sales Representative Workspace"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-[#E2E8F0]/70 rounded-xl border border-[#CBD5E1]"
-      >
-        {(
-          [
-            { id: 'leads', label: 'My Daily Leads', count: myLeads.length, icon: PhoneCall },
-            { id: 'customers', label: 'My Customers', count: myCustomers.length, icon: Users },
-            { id: 'orders', label: 'Orders', count: myOrders.length, icon: ClipboardList },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActiveTab(tab.id)}
-              className={`h-12 px-4 rounded-lg inline-flex items-center justify-center gap-2.5 text-[14px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                isActive
-                  ? 'bg-[#0B1B33] text-white shadow-sm'
-                  : 'bg-transparent text-[#334155] hover:bg-white/80 hover:text-[#0F172A]'
-              }`}
-            >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#F87171]' : 'text-[#64748B]'}`}
-                strokeWidth={2}
+              <img
+                src={settings.logoUrl || OFFICIAL_LOGO_URL}
+                alt={settings.companyName || 'Auzio Traders'}
+                className="h-7 w-auto max-w-[110px] object-contain shrink-0"
               />
-              <span className="truncate">{tab.label}</span>
-              <span
-                className={`tabular-nums text-[12px] font-bold px-2 py-0.5 rounded-md ${
-                  isActive ? 'bg-white/15 text-white' : 'bg-white text-[#334155]'
-                }`}
-              >
-                {tab.count}
+              <span className="text-[14.5px] font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0 hidden sm:inline">
+                {settings.companyName || 'Auzio Traders'}
               </span>
             </button>
-          );
-        })}
-      </div>
 
-      {/* =================================================================== */}
-      {/* ORDERS TAB: SINGLE-PAGE ORDER, PAYMENT, SHIPPING & PAPERS TRACKER   */}
-      {/* =================================================================== */}
-      {activeTab === 'orders' && (
-        <SalesRepOrdersTab
-          role={role}
-          isSuperAdmin={isSuperAdmin}
-          repUid={repUid}
-          repName={repName}
-          repEmail={repEmail}
-          teamLeadUid={staffProfile?.teamLeadUid}
-          fxRates={fxRates}
-          settings={settings}
-          myCustomers={myCustomers}
-          myOrders={myOrders}
-          allOrders={orders}
-          documents={documents}
-          initialOpenOrderId={pendingOpenOrderId}
-          onClearInitialOpenOrderId={() => setPendingOpenOrderId(null)}
-          onNotify={onNotify}
-        />
-      )}
-
-      {/* =================================================================== */}
-      {/* TAB 1: MY DAILY LEADS                                               */}
-      {/* =================================================================== */}
-      {activeTab === 'leads' && (
-        <section className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-          {/* Toolbar */}
-          <div className="p-4 sm:p-5 border-b border-[#E2E8F0] space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-[17px] font-bold text-[#0F172A]">My Daily Leads</h2>
-                <p className="text-[13px] text-[#64748B]">
-                  Every dealer or buyer you have called or followed up with.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={openNewLeadDrawer}
-                className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-4 h-4" strokeWidth={2} />
-                <span>Log Call / Lead</span>
-              </button>
-            </div>
-
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={leadSearch}
-                  onChange={(e) => setLeadSearch(e.target.value)}
-                  placeholder="Search dealer name, WhatsApp, country, or car..."
-                  className="w-full h-10 pl-9 pr-3 text-[13px] bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F172A] placeholder:text-[#64748B] focus:bg-white focus:outline-none focus:border-[#0B1B33]"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'ALL', label: 'All' },
-                    { id: 'called_no_answer', label: 'No Answer' },
-                    { id: 'interested', label: 'Interested' },
-                    { id: 'send_stock_list', label: 'Send Stock List' },
-                    { id: 'quote_requested', label: 'Quote Requested' },
-                  ] as const
-                ).map((f) => (
+            {/* Center: Clean Underline Navigation Tabs */}
+            <nav
+              role="tablist"
+              aria-label="Sales Representative Workspace"
+              className="hidden md:flex items-center h-full gap-1"
+            >
+              {repNavTabs.map((tab) => {
+                const isActive = !activeDetailCustomer && activeTab === tab.id;
+                return (
                   <button
-                    key={f.id}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setLeadStatusFilter(f.id)}
-                    className={`h-8 px-3 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      leadStatusFilter === f.id
-                        ? 'bg-[#0B1B33] text-white'
-                        : 'bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A]'
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      setCustomerDetailUid(null);
+                      setCustomerDetailAutoAddCar(false);
+                      setActiveTab(tab.id);
+                    }}
+                    className={`relative h-full px-3.5 inline-flex items-center gap-2 text-[13.5px] transition-colors cursor-pointer whitespace-nowrap border-b-2 ${
+                      isActive
+                        ? 'border-slate-900 text-slate-900 font-semibold'
+                        : 'border-transparent text-slate-500 hover:text-slate-900 font-medium'
                     }`}
                   >
-                    {f.label}
+                    <span>{tab.label}</span>
+                    <span
+                      className={`tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-full leading-none ${
+                        isActive
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
                   </button>
-                ))}
+                );
+              })}
+            </nav>
+
+            {/* Right: User Profile + Clean Log out Button */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="hidden sm:flex items-center gap-2 pr-1">
+                <span className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                  {staffInitials}
+                </span>
+                <span className="text-[13px] font-medium text-slate-700 truncate max-w-[140px]">
+                  {repName}
+                </span>
               </div>
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 hover:text-rose-600 hover:border-rose-200 text-[12.5px] font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>Log out</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Leads Table / Cards */}
-          {filteredLeads.length === 0 ? (
-            <div className="p-8">
-              <EmptyState
-                icon={<PhoneCall className="w-6 h-6" />}
-                title={myLeads.length === 0 ? 'No daily leads logged yet' : 'No leads match your filter'}
-                description={
-                  myLeads.length === 0
-                    ? 'Click "Log Call / Lead" after calling a dealer so you never lose a WhatsApp number or follow-up date.'
-                    : 'Try clearing your search box or selecting All call statuses.'
-                }
-                actionLabel="Log Call / Lead"
-                onAction={openNewLeadDrawer}
-              />
-            </div>
-          ) : (
-            <div className="divide-y divide-[#E2E8F0]">
-              {filteredLeads.map((lead) => {
-                const callStatus = getCallStatusFromInquiry(lead);
-                const statusMeta = CALL_STATUS_META[callStatus];
-                const isConverted = callStatus === 'converted_customer' || Boolean(lead.convertedCustomerId);
-                const waUrl = buildWhatsAppHref(
-                  lead.buyerPhone,
-                  `Hello ${lead.buyerName}, this is ${repName} from Auzio Traders Japan regarding ${lead.vehicleTitle || 'Japanese export cars'}.`
-                );
-
-                return (
-                  <div
-                    key={lead.id}
-                    className="p-4 sm:p-5 hover:bg-[#F8FAFC] transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <h3 className="text-[15px] font-bold text-[#0F172A]">{lead.buyerName}</h3>
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-[12.5px] font-semibold ${statusMeta.textClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
-                          {statusMeta.label}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[#475569]">
-                        <span className="font-medium text-[#0F172A] tabular-nums">
-                          {lead.buyerPhone || 'No WhatsApp added'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {lead.buyerCountry || 'United Kingdom'}
-                          {lead.destinationPortName ? ` (${lead.destinationPortName})` : ''}
-                        </span>
-                        {lead.nextFollowUpDate && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="inline-flex items-center gap-1 text-[#0F172A] font-medium tabular-nums">
-                              <Calendar className="w-3.5 h-3.5 text-[#C8102E]" />
-                              Follow-up: {lead.nextFollowUpDate}
-                            </span>
-                          </>
-                        )}
-                      </div>
-
-                      <div className="text-[13.5px] text-[#0F172A]">
-                        <span className="text-[#64748B]">Car wanted:</span>{' '}
-                        <span className="font-semibold">{lead.vehicleTitle || 'General Stock'}</span>
-                      </div>
-
-                      {(lead.adminNotes || lead.message) && (
-                        <p className="text-[12.5px] text-[#64748B] line-clamp-2">
-                          Note: {lead.adminNotes || lead.message}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* 1-Click Row Actions */}
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {waUrl ? (
-                        <a
-                          href={waUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-[12.5px] font-semibold transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" strokeWidth={2} />
-                          <span>WhatsApp</span>
-                        </a>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#F1F5F9] text-[#94A3B8] text-[12.5px] font-medium whitespace-nowrap">
-                          No Phone
-                        </span>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => openLeadNoteDrawer(lead)}
-                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] hover:border-[#0B1B33] text-[#0F172A] text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <StickyNote className="w-3.5 h-3.5 text-[#475569]" strokeWidth={2} />
-                        <span>Update Note</span>
-                      </button>
-
-                      {isConverted ? (
-                        <span className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] text-[12.5px] font-semibold whitespace-nowrap shrink-0">
-                          <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
-                          <span>Customer Added</span>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openMoveToCustomerDrawer(lead)}
-                          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#0B1B33] hover:bg-[#13284A] text-white text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <ArrowRightLeft className="w-3.5 h-3.5 text-[#F87171]" strokeWidth={2} />
-                          <span>Move to Customer</span>
-                        </button>
-                      )}
-
-                      {isSuperAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteLeadTarget(lead)}
-                          title="Delete lead (Super Admin only)"
-                          aria-label={`Delete lead ${lead.buyerName}`}
-                          className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#DC2626] transition-colors cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+          {/* Mobile underline tabs */}
+          <div className="md:hidden border-t border-slate-100 px-4 flex items-center gap-1 overflow-x-auto">
+            {repNavTabs.map((tab) => {
+              const isActive = !activeDetailCustomer && activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setCustomerDetailUid(null);
+                    setCustomerDetailAutoAddCar(false);
+                    setActiveTab(tab.id);
+                  }}
+                  className={`h-10 px-3 inline-flex items-center gap-1.5 text-[13px] border-b-2 whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'border-slate-900 text-slate-900 font-semibold'
+                      : 'border-transparent text-slate-500 font-medium'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="tabular-nums text-[11px] text-slate-400">({tab.count})</span>
+                </button>
+              );
+            })}
+          </div>
+        </header>
       )}
 
-      {/* =================================================================== */}
-      {/* TAB 2: MY CUSTOMERS (+ ACTIVE QUOTES & DEALS)                       */}
-      {/* =================================================================== */}
-      {activeTab === 'customers' && (
-        <div className="space-y-6">
-          <section className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-[17px] font-bold text-[#0F172A]">My Customers</h2>
-                <p className="text-[13px] text-[#64748B]">
-                  All buyers and dealers you manage. Click WhatsApp, update your notes, or request a quote.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)}
-                    placeholder="Search customers..."
-                    className="w-full h-10 pl-9 pr-3 text-[13px] bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F172A] placeholder:text-[#64748B] focus:bg-white focus:outline-none focus:border-[#0B1B33]"
-                  />
+      {/* Main Content Container */}
+      <div className={hasStandaloneHeader ? 'flex-1 w-full' : ''}>
+        {activeDetailCustomer ? (
+          <div className={hasStandaloneHeader ? 'max-w-[1360px] mx-auto px-4 sm:px-6 py-6' : ''}>
+            <SalesRepCustomerDetailPage
+              key={`${activeDetailCustomer.uid}-${customerDetailTab}-${customerDetailAutoAddCar}`}
+              customer={activeDetailCustomer}
+              initialTab={customerDetailTab}
+              openAddCarInitially={customerDetailAutoAddCar}
+              onBack={() => {
+                setCustomerDetailUid(null);
+                setCustomerDetailAutoAddCar(false);
+              }}
+              onRequestQuote={(cust) => openQuoteSaleDrawer(cust)}
+              role={role}
+              repUid={repUid}
+              repName={repName}
+              teamLeadUid={staffProfile?.teamLeadUid}
+              fxRates={fxRates}
+              settings={settings}
+              myOrders={myOrders}
+              allOrders={orders}
+              documents={documents}
+              onNotify={onNotify}
+            />
+          </div>
+        ) : (
+          <>
+            {/* =============================================================== */}
+            {/* SLEEK LIGHT ARCHITECTURAL PAGE HEADER                           */}
+            {/* =============================================================== */}
+            <section
+              className={
+                hasStandaloneHeader
+                  ? 'bg-white border-b border-slate-200'
+                  : 'bg-white border border-slate-200 rounded-xl shadow-xs'
+              }
+            >
+              <div
+                className={
+                  hasStandaloneHeader
+                    ? 'max-w-[1360px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4'
+                    : 'px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4'
+                }
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
+                      Welcome, {repName}
+                    </h1>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200/80">
+                      Sales Executive
+                    </span>
+                  </div>
+                  <p className="text-[13.5px] text-slate-500">
+                    Track daily dealer calls, manage customer accounts, and follow orders in JPY (¥).
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={openAddCustomerDrawer}
-                  className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-[#0B1B33] hover:bg-[#13284A] text-white text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <UserPlus className="w-4 h-4" strokeWidth={2} />
-                  <span>Add Customer</span>
-                </button>
-              </div>
-            </div>
 
-            {filteredCustomers.length === 0 ? (
-              <div className="p-8">
-                <EmptyState
-                  icon={<Users className="w-6 h-6" />}
-                  title={myCustomers.length === 0 ? 'No customers yet' : 'No customers match your search'}
-                  description={
-                    myCustomers.length === 0
-                      ? 'Add a buyer directly or move a warm lead from My Daily Leads into My Customers.'
-                      : 'Try searching by name, company, WhatsApp number, or country.'
-                  }
-                  actionLabel="Add Customer"
-                  onAction={openAddCustomerDrawer}
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-[#E2E8F0]">
-                {filteredCustomers.map((cust) => {
-                  const port = getPortById(cust.defaultPortId || 'southampton-uk');
-                  const custCars = myOrders.filter((o) => {
-                    if (o.customerId && o.customerId === cust.uid) return true;
-                    const cn = (cust.displayName || '').trim().toLowerCase();
-                    return !o.customerId && cn && (o.customerName || '').trim().toLowerCase() === cn;
-                  });
-                  const prefCurr = normalizeRepCurrency(cust.preferredCurrency || 'GBP');
-                  const custBalanceTotal = Math.round(
-                    custCars.reduce((sum, ord) => {
-                      const p = getOrderNativePricing(ord, fxRates);
-                      return sum + convertRepMoney(p.balance, p.currency, prefCurr, fxRates);
-                    }, 0)
-                  );
-                  const waUrl = buildWhatsAppHref(
-                    cust.phone,
-                    `Hello ${cust.displayName}, this is ${repName} from Auzio Traders Japan checking in on your next car shipment.`
-                  );
-                  const cleanEmail =
-                    cust.email && !cust.email.endsWith('@client.auziotraders.local')
-                      ? cust.email
-                      : '';
-                  const notePreview = cust.repNotes || cust.kycNote || '';
-
-                  return (
-                    <div
-                      key={cust.uid}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openCustomerDetailsModal(cust, 'cars')}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openCustomerDetailsModal(cust, 'cars');
-                        }
-                      }}
-                      className="p-4 sm:p-5 hover:bg-[#F8FAFC] transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer group"
-                    >
-                      <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                          <span className="text-[15px] font-bold text-[#0F172A] group-hover:text-[#C8102E] transition-colors inline-flex items-center gap-1">
-                            <span>{cust.displayName}</span>
-                            <ChevronRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#C8102E] group-hover:translate-x-0.5 transition-all" />
-                          </span>
-                          {cust.companyName && cust.companyName !== cust.displayName && (
-                            <>
-                              <span className="text-[#CBD5E1]" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="text-[13.5px] font-medium text-[#475569]">
-                                {cust.companyName}
-                              </span>
-                            </>
-                          )}
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                              cust.role === 'dealer'
-                                ? 'bg-[#0B1426]/10 text-[#0B1426]'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {cust.role === 'dealer' ? 'Dealer' : 'Retail Buyer'}
-                          </span>
-                          {cust.preferredCurrency && (
-                            <span className="px-2 py-0.5 rounded bg-slate-100 text-[11px] font-semibold text-[#475569]">
-                              {cust.preferredCurrency}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[#475569]">
-                          <span className="font-medium text-[#0F172A] tabular-nums">
-                            {cust.phone || 'No WhatsApp'}
-                          </span>
-                          {cleanEmail && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{cleanEmail}</span>
-                            </>
-                          )}
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {[cust.city, cust.country || port.country].filter(Boolean).join(', ')} ({port.name})
-                          </span>
-                          {custCars.length > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-[#0B1426] tabular-nums">
-                                {custCars.length} {custCars.length === 1 ? 'car' : 'cars'} bought
-                              </span>
-                              {custBalanceTotal > 0 ? (
-                                <span className="font-semibold text-[#C8102E] tabular-nums">
-                                  ({formatRepMoney(custBalanceTotal, prefCurr)} due)
-                                </span>
-                              ) : (
-                                <span className="font-semibold text-[#15803D]">(Paid)</span>
-                              )}
-                            </>
-                          )}
-                        </div>
-
-                        {(cust.preferredCars || cust.paymentTerms || cust.dhlAddress) && (
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[#64748B]">
-                            {cust.preferredCars && (
-                              <span>
-                                <strong className="text-[#475569]">Usually buys:</strong>{' '}
-                                {cust.preferredCars}
-                              </span>
-                            )}
-                            {cust.paymentTerms && (
-                              <span>
-                                <strong className="text-[#475569]">Terms:</strong>{' '}
-                                {cust.paymentTerms}
-                              </span>
-                            )}
-                            {cust.dhlAddress && (
-                              <span className="text-[#15803D] font-medium">DHL address saved</span>
-                            )}
-                          </div>
-                        )}
-
-                        {notePreview && (
-                          <p className="text-[12.5px] text-[#64748B] line-clamp-2">
-                            Note: {notePreview}
-                          </p>
-                        )}
-                      </div>
-
-                      <div
-                        className="flex flex-wrap items-center gap-2 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {waUrl && (
-                          <a
-                            href={waUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-[12.5px] font-semibold transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" strokeWidth={2} />
-                            <span>WhatsApp</span>
-                          </a>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => openCustomerDetailsModal(cust, 'details')}
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] hover:border-[#0B1B33] text-[#0F172A] text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-[#475569]" strokeWidth={2} />
-                          <span>Edit Details</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openCustomerDetailsModal(cust, 'cars', custCars.length === 0)
-                          }
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#0B1B33] hover:bg-[#13284A] text-white text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <Car className="w-3.5 h-3.5" strokeWidth={2} />
-                          <span>
-                            {custCars.length > 0 ? `Cars Bought (${custCars.length})` : '+ Add Car'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openQuoteSaleDrawer(cust)}
-                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[12.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <FileText className="w-3.5 h-3.5" strokeWidth={2} />
-                          <span>Quote</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Compact Active Quotes & Sales Summary for this Rep */}
-          {(mySourcing.length > 0 || myOrders.length > 0) && (
-            <section className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#E2E8F0]">
-                <h3 className="text-[16px] font-bold text-[#0F172A]">My Quote Requests &amp; Active Deals</h3>
-                <p className="text-[12.5px] text-[#64748B]">
-                  Recent price requests and confirmed car deals you have submitted.
-                </p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[13px]">
-                  <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[12px] font-semibold text-[#475569]">
-                      <th className="px-4 py-3">Ref</th>
-                      <th className="px-4 py-3">Customer</th>
-                      <th className="px-4 py-3">Car</th>
-                      <th className="px-4 py-3">Type &amp; Supplier</th>
-                      <th className="px-4 py-3 text-right">Budget / Value</th>
-                      <th className="px-4 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {myOrders.slice(0, 10).map((ord) => (
-                      <tr key={ord.id} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3 font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
-                          {ord.orderNumber}
-                        </td>
-                        <td className="px-4 py-3 text-[#0F172A] font-medium">{ord.customerName}</td>
-                        <td className="px-4 py-3 text-[#334155]">{ord.vehicleTitle}</td>
-                        <td className="px-4 py-3 text-[#64748B]">Confirmed Sale</td>
-                        <td className="px-4 py-3 text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
-                          {fmt(ord.totalCifUsd || 0)}
-                        </td>
-                        <td className="px-4 py-3 text-[#15803D] font-semibold whitespace-nowrap">
-                          {ord.milestone.replace(/_/g, ' ')}
-                        </td>
-                      </tr>
-                    ))}
-                    {mySourcing.slice(0, 15).map((req) => (
-                      <tr key={req.id} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3 font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
-                          {req.requestCode}
-                        </td>
-                        <td className="px-4 py-3 text-[#0F172A] font-medium">{req.customerName}</td>
-                        <td className="px-4 py-3 text-[#334155]">
-                          {req.yearMin} {req.make} {req.model}
-                        </td>
-                        <td className="px-4 py-3 text-[#475569] whitespace-nowrap">
-                          {req.carSourceType === 'custom_car' ? 'Custom Car' : 'Auction Car'} ·{' '}
-                          {req.vendorSource || 'AA Japan'}
-                        </td>
-                        <td className="px-4 py-3 text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
-                          {fmt(req.maxBudgetUsd || 0)}
-                        </td>
-                        <td className="px-4 py-3 text-[#1D4ED8] font-semibold whitespace-nowrap">
-                          {req.status === 'new'
-                            ? 'Waiting for Price'
-                            : req.status === 'options_sent'
-                              ? 'Options Sent'
-                              : req.status === 'quoted'
-                                ? 'Quoted'
-                                : req.status === 'approved'
-                                  ? 'Approved'
-                                  : 'Closed'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={openAddCustomerDrawer}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:text-slate-900 text-[13px] font-medium shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-4 h-4 text-slate-500 shrink-0" strokeWidth={1.75} />
+                    <span>Add Customer</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openNewLeadDrawer}
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" strokeWidth={2} />
+                    <span>Add Daily Lead</span>
+                  </button>
+                </div>
               </div>
             </section>
-          )}
-        </div>
-      )}
-        </>
-      )}
+
+            <div
+              className={
+                hasStandaloneHeader
+                  ? 'max-w-[1360px] mx-auto px-4 sm:px-6 py-6 space-y-6'
+                  : 'space-y-6 mt-6'
+              }
+            >
+              {/* Inline underline tabs only when embedded inside another console without standalone header */}
+              {!hasStandaloneHeader && (
+                <div
+                  role="tablist"
+                  aria-label="Sales Representative Workspace"
+                  className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto"
+                >
+                  {repNavTabs.map((tab) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`h-10 px-3.5 inline-flex items-center gap-2 text-[13.5px] border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                          isActive
+                            ? 'border-slate-900 text-slate-900 font-semibold'
+                            : 'border-transparent text-slate-500 hover:text-slate-900 font-medium'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* ============================================================= */}
+              {/* COMPACT UNIFIED 4-COLUMN KPI STAT STRIP                       */}
+              {/* ============================================================= */}
+              <KpiStatStrip
+                items={[
+                  {
+                    label: 'Leads Today',
+                    value: leadsAddedTodayCount,
+                    subtext: `${activeLeadsCount} total active leads`,
+                    onClick: () => setActiveTab('leads'),
+                  },
+                  {
+                    label: 'My Customers',
+                    value: myCustomers.length,
+                    subtext: `${dealerCustomerCount} dealers · ${retailCustomerCount} retail buyers`,
+                    onClick: () => setActiveTab('customers'),
+                  },
+                  {
+                    label: 'Active Deals',
+                    value: myActiveDealsCount,
+                    subtext: `${myOrders.length} total orders`,
+                    onClick: () => setActiveTab('orders'),
+                  },
+                  {
+                    label: 'Open Pipeline (JPY)',
+                    value: formatRepMoney(myActiveDealsValueJpy, 'JPY'),
+                    subtext: 'Active customer order value',
+                    tone: 'default',
+                    onClick: () => setActiveTab('orders'),
+                  },
+                ]}
+              />
+
+              {/* ============================================================= */}
+              {/* ORDERS TAB                                                    */}
+              {/* ============================================================= */}
+              {activeTab === 'orders' && (
+                <SalesRepOrdersTab
+                  role={role}
+                  isSuperAdmin={isSuperAdmin}
+                  repUid={repUid}
+                  repName={repName}
+                  repEmail={repEmail}
+                  teamLeadUid={staffProfile?.teamLeadUid}
+                  fxRates={fxRates}
+                  settings={settings}
+                  myCustomers={myCustomers}
+                  myOrders={myOrders}
+                  allOrders={orders}
+                  documents={documents}
+                  initialOpenOrderId={pendingOpenOrderId}
+                  onClearInitialOpenOrderId={() => setPendingOpenOrderId(null)}
+                  onNotify={onNotify}
+                />
+              )}
+
+              {/* ============================================================= */}
+              {/* TAB 1: DAILY LEADS                                            */}
+              {/* ============================================================= */}
+              {activeTab === 'leads' && (
+                <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-[15.5px] font-semibold tracking-tight text-slate-900">
+                          Daily Leads
+                        </h2>
+                        <p className="text-[13px] text-slate-500">
+                          Every dealer or buyer you have called or followed up with.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openNewLeadDrawer}
+                        className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:text-slate-900 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Plus className="w-4 h-4 text-slate-500" strokeWidth={1.75} />
+                        <span>Log Call</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="relative flex-1 max-w-md">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={leadSearch}
+                          onChange={(e) => setLeadSearch(e.target.value)}
+                          placeholder="Search dealer name, WhatsApp, country, or car..."
+                          className="w-full h-9 pl-9 pr-3 text-[13px] bg-slate-50/80 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-slate-400"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                        {(
+                          [
+                            { id: 'ALL', label: 'All' },
+                            { id: 'called_no_answer', label: 'No Answer' },
+                            { id: 'interested', label: 'Interested' },
+                            { id: 'send_stock_list', label: 'Send Stock' },
+                            { id: 'quote_requested', label: 'Quote Req.' },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setLeadStatusFilter(f.id)}
+                            className={`h-7 px-2.5 rounded-md text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                              leadStatusFilter === f.id
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {filteredLeads.length === 0 ? (
+                    <div className="p-8">
+                      <EmptyState
+                        icon={<PhoneCall className="w-5 h-5" />}
+                        title={
+                          myLeads.length === 0
+                            ? 'No daily leads logged yet'
+                            : 'No leads match your filter'
+                        }
+                        description={
+                          myLeads.length === 0
+                            ? 'Log your dealer calls to track WhatsApp numbers, desired models, and follow-up dates.'
+                            : 'Try clearing your search box or selecting All call statuses.'
+                        }
+                        actionLabel="Add Daily Lead"
+                        onAction={openNewLeadDrawer}
+                      />
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {filteredLeads.map((lead) => {
+                        const callStatus = getCallStatusFromInquiry(lead);
+                        const statusMeta = CALL_STATUS_META[callStatus];
+                        const statusTone =
+                          callStatus === 'converted_customer'
+                            ? 'green'
+                            : callStatus === 'quote_requested'
+                              ? 'red'
+                              : callStatus === 'send_stock_list'
+                                ? 'amber'
+                                : callStatus === 'interested'
+                                  ? 'blue'
+                                  : 'neutral';
+                        const isConverted =
+                          callStatus === 'converted_customer' ||
+                          Boolean(lead.convertedCustomerId);
+                        const waUrl = buildWhatsAppHref(
+                          lead.buyerPhone,
+                          `Hello ${lead.buyerName}, this is ${repName} from Auzio Traders Japan regarding ${lead.vehicleTitle || 'Japanese export cars'}.`
+                        );
+
+                        return (
+                          <div
+                            key={lead.id}
+                            className="px-5 py-3.5 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3.5"
+                          >
+                            <div className="space-y-1 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <h3 className="text-[14.5px] font-semibold text-slate-900">
+                                  {lead.buyerName}
+                                </h3>
+                                <StatusBadge tone={statusTone} label={statusMeta.label} />
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
+                                <span className="font-mono text-[12px] text-slate-700">
+                                  {lead.buyerPhone || 'No WhatsApp'}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {lead.buyerCountry || 'United Kingdom'}
+                                  {lead.destinationPortName ? ` (${lead.destinationPortName})` : ''}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-slate-700 font-medium">
+                                  {lead.vehicleTitle || 'General Stock'}
+                                </span>
+                                {lead.nextFollowUpDate && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="inline-flex items-center gap-1 text-slate-700 tabular-nums">
+                                      <Calendar className="w-3 h-3 text-slate-400" />
+                                      Follow-up {lead.nextFollowUpDate}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+
+                              {(lead.adminNotes || lead.message) && (
+                                <p className="text-[12.5px] text-slate-500 line-clamp-1">
+                                  {lead.adminNotes || lead.message}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Clean Subtle Row Actions */}
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {waUrl ? (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  <span>WhatsApp</span>
+                                </a>
+                              ) : (
+                                <span className="inline-flex items-center h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-400 text-[12px] whitespace-nowrap">
+                                  No Phone
+                                </span>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => openLeadNoteDrawer(lead)}
+                                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <StickyNote className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} />
+                                <span>Note</span>
+                              </button>
+
+                              {isConverted ? (
+                                <StatusBadge tone="green" label="Customer" />
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openMoveToCustomerDrawer(lead)}
+                                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <ArrowRightLeft className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
+                                  <span>Move to Customer</span>
+                                </button>
+                              )}
+
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteLeadTarget(lead)}
+                                  title="Delete lead (Super Admin only)"
+                                  aria-label={`Delete lead ${lead.buyerName}`}
+                                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* ============================================================= */}
+              {/* TAB 2: CUSTOMERS (+ QUOTES & DEALS)                           */}
+              {/* ============================================================= */}
+              {activeTab === 'customers' && (
+                <div className="space-y-6">
+                  <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-[15.5px] font-semibold tracking-tight text-slate-900">
+                          Customers
+                        </h2>
+                        <p className="text-[13px] text-slate-500">
+                          Click any customer to open their full workspace for vehicles, payments, and shipping.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative w-full sm:w-64">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={customerSearch}
+                            onChange={(e) => setCustomerSearch(e.target.value)}
+                            placeholder="Search customers..."
+                            className="w-full h-9 pl-9 pr-3 text-[13px] bg-slate-50/80 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-slate-400"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={openAddCustomerDrawer}
+                          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <UserPlus className="w-4 h-4 text-slate-500" strokeWidth={1.75} />
+                          <span>Add Customer</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredCustomers.length === 0 ? (
+                      <div className="p-8">
+                        <EmptyState
+                          icon={<Users className="w-5 h-5" />}
+                          title={
+                            myCustomers.length === 0
+                              ? 'No customers yet'
+                              : 'No customers match your search'
+                          }
+                          description={
+                            myCustomers.length === 0
+                              ? 'Add a buyer directly or convert a warm lead from Daily Leads.'
+                              : 'Try searching by name, company, WhatsApp number, or country.'
+                          }
+                          actionLabel="Add Customer"
+                          onAction={openAddCustomerDrawer}
+                        />
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {filteredCustomers.map((cust) => {
+                          const port = getPortById(cust.defaultPortId || 'southampton-uk');
+                          const custCars = myOrders.filter((o) => {
+                            if (o.customerId && o.customerId === cust.uid) return true;
+                            const cn = (cust.displayName || '').trim().toLowerCase();
+                            return (
+                              !o.customerId &&
+                              cn &&
+                              (o.customerName || '').trim().toLowerCase() === cn
+                            );
+                          });
+                          const custBalanceTotal = Math.round(
+                            custCars.reduce(
+                              (sum, ord) => sum + getOrderJpyPricing(ord, fxRates).balance,
+                              0
+                            )
+                          );
+                          const waUrl = buildWhatsAppHref(
+                            cust.phone,
+                            `Hello ${cust.displayName}, this is ${repName} from Auzio Traders Japan checking in on your next car shipment.`
+                          );
+                          const cleanEmail =
+                            cust.email && !cust.email.endsWith('@client.auziotraders.local')
+                              ? cust.email
+                              : '';
+                          const notePreview = cust.repNotes || cust.kycNote || '';
+
+                          return (
+                            <div
+                              key={cust.uid}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => openCustomerDetailsModal(cust, 'cars')}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  openCustomerDetailsModal(cust, 'cars');
+                                }
+                              }}
+                              className="px-5 py-3.5 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 cursor-pointer group"
+                            >
+                              <div className="space-y-1 min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  <span className="text-[14.5px] font-semibold text-slate-900 group-hover:text-[#DC2626] transition-colors inline-flex items-center gap-1">
+                                    <span>{cust.displayName}</span>
+                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#DC2626] group-hover:translate-x-0.5 transition-all" />
+                                  </span>
+                                  {cust.companyName && cust.companyName !== cust.displayName && (
+                                    <>
+                                      <span className="text-slate-300" aria-hidden="true">
+                                        ·
+                                      </span>
+                                      <span className="text-[13px] text-slate-500">
+                                        {cust.companyName}
+                                      </span>
+                                    </>
+                                  )}
+                                  <span className="text-[11.5px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                                    {cust.role === 'dealer' ? 'Dealer' : 'Retail'}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500">
+                                  <span className="font-mono text-[12px] text-slate-700">
+                                    {cust.phone || 'No WhatsApp'}
+                                  </span>
+                                  {cleanEmail && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{cleanEmail}</span>
+                                    </>
+                                  )}
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {[cust.city, cust.country || port.country]
+                                      .filter(Boolean)
+                                      .join(', ')}{' '}
+                                    ({port.name})
+                                  </span>
+                                  {custCars.length > 0 && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-medium text-slate-800 tabular-nums">
+                                        {custCars.length} {custCars.length === 1 ? 'car' : 'cars'}
+                                      </span>
+                                      {custBalanceTotal > 0 ? (
+                                        <span className="font-semibold text-rose-600 tabular-nums">
+                                          {formatRepMoney(custBalanceTotal, 'JPY')} due
+                                        </span>
+                                      ) : (
+                                        <span className="font-medium text-emerald-700">Paid</span>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+
+                                {notePreview && (
+                                  <p className="text-[12px] text-slate-400 line-clamp-1">
+                                    {notePreview}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div
+                                className="flex flex-wrap items-center gap-2 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                    <span>WhatsApp</span>
+                                  </a>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => openCustomerDetailsModal(cust, 'details')}
+                                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.75} />
+                                  <span>Edit</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openCustomerDetailsModal(cust, 'cars', custCars.length === 0)
+                                  }
+                                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <Car className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
+                                  <span>
+                                    {custCars.length > 0 ? `Cars (${custCars.length})` : '+ Add Car'}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openQuoteSaleDrawer(cust)}
+                                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <FileText className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
+                                  <span>Quote</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Active Quotes & Deals Table */}
+                  {(mySourcing.length > 0 || myOrders.length > 0) && (
+                    <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200">
+                        <h3 className="text-[15px] font-semibold tracking-tight text-slate-900">
+                          Quote Requests &amp; Active Deals
+                        </h3>
+                        <p className="text-[12.5px] text-slate-500">
+                          Recent price requests and confirmed car deals in JPY (¥).
+                        </p>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="auzio-table">
+                          <thead>
+                            <tr>
+                              <th>Ref</th>
+                              <th>Customer</th>
+                              <th>Vehicle</th>
+                              <th>Type &amp; Supplier</th>
+                              <th className="text-right">Value (JPY)</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {myOrders.slice(0, 10).map((ord) => {
+                              const jpy = getOrderJpyPricing(ord, fxRates);
+                              return (
+                                <tr key={ord.id}>
+                                  <td className="font-mono text-xs text-slate-600 whitespace-nowrap">
+                                    {ord.orderNumber}
+                                  </td>
+                                  <td className="font-medium text-slate-900">{ord.customerName}</td>
+                                  <td className="text-slate-700">{ord.vehicleTitle}</td>
+                                  <td className="text-slate-500 text-[12.5px]">Confirmed Order</td>
+                                  <td className="text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                                    {formatRepMoney(jpy.cnf, 'JPY')}
+                                  </td>
+                                  <td className="whitespace-nowrap">
+                                    <StatusBadge
+                                      tone={
+                                        ord.milestone === 'completed'
+                                          ? 'green'
+                                          : ord.milestone === 'payment_pending'
+                                            ? 'amber'
+                                            : 'blue'
+                                      }
+                                      label={ord.milestone.replace(/_/g, ' ')}
+                                    />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            {mySourcing.slice(0, 15).map((req) => (
+                              <tr key={req.id}>
+                                <td className="font-mono text-xs text-slate-600 whitespace-nowrap">
+                                  {req.requestCode}
+                                </td>
+                                <td className="font-medium text-slate-900">{req.customerName}</td>
+                                <td className="text-slate-700">
+                                  {req.yearMin} {req.make} {req.model}
+                                </td>
+                                <td className="text-slate-500 text-[12.5px] whitespace-nowrap">
+                                  {req.carSourceType === 'custom_car' ? 'Custom Car' : 'Auction Car'} ·{' '}
+                                  {req.vendorSource || 'AA Japan'}
+                                </td>
+                                <td className="text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                                  {fmt(req.maxBudgetUsd || 0)}
+                                </td>
+                                <td className="whitespace-nowrap">
+                                  <StatusBadge
+                                    tone={
+                                      req.status === 'approved'
+                                        ? 'green'
+                                        : req.status === 'new'
+                                          ? 'amber'
+                                          : 'blue'
+                                    }
+                                    label={
+                                      req.status === 'new'
+                                        ? 'Waiting for Price'
+                                        : req.status === 'options_sent'
+                                          ? 'Options Sent'
+                                          : req.status === 'quoted'
+                                            ? 'Quoted'
+                                            : req.status === 'approved'
+                                              ? 'Approved'
+                                              : 'Closed'
+                                    }
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* =================================================================== */}
       {/* MODAL 1: + LOG CALL / DAILY LEAD                                    */}
@@ -1558,7 +1690,7 @@ export function SalesRepDashboardPanel({
               type="submit"
               form="rep-daily-lead-form"
               disabled={savingLead}
-              className="h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+              className="h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-medium cursor-pointer disabled:opacity-60"
             >
               {savingLead ? 'Saving...' : 'Save Daily Lead'}
             </button>
@@ -2078,19 +2210,14 @@ export function SalesRepDashboardPanel({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[13px] font-semibold text-[#0F172A] mb-1">
-                Preferred Currency
+                Account Currency
               </label>
-              <select
-                value={custPrefCurrency}
-                onChange={(e) => setCustPrefCurrency(e.target.value as RepOrderCurrency)}
-                className="auzio-input"
-              >
-                {REP_ORDER_CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                  </option>
-                ))}
-              </select>
+              <div className="auzio-input bg-[#F8FAFC] flex items-center justify-between font-semibold text-[#0B1426]">
+                <span>JPY (¥) — Japanese Yen</span>
+                <span className="rounded bg-[#0B1426] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                  Locked
+                </span>
+              </div>
             </div>
             <div>
               <label className="block text-[13px] font-semibold text-[#0F172A] mb-1">
@@ -2255,7 +2382,7 @@ export function SalesRepDashboardPanel({
               type="submit"
               form="rep-quote-sale-form"
               disabled={savingQuoteOrSale}
-              className="h-10 px-5 rounded-lg bg-[#C8102E] hover:bg-[#A60D26] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-60"
+              className="h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-medium cursor-pointer disabled:opacity-60"
             >
               {savingQuoteOrSale
                 ? 'Saving...'
@@ -2410,17 +2537,27 @@ export function SalesRepDashboardPanel({
             </div>
             <div>
               <label className="block text-[13px] font-semibold text-[#0F172A] mb-1">
-                {qsActionMode === 'sale' ? 'Agreed Car Price (USD) *' : 'Customer Budget (USD)'}
+                {qsActionMode === 'sale' ? 'Agreed Car Price (JPY ¥) *' : 'Customer Budget (JPY ¥)'}
               </label>
-              <input
-                type="number"
-                min={0}
-                step={500}
-                value={qsBudgetUsd}
-                onChange={(e) => setQsBudgetUsd(e.target.value)}
-                placeholder="e.g. 16500"
-                className="auzio-input tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={qsBudgetJpy}
+                  onChange={(e) => setQsBudgetJpy(e.target.value)}
+                  placeholder="e.g. 2500000"
+                  className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                />
+              </div>
+              {Number(qsBudgetJpy) > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                  ¥{Math.round(Number(qsBudgetJpy)).toLocaleString()}
+                </p>
+              )}
               <FieldError message={qsErrors.budget} />
             </div>
           </div>

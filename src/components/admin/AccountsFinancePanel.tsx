@@ -93,7 +93,6 @@ export function AccountsFinancePanel({
   const [orderId, setOrderId] = useState('');
   const [counterpartyName, setCounterpartyName] = useState('');
   const [category, setCategory] = useState('');
-  const [entryCurrency, setEntryCurrency] = useState<CurrencyCode>('GBP');
   const [nativeAmount, setNativeAmount] = useState<number>(0);
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState(
@@ -118,8 +117,8 @@ export function AccountsFinancePanel({
     referenceCode: '',
     counterpartyName: '',
     category: '',
-    amountUsd: 0,
-    currency: 'USD' as CurrencyCode,
+    amountJpy: 0,
+    currency: 'JPY' as CurrencyCode,
     status: 'pending' as FinanceRecordStatus,
     transactionDate: '',
     dueDate: '',
@@ -132,6 +131,12 @@ export function AccountsFinancePanel({
   const isOwner = isOwnerRole(currentRole);
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const approvalThreshold = companySettings?.approvalThresholdUsd ?? 5000;
+  const jpyRate = rates.JPY && rates.JPY > 0 ? rates.JPY : 152;
+  const fmtJpy = (usd: number) => formatUsdInCurrency(usd, 'JPY', rates);
+  const fmtRecordJpy = (r: FinanceRecord) =>
+    r.currency === 'JPY' && typeof r.nativeAmount === 'number' && r.nativeAmount > 0
+      ? `¥${Math.round(r.nativeAmount).toLocaleString()}`
+      : fmtJpy(r.amountUsd);
   const activeRecords = useMemo(
     () => financeRecords.filter((f) => !f.archived),
     [financeRecords]
@@ -247,7 +252,6 @@ export function AccountsFinancePanel({
           ? 'Bank Transfer (TT)'
           : 'Auction / Shipping / Supplier Expense'
     );
-    setEntryCurrency(currency || 'GBP');
     setNativeAmount(0);
     setTxDate(new Date().toISOString().slice(0, 10));
     setNotes('');
@@ -260,12 +264,12 @@ export function AccountsFinancePanel({
     if (!drawerMode) return;
     const errs: Record<string, string> = {};
     if (!counterpartyName.trim()) errs.counterparty = 'Counterparty / customer name is required.';
-    if (!Number.isFinite(nativeAmount) || nativeAmount <= 0) errs.amount = 'Enter a valid amount > 0.';
+    if (!Number.isFinite(nativeAmount) || nativeAmount <= 0) errs.amount = 'Enter a valid JPY amount > 0.';
     setFormErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    const rateToUsd = entryCurrency === 'USD' ? 1 : rates[entryCurrency] || 1;
-    const amountUsd = Math.round(nativeAmount / (rateToUsd > 0 ? rateToUsd : 1));
+    const rateToUsd = jpyRate;
+    const amountUsd = Math.round(nativeAmount / rateToUsd);
     const linkedOrder = orders.find((o) => o.id === orderId);
 
     setSaving(true);
@@ -298,7 +302,7 @@ export function AccountsFinancePanel({
         amountUsd,
         nativeAmount: Math.round(nativeAmount),
         lockedExchangeRate: rateToUsd,
-        currency: entryCurrency,
+        currency: 'JPY',
         status: needsOwnerApproval
           ? 'awaiting_approval'
           : drawerMode === 'payment'
@@ -382,39 +386,39 @@ export function AccountsFinancePanel({
         )}
       </div>
 
-      {/* KPI Strip */}
+      {/* KPI Strip (Standardized in JPY ¥) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="auzio-card p-5">
-          <div className="text-[12px] font-medium text-[#6B7280]">Total Invoiced</div>
+          <div className="text-[12px] font-medium text-[#6B7280]">Total Invoiced (JPY ¥)</div>
           <div className="mt-1 text-[24px] font-bold text-[#111827] tabular-nums">
-            {formatUsdInCurrency(metrics.invoiced, currency, rates)}
+            {fmtJpy(metrics.invoiced)}
           </div>
         </div>
         <div className="auzio-card p-5">
-          <div className="text-[12px] font-medium text-[#6B7280]">Verified Received</div>
+          <div className="text-[12px] font-medium text-[#6B7280]">Verified Received (JPY ¥)</div>
           <div className="mt-1 text-[24px] font-bold text-[#16A34A] tabular-nums">
-            {formatUsdInCurrency(metrics.verifiedReceived, currency, rates)}
+            {fmtJpy(metrics.verifiedReceived)}
           </div>
           {metrics.pendingPayments > 0 && (
             <div className="mt-1 text-[12px] text-[#D97706] tabular-nums">
-              {formatUsdInCurrency(metrics.pendingPayments, currency, rates)} awaiting verification
+              {fmtJpy(metrics.pendingPayments)} awaiting verification
             </div>
           )}
         </div>
         <div className="auzio-card p-5">
-          <div className="text-[12px] font-medium text-[#6B7280]">Receivables Due</div>
+          <div className="text-[12px] font-medium text-[#6B7280]">Receivables Due (JPY ¥)</div>
           <div className="mt-1 text-[24px] font-bold text-[#D97706] tabular-nums">
-            {formatUsdInCurrency(metrics.receivables, currency, rates)}
+            {fmtJpy(metrics.receivables)}
           </div>
         </div>
         <div className="auzio-card p-5">
-          <div className="text-[12px] font-medium text-[#6B7280]">Net Cashflow (Verified − Expenses)</div>
+          <div className="text-[12px] font-medium text-[#6B7280]">Net Cashflow (JPY ¥)</div>
           <div
             className={`mt-1 text-[24px] font-bold tabular-nums ${
               metrics.netCashflow >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
             }`}
           >
-            {formatUsdInCurrency(metrics.netCashflow, currency, rates)}
+            {fmtJpy(metrics.netCashflow)}
           </div>
         </div>
       </div>
@@ -540,7 +544,7 @@ export function AccountsFinancePanel({
                           </div>
                         </td>
                         <td className="px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap">
-                          {formatUsdInCurrency(r.amountUsd, currency, rates)}
+                          {fmtRecordJpy(r)}
                         </td>
                         <td className="px-4 py-3.5 text-[#6B7280] tabular-nums whitespace-nowrap">
                           {formatDate(r.transactionDate)}
@@ -623,13 +627,17 @@ export function AccountsFinancePanel({
                                   type="button"
                                   onClick={() => {
                                     setEditingRecord(r);
+                                    const initJpy =
+                                      r.currency === 'JPY' && typeof r.nativeAmount === 'number' && r.nativeAmount > 0
+                                        ? Math.round(r.nativeAmount)
+                                        : Math.round((r.amountUsd || 0) * jpyRate);
                                     setEditForm({
                                       type: r.type,
                                       referenceCode: r.referenceCode,
                                       counterpartyName: r.counterpartyName,
                                       category: r.category,
-                                      amountUsd: r.amountUsd,
-                                      currency: r.currency || 'USD',
+                                      amountJpy: initJpy,
+                                      currency: 'JPY',
                                       status: r.status,
                                       transactionDate: r.transactionDate || '',
                                       dueDate: r.dueDate || '',
@@ -701,20 +709,20 @@ export function AccountsFinancePanel({
                       </td>
                       <td className="px-4 py-3 text-[#6B7280]">{row.order.assignedRepName || '—'}</td>
                       <td className="px-4 py-3 text-right tabular-nums">
-                        {formatUsdInCurrency(row.revenueUsd, currency, rates)}
+                        {fmtJpy(row.revenueUsd)}
                       </td>
                       <td className="px-4 py-3 text-right text-[#16A34A] tabular-nums">
-                        {formatUsdInCurrency(row.verifiedPaidUsd, currency, rates)}
+                        {fmtJpy(row.verifiedPaidUsd)}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
-                        {formatUsdInCurrency(row.costUsd, currency, rates)}
+                        {fmtJpy(row.costUsd)}
                       </td>
                       <td
                         className={`px-4 py-3 text-right font-semibold tabular-nums ${
                           row.profitUsd >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
                         }`}
                       >
-                        {formatUsdInCurrency(row.profitUsd, currency, rates)}
+                        {fmtJpy(row.profitUsd)}
                       </td>
                     </tr>
                   ))}
@@ -736,7 +744,7 @@ export function AccountsFinancePanel({
                       {c.orderIds.length} car(s) · {c.dischargePort}
                     </div>
                     <div className="mt-1 font-semibold text-[#111827] tabular-nums">
-                      Freight: {formatUsdInCurrency(c.shippingCostUsd, currency, rates)}
+                      Freight: {fmtJpy(c.shippingCostUsd)}
                     </div>
                   </div>
                 ))}
@@ -774,13 +782,13 @@ export function AccountsFinancePanel({
                       </td>
                       <td className="px-4 py-3 font-semibold text-[#0B1B33]">{row.order.orderNumber}</td>
                       <td className="px-4 py-3 text-right tabular-nums">
-                        {formatUsdInCurrency(row.order.totalCifUsd, currency, rates)}
+                        {fmtJpy(row.order.totalCifUsd)}
                       </td>
                       <td className="px-4 py-3 text-right text-[#16A34A] tabular-nums">
-                        {formatUsdInCurrency(row.paid, currency, rates)}
+                        {fmtJpy(row.paid)}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-[#DC2626] tabular-nums">
-                        {formatUsdInCurrency(row.balanceUsd, currency, rates)}
+                        {fmtJpy(row.balanceUsd)}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge tone={row.daysPast > 60 ? 'red' : row.daysPast > 30 ? 'amber' : 'blue'}>
@@ -831,7 +839,7 @@ export function AccountsFinancePanel({
               ? 'Record Customer Payment'
               : 'Add Supplier / Operating Expense'
         }
-        subtitle="Multi-currency amount locks the live daily exchange rate automatically."
+        subtitle="All amounts are recorded in JPY (¥ — Japanese Yen)."
         footer={
           <>
             <button type="button" onClick={() => setDrawerMode(null)} className="auzio-btn-secondary">
@@ -872,8 +880,11 @@ export function AccountsFinancePanel({
                 const ord = orders.find((o) => o.id === e.target.value);
                 if (ord) {
                   setCounterpartyName(ord.customerCompany || ord.customerName);
-                  const rate = entryCurrency === 'USD' ? 1 : rates[entryCurrency] || 1;
-                  setNativeAmount(Math.round((ord.totalCifUsd || 0) * rate));
+                  const ordJpy =
+                    ord.orderCurrency === 'JPY' && typeof ord.cnfPriceNative === 'number' && ord.cnfPriceNative > 0
+                      ? Math.round(ord.cnfPriceNative)
+                      : Math.round((ord.totalCifUsd || 0) * jpyRate);
+                  setNativeAmount(ordJpy);
                 }
               }}
               className="auzio-input"
@@ -881,11 +892,17 @@ export function AccountsFinancePanel({
               <option value="">General / Not linked to a specific order</option>
               {orders
                 .filter((o) => !o.archived)
-                .map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.orderNumber} — {o.customerCompany || o.customerName} (${o.totalCifUsd.toLocaleString()})
-                  </option>
-                ))}
+                .map((o) => {
+                  const ordJpy =
+                    o.orderCurrency === 'JPY' && typeof o.cnfPriceNative === 'number' && o.cnfPriceNative > 0
+                      ? Math.round(o.cnfPriceNative)
+                      : Math.round((o.totalCifUsd || 0) * jpyRate);
+                  return (
+                    <option key={o.id} value={o.id}>
+                      {o.orderNumber} — {o.customerCompany || o.customerName} (¥{ordJpy.toLocaleString()})
+                    </option>
+                  );
+                })}
             </select>
           </div>
 
@@ -905,29 +922,36 @@ export function AccountsFinancePanel({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Currency</label>
-              <select
-                value={entryCurrency}
-                onChange={(e) => setEntryCurrency(e.target.value as CurrencyCode)}
-                className="auzio-input"
-              >
-                <option value="GBP">GBP (£)</option>
-                <option value="USD">USD ($)</option>
-                <option value="JPY">JPY (¥)</option>
-                <option value="PKR">PKR</option>
-                <option value="KES">KES</option>
-              </select>
+              <div className="auzio-input bg-[#F8FAFC] flex items-center justify-between font-semibold text-[#0B1426]">
+                <span>JPY (¥) — Japanese Yen</span>
+                <span className="rounded bg-[#0B1426] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                  Locked
+                </span>
+              </div>
             </div>
             <div>
               <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-                Amount ({entryCurrency}) *
+                Amount (JPY ¥) *
               </label>
-              <input
-                type="number"
-                min={1}
-                value={nativeAmount}
-                onChange={(e) => setNativeAmount(Number(e.target.value))}
-                className="auzio-input tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={nativeAmount || ''}
+                  onChange={(e) => setNativeAmount(Number(e.target.value))}
+                  placeholder="e.g. 500000"
+                  className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                />
+              </div>
+              {nativeAmount > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                  Formatted: ¥{Math.round(nativeAmount).toLocaleString()}
+                </p>
+              )}
               <FieldError error={formErrors.amount} />
             </div>
             <div>
@@ -1016,10 +1040,15 @@ export function AccountsFinancePanel({
                 )}
               </div>
               <div className="text-right">
-                <div className="text-[12px] font-semibold text-[#6B7280]">Total Amount</div>
+                <div className="text-[12px] font-semibold text-[#6B7280]">Total Amount (JPY ¥)</div>
                 <div className="text-[24px] font-bold text-[#0B1B33] tabular-nums">
-                  {formatUsdInCurrency(printInvoice.amountUsd, printInvoice.currency || currency, rates)}
+                  {fmtRecordJpy(printInvoice)}
                 </div>
+                {currency && currency !== 'JPY' && (
+                  <div className="text-[11px] text-[#6B7280] tabular-nums mt-0.5">
+                    Ref. equiv: {formatUsdInCurrency(printInvoice.amountUsd, currency, rates)}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1099,9 +1128,21 @@ export function AccountsFinancePanel({
                 if (!editingRecord) return;
                 setSavingEdit(true);
                 try {
+                  const amountUsd = Math.round((Number(editForm.amountJpy) || 0) / jpyRate);
                   await updateFinanceRecordDetails({
                     record: editingRecord,
-                    updates: editForm,
+                    updates: {
+                      type: editForm.type,
+                      referenceCode: editForm.referenceCode,
+                      counterpartyName: editForm.counterpartyName,
+                      category: editForm.category,
+                      amountUsd,
+                      currency: 'JPY',
+                      status: editForm.status,
+                      transactionDate: editForm.transactionDate,
+                      dueDate: editForm.dueDate,
+                      notes: editForm.notes,
+                    },
                     actorRole: currentRole,
                     actorName: currentUser?.displayName || 'Super Admin',
                   });
@@ -1174,16 +1215,27 @@ export function AccountsFinancePanel({
             </div>
             <div>
               <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">
-                Amount (USD)
+                Amount (JPY ¥)
               </label>
-              <input
-                type="number"
-                value={editForm.amountUsd}
-                onChange={(e) =>
-                  setEditForm((f) => ({ ...f, amountUsd: Number(e.target.value) }))
-                }
-                className="auzio-input w-full tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  value={editForm.amountJpy}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, amountJpy: Number(e.target.value) }))
+                  }
+                  className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                />
+              </div>
+              {editForm.amountJpy > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                  ¥{Math.round(editForm.amountJpy).toLocaleString()}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[12px] font-semibold text-[#0F172A] mb-1">Status</label>
@@ -1245,7 +1297,7 @@ export function AccountsFinancePanel({
         title="Delete Ledger Record Permanently?"
         description={
           deletingRecord
-            ? `Permanently delete ${deletingRecord.type} ${deletingRecord.referenceCode} (${deletingRecord.counterpartyName} — ${formatUsdInCurrency(deletingRecord.amountUsd, currency, rates)}) from Cloud Firestore? This cannot be undone.`
+            ? `Permanently delete ${deletingRecord.type} ${deletingRecord.referenceCode} (${deletingRecord.counterpartyName} — ${fmtRecordJpy(deletingRecord)}) from Cloud Firestore? This cannot be undone.`
             : ''
         }
         confirmLabel="Delete Permanently"

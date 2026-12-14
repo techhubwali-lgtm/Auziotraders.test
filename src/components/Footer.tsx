@@ -40,8 +40,8 @@ export function Footer({
   const logoSrc = settings.logoUrl || OFFICIAL_LOGO_URL;
 
   return (
-    <footer className="bg-[#0B1B33] text-[#CBD5E1] border-t border-white/10 no-print">
-      <div className="auzio-container py-16">
+    <footer className="bg-[#0F172A] text-slate-300 border-t border-white/10 no-print">
+      <div className="auzio-container py-14">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
           {/* Column 1: Company Info & Uncut Logo */}
           <div className="space-y-4">
@@ -290,8 +290,8 @@ export function Footer({
       </div>
 
       {/* Bottom Legal Bar */}
-      <div className="border-t border-white/10 bg-[#13284A]">
-        <div className="auzio-container py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-[#CBD5E1]">
+      <div className="border-t border-white/10 bg-[#1E293B]">
+        <div className="auzio-container py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-slate-300">
           <div>
             &copy; {year} {legalName}. All rights reserved.
           </div>

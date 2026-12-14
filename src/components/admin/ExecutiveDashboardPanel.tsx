@@ -785,7 +785,7 @@ export function ExecutiveDashboardPanel({
       {/* ===================================================================== */}
       {/* CLEAN LIGHT EXECUTIVE HEADER & CONSOLIDATED CONTROLS */}
       {/* ===================================================================== */}
-      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#E2E8F0] shadow-sm space-y-4">
+      <div className="bg-white rounded-xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B] font-medium">
@@ -1005,7 +1005,7 @@ export function ExecutiveDashboardPanel({
       {/* WIDGET CUSTOMIZATION PANEL (Crisp White Surface) */}
       {/* ===================================================================== */}
       {customizeOpen && (
-        <div className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 space-y-4">
+        <div className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-bold text-[#0F172A]">
@@ -1144,7 +1144,7 @@ export function ExecutiveDashboardPanel({
 
               {/* Compact Recent Activity Feed */}
               {!hiddenSections.includes('audit_logs') && canViewAudit && (
-                <section className="bg-white border border-[#E2E8F0] shadow-sm rounded-2xl p-5 sm:p-6 space-y-4">
+                <section className="bg-white border border-slate-200 shadow-xs rounded-xl p-5 sm:p-6 space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">

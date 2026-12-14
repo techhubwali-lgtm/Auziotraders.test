@@ -908,13 +908,13 @@ export function ApiIntegrationsPanel({
             </div>
           </div>
 
-          <div className="p-4 bg-[#0B1B33] text-slate-100 rounded-xl flex items-start gap-3 text-[12px]">
-            <Server className="w-5 h-5 text-[#C8102E] shrink-0 mt-0.5" />
+          <div className="p-4 bg-slate-50 border border-slate-200 text-slate-700 rounded-xl flex items-start gap-3 text-[12px]">
+            <Server className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <div className="font-semibold text-white text-[14px]">
+              <div className="font-semibold text-slate-900 text-[13px]">
                 Container &amp; Vessel Tracking Architecture
               </div>
-              <p className="text-slate-300 leading-relaxed">
+              <p className="text-slate-600 leading-relaxed">
                 AISStream tracks vessels via real 9-digit MMSI numbers. For container shipments (40ft HC / Ro-Ro), use the Logistics module to look up container/B/L updates and record carrier milestones. Error logs older than 30 days are purged automatically.
               </p>
             </div>

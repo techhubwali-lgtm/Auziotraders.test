@@ -13,22 +13,17 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { GLOBAL_PORTS, getPortById } from '../../data/ports';
 import {
-  REP_CURRENCY_SYMBOLS,
-  REP_ORDER_CURRENCIES,
   REP_STATUS_ORDER,
   checkGlobalChassisExists,
-  convertRepMoney,
   createSalesRepOrder,
   deriveRepStatusFromOrder,
   formatRepMoney,
-  getOrderNativePricing,
+  getOrderJpyPricing,
   normalizeChassisKey,
-  normalizeRepCurrency,
   updateSalesRepCustomerProfile,
 } from '../../services/enterpriseService';
 import type {
   ExportOrder,
-  RepOrderCurrency,
   RepOrderStatus,
   UserProfile,
   UserRole,
@@ -100,7 +95,6 @@ export function SalesRepCustomerDetailModal({
   const [country, setCountry] = useState('United Kingdom');
   const [city, setCity] = useState('');
   const [defaultPortId, setDefaultPortId] = useState('southampton-uk');
-  const [preferredCurrency, setPreferredCurrency] = useState<RepOrderCurrency>('GBP');
   const [consigneeName, setConsigneeName] = useState('');
   const [consigneeAddress, setConsigneeAddress] = useState('');
   const [notifyParty, setNotifyParty] = useState('');
@@ -125,7 +119,6 @@ export function SalesRepCustomerDetailModal({
   const [carMileage, setCarMileage] = useState('');
   const [carSupplier, setCarSupplier] = useState('AA Japan');
   const [carAuctionLot, setCarAuctionLot] = useState('');
-  const [carCurrency, setCarCurrency] = useState<RepOrderCurrency>('GBP');
   const [carCnfPrice, setCarCnfPrice] = useState('');
   const [carPaidNow, setCarPaidNow] = useState('');
   const [carDueDate, setCarDueDate] = useState('');
@@ -151,7 +144,6 @@ export function SalesRepCustomerDetailModal({
     setCarMileage('');
     setCarSupplier('AA Japan');
     setCarAuctionLot('');
-    setCarCurrency(normalizeRepCurrency(cust?.preferredCurrency || 'GBP'));
     setCarCnfPrice('');
     setCarPaidNow('');
     setCarDueDate('');
@@ -185,7 +177,6 @@ export function SalesRepCustomerDetailModal({
     setCountry(customer.country || 'United Kingdom');
     setCity(customer.city || '');
     setDefaultPortId(customer.defaultPortId || 'southampton-uk');
-    setPreferredCurrency(normalizeRepCurrency(customer.preferredCurrency || 'GBP'));
     setConsigneeName(customer.consigneeName || '');
     setConsigneeAddress(customer.consigneeAddress || '');
     setNotifyParty(customer.notifyParty || '');
@@ -218,23 +209,22 @@ export function SalesRepCustomerDetailModal({
   }, [customer, myOrders]);
 
   const customerSummary = useMemo(() => {
-    const curr = preferredCurrency;
     let totalCnf = 0;
     let totalPaid = 0;
     let totalBalance = 0;
     for (const o of customerOrders) {
-      const p = getOrderNativePricing(o, fxRates);
-      totalCnf += convertRepMoney(p.cnf, p.currency, curr, fxRates);
-      totalPaid += convertRepMoney(p.paid, p.currency, curr, fxRates);
-      totalBalance += convertRepMoney(p.balance, p.currency, curr, fxRates);
+      const p = getOrderJpyPricing(o, fxRates);
+      totalCnf += p.cnf;
+      totalPaid += p.paid;
+      totalBalance += p.balance;
     }
     return {
-      currency: curr,
+      currency: 'JPY' as const,
       totalCnf: Math.round(totalCnf),
       totalPaid: Math.round(totalPaid),
       totalBalance: Math.round(totalBalance),
     };
-  }, [customerOrders, preferredCurrency, fxRates]);
+  }, [customerOrders, fxRates]);
 
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -262,7 +252,7 @@ export function SalesRepCustomerDetailModal({
           country,
           city,
           defaultPortId,
-          preferredCurrency,
+          preferredCurrency: 'JPY',
           paymentTerms,
           preferredCars,
           consigneeName,
@@ -337,7 +327,7 @@ export function SalesRepCustomerDetailModal({
         customerName: customer.displayName,
         customerCompany: customer.companyName || customer.displayName,
         buyerType: customer.role === 'dealer' ? 'dealer' : 'customer',
-        orderCurrency: carCurrency,
+        orderCurrency: 'JPY',
         make: carMake,
         model: carModel,
         year: Number(carYear) || new Date().getFullYear(),
@@ -576,19 +566,14 @@ export function SalesRepCustomerDetailModal({
                   </div>
                   <div>
                     <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                      Preferred Currency
+                      Account Currency
                     </label>
-                    <select
-                      value={preferredCurrency}
-                      onChange={(e) => setPreferredCurrency(e.target.value as RepOrderCurrency)}
-                      className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-[13.5px] font-semibold"
-                    >
-                      {REP_ORDER_CURRENCIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] flex items-center justify-between text-[13px] font-semibold text-[#0B1426]">
+                      <span>JPY (¥)</span>
+                      <span className="rounded bg-[#0B1426] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                        Locked
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -989,52 +974,52 @@ export function SalesRepCustomerDetailModal({
                     </div>
                   </div>
 
-                  {/* Pricing & Currency */}
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E2E8F0]">
+                  {/* Pricing (Locked to JPY ¥) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#E2E8F0]">
                     <div>
                       <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                        Currency
+                        C&amp;F Price (JPY ¥) *
                       </label>
-                      <select
-                        value={carCurrency}
-                        onChange={(e) => setCarCurrency(e.target.value as RepOrderCurrency)}
-                        className="w-full h-9 px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[13px] font-semibold"
-                      >
-                        {REP_ORDER_CURRENCIES.map((c) => (
-                          <option key={c} value={c}>
-                            {c} ({REP_CURRENCY_SYMBOLS[c].trim()})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                        C&amp;F Price ({REP_CURRENCY_SYMBOLS[carCurrency].trim()}) *
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={carCnfPrice}
-                        onChange={(e) => setCarCnfPrice(e.target.value)}
-                        placeholder="8500"
-                        className="w-full h-9 px-3 rounded-lg border border-[#CBD5E1] text-[13px]"
-                      />
+                      <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                        <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11.5px] font-bold text-[#0B1426] shrink-0">
+                          ¥ JPY
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={carCnfPrice}
+                          onChange={(e) => setCarCnfPrice(e.target.value)}
+                          placeholder="2750000"
+                          className="w-full h-9 px-2.5 text-[13px] tabular-nums font-semibold focus:outline-none"
+                        />
+                      </div>
+                      {Number(carCnfPrice) > 0 && (
+                        <p className="mt-1 text-[11px] font-medium text-[#64748B] tabular-nums">
+                          ¥{Math.round(Number(carCnfPrice)).toLocaleString()}
+                        </p>
+                      )}
                       <FieldError message={carErrors.cnf} />
                     </div>
 
                     <div>
                       <label className="block text-[12px] font-semibold text-[#334155] mb-1">
-                        Paid So Far
+                        Amount Paid (JPY ¥)
                       </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={carPaidNow}
-                        onChange={(e) => setCarPaidNow(e.target.value)}
-                        placeholder="0"
-                        className="w-full h-9 px-3 rounded-lg border border-[#CBD5E1] text-[13px]"
-                      />
+                      <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                        <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11.5px] font-bold text-[#0B1426] shrink-0">
+                          ¥ JPY
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={carPaidNow}
+                          onChange={(e) => setCarPaidNow(e.target.value)}
+                          placeholder="0"
+                          className="w-full h-9 px-2.5 text-[13px] tabular-nums font-semibold focus:outline-none"
+                        />
+                      </div>
                     </div>
 
                     <div>
@@ -1169,7 +1154,7 @@ export function SalesRepCustomerDetailModal({
                 <div className="space-y-3">
                   {customerOrders.map((ord) => {
                     const st = deriveRepStatusFromOrder(ord);
-                    const pricing = getOrderNativePricing(ord, fxRates);
+                    const pricing = getOrderJpyPricing(ord, fxRates);
                     const pct =
                       pricing.cnf > 0
                         ? Math.min(100, Math.round((pricing.paid / pricing.cnf) * 100))

@@ -221,7 +221,8 @@ export function CrmSalesPanel({
   onDeleteSalesTarget,
   onOpenAiFollowup,
 }: CrmSalesPanelProps) {
-  const fmt = (usd: number) => formatMoney(usd, currency, fxRates);
+  const jpyRate = fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152;
+  const fmt = (usd: number) => formatMoney(usd, 'JPY', fxRates);
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const isSalesRepOnly = currentRole === 'sales';
   const showCommissionCalc = !isSalesRepOnly && isManagerPlusRole(currentRole);
@@ -235,11 +236,11 @@ export function CrmSalesPanel({
     customerCompany: '',
     vehicleTitle: '',
     destinationPortName: '',
-    fobVehicleUsd: 0,
+    fobVehicleJpy: 0,
     auctionFeeUsd: 0,
     exportDocsUsd: 0,
     jevicInspectionUsd: 0,
-    seaFreightUsd: 0,
+    seaFreightJpy: 0,
     marineInsuranceUsd: 0,
     status: 'sent' as Quotation['status'],
     validUntil: '',
@@ -316,8 +317,6 @@ export function CrmSalesPanel({
   const [savingInq, setSavingInq] = useState(false);
   const [assigningRepId, setAssigningRepId] = useState<string | null>(null);
 
-  const jpyRate = fxRates.JPY && fxRates.JPY > 0 ? fxRates.JPY : 152;
-
   // Sales State
   const [salesSubTab, setSalesSubTab] = useState<'quotations' | 'targets' | 'commission'>(
     'quotations'
@@ -363,13 +362,17 @@ export function CrmSalesPanel({
   );
   const [qStockCode, setQStockCode] = useState(vehicles[0]?.stockCode || '');
   const [qPortId, setQPortId] = useState('southampton-uk');
-  const [qFob, setQFob] = useState(vehicles[0]?.fobPriceUsd || 18500);
-  const [qAuctionFee, setQAuctionFee] = useState(550);
-  const [qExportDocs, setQExportDocs] = useState(250);
-  const [qJevic, setQJevic] = useState(285);
-  const [qFreight, setQFreight] = useState(1450);
-  const [qInsurance, setQInsurance] = useState(310);
-  const [qMaxBid, setQMaxBid] = useState(19000);
+  const [qFobJpy, setQFobJpy] = useState(
+    Math.round((vehicles[0]?.fobPriceUsd || 18500) * jpyRate)
+  );
+  const [qAuctionFeeJpy, setQAuctionFeeJpy] = useState(85000);
+  const [qExportDocsJpy, setQExportDocsJpy] = useState(38000);
+  const [qJevicJpy, setQJevicJpy] = useState(43000);
+  const [qFreightJpy, setQFreightJpy] = useState(220000);
+  const [qInsuranceJpy, setQInsuranceJpy] = useState(47000);
+  const [qMaxBidJpy, setQMaxBidJpy] = useState(
+    Math.round((vehicles[0]?.fobPriceUsd || 19000) * jpyRate)
+  );
   const [qNotes, setQNotes] = useState(
     'Fixed fees: Export Docs & Inspection. Variable estimates: Auction Hammer (capped by Max Bid Ceiling) & Sea Freight.'
   );
@@ -1716,7 +1719,8 @@ export function CrmSalesPanel({
           users={users}
           currentUser={currentUser}
           currentRole={currentRole}
-          currency={currency}
+          currency="JPY"
+          jpyRate={jpyRate}
           onToast={onToast}
         />
         <EditClientDrawer
@@ -1895,11 +1899,11 @@ export function CrmSalesPanel({
                                   customerCompany: q.customerCompany || '',
                                   vehicleTitle: q.vehicleTitle || '',
                                   destinationPortName: q.destinationPortName || '',
-                                  fobVehicleUsd: q.fobVehicleUsd || 0,
+                                  fobVehicleJpy: Math.round((q.fobVehicleUsd || 0) * jpyRate),
                                   auctionFeeUsd: q.auctionFeeUsd || 0,
                                   exportDocsUsd: q.exportDocsUsd || 0,
                                   jevicInspectionUsd: q.jevicInspectionUsd || 0,
-                                  seaFreightUsd: q.seaFreightUsd || 0,
+                                  seaFreightJpy: Math.round((q.seaFreightUsd || 0) * jpyRate),
                                   marineInsuranceUsd: q.marineInsuranceUsd || 0,
                                   status: q.status,
                                   validUntil: q.validUntil || '',
@@ -1957,14 +1961,14 @@ export function CrmSalesPanel({
                     customerCompany: cust?.companyName || 'Overseas Buyer',
                     destinationPortId: port.id,
                     destinationPortName: `${port.name}, ${port.country}`,
-                    currency,
-                    fobVehicleUsd: Number(qFob),
-                    auctionFeeUsd: Number(qAuctionFee),
-                    exportDocsUsd: Number(qExportDocs),
-                    jevicInspectionUsd: Number(qJevic),
-                    seaFreightUsd: Number(qFreight),
-                    marineInsuranceUsd: Number(qInsurance),
-                    authorizedMaxBidUsd: Number(qMaxBid),
+                    currency: 'JPY',
+                    fobVehicleUsd: Math.round((Number(qFobJpy) || 0) / jpyRate),
+                    auctionFeeUsd: Math.round((Number(qAuctionFeeJpy) || 0) / jpyRate),
+                    exportDocsUsd: Math.round((Number(qExportDocsJpy) || 0) / jpyRate),
+                    jevicInspectionUsd: Math.round((Number(qJevicJpy) || 0) / jpyRate),
+                    seaFreightUsd: Math.round((Number(qFreightJpy) || 0) / jpyRate),
+                    marineInsuranceUsd: Math.round((Number(qInsuranceJpy) || 0) / jpyRate),
+                    authorizedMaxBidUsd: Math.round((Number(qMaxBidJpy) || 0) / jpyRate),
                     notes: qNotes,
                   });
                 } finally {
@@ -1973,11 +1977,16 @@ export function CrmSalesPanel({
               }}
               className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-xl shadow-sm p-6 space-y-4"
             >
-              <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-                <h3 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
-                  <FilePlus2 className="w-4 h-4 text-[#DC2626]" />
-                  Issue Itemized CIF Quotation
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
+                    <FilePlus2 className="w-4 h-4 text-[#DC2626]" />
+                    Issue Itemized CIF Quotation
+                  </h3>
+                  <span className="rounded bg-[#0B1426] px-2 py-0.5 text-[10.5px] font-bold text-white uppercase">
+                    ¥ JPY Only
+                  </span>
+                </div>
                 {sourcingRequests.length > 0 && (
                   <select
                     value={qSourcingId}
@@ -1988,8 +1997,8 @@ export function CrmSalesPanel({
                         setQCustomerId(req.customerId);
                         setQTitle(`${req.yearMax} ${req.make} ${req.model}`);
                         setQPortId(req.destinationPortId);
-                        setQFob(Math.round(req.maxBudgetUsd * 0.85));
-                        setQMaxBid(Math.round(req.maxBudgetUsd * 0.88));
+                        setQFobJpy(Math.round(req.maxBudgetUsd * jpyRate * 0.85));
+                        setQMaxBidJpy(Math.round(req.maxBudgetUsd * jpyRate * 0.88));
                       }
                     }}
                     className="px-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F172A]"
@@ -2067,24 +2076,30 @@ export function CrmSalesPanel({
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
                 {[
-                  { label: 'Vehicle FOB (USD)', val: qFob, set: setQFob },
-                  { label: 'Auction Fee (USD)', val: qAuctionFee, set: setQAuctionFee },
-                  { label: 'Export Docs (USD)', val: qExportDocs, set: setQExportDocs },
-                  { label: 'Inspection (USD)', val: qJevic, set: setQJevic },
-                  { label: 'Sea Freight (USD)', val: qFreight, set: setQFreight },
-                  { label: 'Insurance (USD)', val: qInsurance, set: setQInsurance },
+                  { label: 'Vehicle FOB (JPY ¥)', val: qFobJpy, set: setQFobJpy },
+                  { label: 'Auction Fee (JPY ¥)', val: qAuctionFeeJpy, set: setQAuctionFeeJpy },
+                  { label: 'Export Docs (JPY ¥)', val: qExportDocsJpy, set: setQExportDocsJpy },
+                  { label: 'Inspection (JPY ¥)', val: qJevicJpy, set: setQJevicJpy },
+                  { label: 'Sea Freight (JPY ¥)', val: qFreightJpy, set: setQFreightJpy },
+                  { label: 'Insurance (JPY ¥)', val: qInsuranceJpy, set: setQInsuranceJpy },
                 ].map((f) => (
                   <div key={f.label}>
                     <label className="block text-xs font-semibold text-[#334155] mb-1">
                       {f.label}
                     </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={f.val}
-                      onChange={(e) => f.set(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
-                    />
+                    <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden focus-within:border-[#0B1426]">
+                      <span className="inline-flex items-center px-2 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[11px] font-bold text-[#0B1426] shrink-0">
+                        ¥
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={f.val}
+                        onChange={(e) => f.set(Number(e.target.value))}
+                        className="w-full px-2.5 py-2 text-sm tabular-nums bg-white text-[#0F172A] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2092,21 +2107,30 @@ export function CrmSalesPanel({
               <div className="p-4 bg-[#FEF2F2] border border-[#FECACA] rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                 <div>
                   <label className="block text-xs font-bold text-[#991B1B] mb-1">
-                    Authorized Max Bid Ceiling (USD) *
+                    Authorized Max Bid Ceiling (JPY ¥) *
                   </label>
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    value={qMaxBid}
-                    onChange={(e) => setQMaxBid(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm tabular-nums font-bold bg-white border border-[#F87171] rounded-lg text-[#0F172A]"
-                  />
+                  <div className="flex items-stretch rounded-lg border border-[#F87171] bg-white overflow-hidden">
+                    <span className="inline-flex items-center px-2.5 bg-[#FEF2F2] border-r border-[#FECACA] text-[12px] font-bold text-[#991B1B] shrink-0">
+                      ¥ JPY
+                    </span>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      step="any"
+                      value={qMaxBidJpy}
+                      onChange={(e) => setQMaxBidJpy(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm tabular-nums font-bold bg-white text-[#0F172A] focus:outline-none"
+                    />
+                  </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-[#64748B]">Calculated Total CIF</div>
+                  <div className="text-xs text-[#64748B]">Calculated Total CIF (JPY ¥)</div>
                   <div className="text-2xl font-extrabold tabular-nums text-[#0F172A]">
-                    {fmt(qFob + qAuctionFee + qExportDocs + qJevic + qFreight + qInsurance)}
+                    ¥
+                    {Math.round(
+                      qFobJpy + qAuctionFeeJpy + qExportDocsJpy + qJevicJpy + qFreightJpy + qInsuranceJpy
+                    ).toLocaleString()}
                   </div>
                 </div>
               </div>
@@ -2455,7 +2479,7 @@ export function CrmSalesPanel({
                 </label>
                 <input
                   type="number"
-                  step="0.25"
+                  step="any"
                   min={0}
                   max={50}
                   value={calcRatePct}
@@ -2470,7 +2494,7 @@ export function CrmSalesPanel({
                 <input
                   type="number"
                   min={0}
-                  step={500}
+                  step="any"
                   value={calcDealCifUsd}
                   onChange={(e) => setCalcDealCifUsd(Number(e.target.value))}
                   className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
@@ -2483,7 +2507,7 @@ export function CrmSalesPanel({
                 <input
                   type="number"
                   min={0}
-                  step={100}
+                  step="any"
                   value={calcMarginUsd}
                   onChange={(e) => setCalcMarginUsd(Number(e.target.value))}
                   className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
@@ -2508,7 +2532,7 @@ export function CrmSalesPanel({
                 <input
                   type="number"
                   min={0}
-                  step={50}
+                  step="any"
                   value={calcBonusUsd}
                   onChange={(e) => setCalcBonusUsd(Number(e.target.value))}
                   className="w-full px-3 py-2.5 text-sm tabular-nums bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A]"
@@ -2587,7 +2611,21 @@ export function CrmSalesPanel({
                 try {
                   await updateQuotationDetails({
                     quotation: editingQuotation,
-                    updates: quoteEditForm,
+                    updates: {
+                      customerName: quoteEditForm.customerName,
+                      customerCompany: quoteEditForm.customerCompany,
+                      vehicleTitle: quoteEditForm.vehicleTitle,
+                      destinationPortName: quoteEditForm.destinationPortName,
+                      fobVehicleUsd: Math.round((Number(quoteEditForm.fobVehicleJpy) || 0) / jpyRate),
+                      auctionFeeUsd: quoteEditForm.auctionFeeUsd,
+                      exportDocsUsd: quoteEditForm.exportDocsUsd,
+                      jevicInspectionUsd: quoteEditForm.jevicInspectionUsd,
+                      seaFreightUsd: Math.round((Number(quoteEditForm.seaFreightJpy) || 0) / jpyRate),
+                      marineInsuranceUsd: quoteEditForm.marineInsuranceUsd,
+                      status: quoteEditForm.status,
+                      validUntil: quoteEditForm.validUntil,
+                      notes: quoteEditForm.notes,
+                    },
                     actorRole: currentRole,
                     actorName: currentUser?.displayName || 'Super Admin',
                   });
@@ -2645,29 +2683,41 @@ export function CrmSalesPanel({
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                FOB Vehicle (USD)
+                FOB Vehicle (JPY ¥)
               </label>
-              <input
-                type="number"
-                value={quoteEditForm.fobVehicleUsd}
-                onChange={(e) =>
-                  setQuoteEditForm((f) => ({ ...f, fobVehicleUsd: Number(e.target.value) }))
-                }
-                className="auzio-input w-full tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  value={quoteEditForm.fobVehicleJpy}
+                  onChange={(e) =>
+                    setQuoteEditForm((f) => ({ ...f, fobVehicleJpy: Number(e.target.value) }))
+                  }
+                  className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                Sea Freight (USD)
+                Sea Freight (JPY ¥)
               </label>
-              <input
-                type="number"
-                value={quoteEditForm.seaFreightUsd}
-                onChange={(e) =>
-                  setQuoteEditForm((f) => ({ ...f, seaFreightUsd: Number(e.target.value) }))
-                }
-                className="auzio-input w-full tabular-nums"
-              />
+              <div className="flex items-stretch rounded-lg border border-[#CBD5E1] bg-white overflow-hidden">
+                <span className="inline-flex items-center px-2.5 bg-[#F1F5F9] border-r border-[#CBD5E1] text-[12px] font-bold text-[#0B1426] shrink-0">
+                  ¥ JPY
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  value={quoteEditForm.seaFreightJpy}
+                  onChange={(e) =>
+                    setQuoteEditForm((f) => ({ ...f, seaFreightJpy: Number(e.target.value) }))
+                  }
+                  className="w-full h-10 px-3 text-[13.5px] bg-white tabular-nums font-semibold text-[#0F172A] focus:outline-none"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#0F172A] mb-1">Status</label>
