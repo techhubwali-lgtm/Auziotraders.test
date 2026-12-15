@@ -17,7 +17,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { OFFICIAL_LOGO_URL } from '../../data/landingDefaults';
 import { isSuperAdminRole } from '../../data/permissions';
 import { GLOBAL_PORTS, getPortById } from '../../data/ports';
@@ -94,6 +94,8 @@ interface SalesRepDashboardPanelProps {
   onExitConsole?: () => void;
   onSignOut?: () => void;
   staffInitials?: string;
+  notificationBell?: ReactNode;
+  externalNavRequest?: { tab: 'leads' | 'orders' | 'customers'; orderId?: string; nonce: number } | null;
 }
 
 const CALL_STATUS_META: Record<
@@ -196,6 +198,8 @@ export function SalesRepDashboardPanel({
   onExitConsole,
   onSignOut,
   staffInitials = 'SR',
+  notificationBell,
+  externalNavRequest,
 }: SalesRepDashboardPanelProps) {
   const repUid = staffProfile?.uid || '';
   const repName = staffProfile?.displayName || 'Sales Rep';
@@ -221,6 +225,16 @@ export function SalesRepDashboardPanel({
   const [customerDetailTab, setCustomerDetailTab] = useState<CustomerPageTab>('cars');
   const [customerDetailAutoAddCar, setCustomerDetailAutoAddCar] = useState(false);
   const [pendingOpenOrderId, setPendingOpenOrderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!externalNavRequest) return;
+    setCustomerDetailUid(null);
+    setCustomerDetailAutoAddCar(false);
+    setActiveTab(externalNavRequest.tab);
+    if (externalNavRequest.orderId) {
+      setPendingOpenOrderId(externalNavRequest.orderId);
+    }
+  }, [externalNavRequest]);
 
   // ---------------------------------------------------------------------------
   // Scoped Data (Strictly this Sales Rep's own Leads, Customers & Deals)
@@ -931,8 +945,9 @@ export function SalesRepDashboardPanel({
               })}
             </nav>
 
-            {/* Right: User Profile + Clean Log out Button */}
+            {/* Right: Notification Bell + User Profile + Clean Log out Button */}
             <div className="flex items-center gap-2.5 shrink-0">
+              {notificationBell}
               <div className="hidden sm:flex items-center gap-2 pr-1">
                 <span className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                   {staffInitials}

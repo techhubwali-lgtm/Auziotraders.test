@@ -1,5 +1,5 @@
 import { Eraser, Hash, Paperclip, Send, Trash2, User } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isSuperAdminRole } from '../../data/permissions';
 import { uploadFileAsset } from '../../lib/firebase';
 import {
@@ -22,6 +22,9 @@ interface TeamMessagesPanelProps {
   users: UserProfile[];
   currentUser: UserProfile | null;
   currentRole?: UserRole;
+  initialChannel?: TeamChannelId | null;
+  initialDmPeerUid?: string | null;
+  onConsumedInitialThread?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -37,10 +40,24 @@ export function TeamMessagesPanel({
   users,
   currentUser,
   currentRole,
+  initialChannel,
+  initialDmPeerUid,
+  onConsumedInitialThread,
   onToast,
 }: TeamMessagesPanelProps) {
   const [activeChannel, setActiveChannel] = useState<TeamChannelId>('general');
   const [dmPeerUid, setDmPeerUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialDmPeerUid) {
+      setDmPeerUid(initialDmPeerUid);
+      onConsumedInitialThread?.();
+    } else if (initialChannel) {
+      setDmPeerUid(null);
+      setActiveChannel(initialChannel === 'operations' ? 'logistics' : initialChannel);
+      onConsumedInitialThread?.();
+    }
+  }, [initialChannel, initialDmPeerUid, onConsumedInitialThread]);
   const [body, setBody] = useState('');
   const [uploading, setUploading] = useState(false);
   const [pendingDeleteMsg, setPendingDeleteMsg] = useState<TeamChannelMessage | null>(null);

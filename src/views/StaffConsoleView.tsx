@@ -48,12 +48,18 @@ import { DocumentVaultPanel } from '../components/admin/DocumentVaultPanel';
 import { ExecutiveDashboardPanel } from '../components/admin/ExecutiveDashboardPanel';
 import { HrManagementPanel } from '../components/admin/HrManagementPanel';
 import { LogisticsContainerPanel } from '../components/admin/LogisticsContainerPanel';
+import {
+  LiveNotificationToastStack,
+  NotificationBellDropdown,
+  type UnifiedNotificationEntry,
+} from '../components/admin/NotificationBellAndToasts';
 import { OrdersManagerPanel } from '../components/admin/OrdersManagerPanel';
 import { ReportsPanel } from '../components/admin/ReportsPanel';
 import { SalesRepDashboardPanel } from '../components/admin/SalesRepDashboardPanel';
 import { TasksPanel } from '../components/admin/TasksPanel';
 import { TeamMessagesPanel } from '../components/admin/TeamMessagesPanel';
 import { UsersPermissionsPanel } from '../components/admin/UsersPermissionsPanel';
+import { useRealtimeNotifications, type LiveToastItem } from '../hooks/useRealtimeNotifications';
 import {
   ConfirmModal,
   EmptyState,
@@ -512,6 +518,14 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [systemHealth, setSystemHealth] = useState<SystemHealthResponse | null>(null);
+  const [pendingNotifOrderId, setPendingNotifOrderId] = useState<string | null>(null);
+  const [pendingNotifChannel, setPendingNotifChannel] = useState<TeamChannelId | null>(null);
+  const [pendingNotifDmUid, setPendingNotifDmUid] = useState<string | null>(null);
+  const [salesRepExternalNav, setSalesRepExternalNav] = useState<{
+    tab: 'leads' | 'orders' | 'customers';
+    orderId?: string;
+    nonce: number;
+  } | null>(null);
 
   // Super Admin Permanent Delete & Edit states for Inventory & Auctions
   const [deletingVehicle, setDeletingVehicle] = useState<Vehicle | null>(null);
@@ -907,21 +921,44 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     return results.slice(0, 10);
   }, [universalSearch, orders, vehicles, inquiries, financeRecords, role, staffProfile]);
 
-  // Scoped Notifications
-  const notifications = useMemo(() => {
-    const list: Array<{
-      id: string;
-      category: string;
-      title: string;
-      detail: string;
-      section: ConsoleSection;
-      urgent?: boolean;
-    }> = [];
+  // Real-time Firestore onSnapshot notifications + Web Audio chime + 5s bottom-right toasts
+  const {
+    liveItems,
+    liveToasts,
+    dismissToast: dismissLiveToast,
+    soundEnabled,
+    toggleSound,
+    testSound,
+  } = useRealtimeNotifications({
+    enabled: isAuthorizedStaff && props.isLiveFirestoreMode,
+    role,
+    currentUser: staffProfile,
+    scopedOrders: orders,
+  });
+
+  // Scoped Operational Summary Alerts + Real-Time Live Feed
+  const notifications = useMemo<UnifiedNotificationEntry[]>(() => {
+    const liveEntries: UnifiedNotificationEntry[] = liveItems.map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      category: item.category,
+      title: item.title,
+      detail: item.detail,
+      timestampMs: item.timestampMs,
+      section: item.destination,
+      targetOrderId: item.targetOrderId,
+      targetChannel: item.targetChannel,
+      targetDmUid: item.targetDmUid,
+      isLive: true,
+    }));
+
+    const summaryList: UnifiedNotificationEntry[] = [];
 
     const pendingReservations = vehicles.filter((v) => v.reservationStatus === 'pending');
     if (pendingReservations.length > 0 && isManagerPlusRole(role)) {
-      list.push({
+      summaryList.push({
         id: `n-res-${pendingReservations.length}`,
+        kind: 'request',
         category: 'Inventory',
         title: `${pendingReservations.length} vehicle reservation request(s)`,
         detail: 'Review and approve or decline rep reservation requests in Inventory.',
@@ -931,8 +968,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
     const pendingKyc = kycSubmissions.filter((k) => k.status === 'pending' || k.status === 'under_review');
     if (pendingKyc.length > 0 && (isManagerPlusRole(role) || role === 'accounts')) {
-      list.push({
+      summaryList.push({
         id: `n-kyc-${pendingKyc.length}`,
+        kind: 'request',
         category: 'KYC Review',
         title: `${pendingKyc.length} customer KYC submission(s) pending`,
         detail: 'Review dealer ID & company registration in CRM → KYC Review.',
@@ -942,8 +980,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
     const newLeads = inquiries.filter((i) => !i.archived && i.status === 'received');
     if (newLeads.length > 0 && can('crm', 'view')) {
-      list.push({
+      summaryList.push({
         id: `n-leads-${newLeads.length}`,
+        kind: 'request',
         category: 'CRM & Leads',
         title: `${newLeads.length} new buyer inquiry(s)`,
         detail: 'Follow up and issue CIF / UK landed quotations.',
@@ -953,8 +992,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
     const overdueFin = financeRecords.filter((f) => !f.archived && f.status === 'overdue');
     if (overdueFin.length > 0 && can('accounts', 'view')) {
-      list.push({
+      summaryList.push({
         id: `n-overdue-${overdueFin.length}`,
+        kind: 'order',
         category: 'Accounts',
         title: `${overdueFin.length} overdue invoice(s)`,
         detail: 'Review 30/60/90 aging in Accounts.',
@@ -965,8 +1005,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
 
     const pendingLeaves = hrLeaveRequests.filter((l) => l.status === 'pending');
     if (pendingLeaves.length > 0 && can('hr', 'view')) {
-      list.push({
+      summaryList.push({
         id: `n-leaves-${pendingLeaves.length}`,
+        kind: 'request',
         category: 'Human Resources',
         title: `${pendingLeaves.length} pending leave request(s)`,
         detail: 'Review in Human Resources → Leave.',
@@ -975,8 +1016,9 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     }
 
     if (systemHealth?.services?.aisStream?.stoppedAfterFailures && can('api_integrations', 'view')) {
-      list.push({
+      summaryList.push({
         id: 'n-ais-stopped',
+        kind: 'request',
         category: 'System Health',
         title: 'AISStream paused after 5 consecutive failures',
         detail: 'Check AISSTREAM_API_KEY and retry in API Integrations.',
@@ -985,12 +1027,72 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
       });
     }
 
-    return list;
-  }, [vehicles, kycSubmissions, inquiries, financeRecords, hrLeaveRequests, systemHealth, role, staffProfile]);
+    return [...liveEntries, ...summaryList];
+  }, [
+    liveItems,
+    vehicles,
+    kycSubmissions,
+    inquiries,
+    financeRecords,
+    hrLeaveRequests,
+    systemHealth,
+    role,
+    staffProfile,
+  ]);
 
-  const unreadNotifications = useMemo(
-    () => notifications.filter((n) => !readNotificationIds.includes(n.id)),
-    [notifications, readNotificationIds]
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setReadNotificationIds((prev) =>
+      Array.from(new Set([...prev, ...notifications.map((n) => n.id)]))
+    );
+  }, [notifications]);
+
+  const handleSelectNotification = useCallback(
+    (item: UnifiedNotificationEntry | LiveToastItem) => {
+      setReadNotificationIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+      setNotificationsOpen(false);
+      if ('toastId' in item) {
+        dismissLiveToast(item.toastId);
+      }
+
+      const targetSection = 'section' in item ? item.section : item.destination;
+
+      if (role === 'sales') {
+        if (item.targetOrderId || targetSection === 'orders') {
+          setSalesRepExternalNav({
+            tab: 'orders',
+            orderId: item.targetOrderId,
+            nonce: Date.now(),
+          });
+        } else {
+          setSalesRepExternalNav({
+            tab: 'leads',
+            nonce: Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (item.targetOrderId) {
+        setPendingNotifOrderId(item.targetOrderId);
+        setActiveSection('orders');
+        return;
+      }
+
+      if (targetSection === 'messages') {
+        if (item.targetDmUid) {
+          setPendingNotifDmUid(item.targetDmUid);
+          setPendingNotifChannel(null);
+        } else if (item.targetChannel) {
+          setPendingNotifChannel(item.targetChannel);
+          setPendingNotifDmUid(null);
+        }
+        setActiveSection('messages');
+        return;
+      }
+
+      setActiveSection(targetSection as ConsoleSection);
+    },
+    [role, dismissLiveToast]
   );
 
   // Inventory counts & filtering
@@ -1367,6 +1469,27 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           onExitConsole={onExitConsole}
           onSignOut={onSignOut}
           staffInitials={staffInitials}
+          externalNavRequest={salesRepExternalNav}
+          notificationBell={
+            <NotificationBellDropdown
+              open={notificationsOpen}
+              onToggle={() => setNotificationsOpen((o) => !o)}
+              onClose={() => setNotificationsOpen(false)}
+              notifications={notifications}
+              readIds={readNotificationIds}
+              onMarkAllRead={handleMarkAllNotificationsRead}
+              onSelectNotification={handleSelectNotification}
+              soundEnabled={soundEnabled}
+              onToggleSound={toggleSound}
+              onTestSound={testSound}
+              compact={true}
+            />
+          }
+        />
+        <LiveNotificationToastStack
+          toasts={liveToasts}
+          onDismiss={dismissLiveToast}
+          onSelect={handleSelectNotification}
         />
       </div>
     );
@@ -1644,84 +1767,23 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               )}
             </div>
 
-            {/* Notifications */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setNotificationsOpen((o) => !o);
-                  setProfileMenuOpen(false);
-                  setQuickMenuOpen(false);
-                }}
-                aria-label="Notifications"
-                className="relative w-10 h-10 inline-flex items-center justify-center rounded-[10px] border border-[#E5E7EB] text-[#111827] hover:bg-[#F7F8FA] cursor-pointer"
-              >
-                <Bell className="w-5 h-5" strokeWidth={1.75} />
-                {unreadNotifications.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#C8102E] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {unreadNotifications.length}
-                  </span>
-                )}
-              </button>
-
-              {notificationsOpen && (
-                <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white border border-[#E5E7EB] rounded-xl shadow-xl z-50 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#111827]">
-                      Notifications ({unreadNotifications.length})
-                    </span>
-                    {unreadNotifications.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setReadNotificationIds((prev) =>
-                            Array.from(new Set([...prev, ...notifications.map((n) => n.id)]))
-                          )
-                        }
-                        className="text-[12px] font-semibold text-[#C8102E] hover:underline cursor-pointer"
-                      >
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-                  {notifications.length === 0 ? (
-                    <div className="p-5 text-[13px] text-[#6B7280] text-center">
-                      No pending operational alerts.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-[#E5E7EB] max-h-96 overflow-y-auto">
-                      {notifications.map((n) => {
-                        const isRead = readNotificationIds.includes(n.id);
-                        return (
-                          <button
-                            key={n.id}
-                            type="button"
-                            onClick={() => {
-                              setReadNotificationIds((prev) =>
-                                prev.includes(n.id) ? prev : [...prev, n.id]
-                              );
-                              setActiveSection(n.section);
-                              setNotificationsOpen(false);
-                            }}
-                            className={`w-full text-left px-4 py-3 hover:bg-[#F7F8FA] cursor-pointer ${
-                              isRead ? 'opacity-60' : 'bg-[#FEF2F2]/60'
-                            }`}
-                          >
-                            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#C8102E]">
-                              {n.category}
-                            </div>
-                            <div className="text-[13px] font-semibold text-[#111827] mt-0.5">
-                              {n.title}
-                            </div>
-                            <div className="text-[12px] text-[#6B7280] mt-0.5">{n.detail}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            {/* Real-Time Notifications Bell & Sound Controls */}
+            <NotificationBellDropdown
+              open={notificationsOpen}
+              onToggle={() => {
+                setNotificationsOpen((o) => !o);
+                setProfileMenuOpen(false);
+                setQuickMenuOpen(false);
+              }}
+              onClose={() => setNotificationsOpen(false)}
+              notifications={notifications}
+              readIds={readNotificationIds}
+              onMarkAllRead={handleMarkAllNotificationsRead}
+              onSelectNotification={handleSelectNotification}
+              soundEnabled={soundEnabled}
+              onToggleSound={toggleSound}
+              onTestSound={testSound}
+            />
 
             {/* Subtle System Status (Dot + Text) */}
             <button
@@ -2763,6 +2825,8 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               currentRole={role}
               canCreateOrder={can('orders', 'create')}
               canAdvanceMilestone={can('orders', 'edit')}
+              initialSelectedOrderId={pendingNotifOrderId}
+              onConsumedInitialOrderId={() => setPendingNotifOrderId(null)}
               onToast={onNotify}
             />
           )}
@@ -2874,6 +2938,12 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
               users={users}
               currentUser={staffProfile}
               currentRole={role}
+              initialChannel={pendingNotifChannel}
+              initialDmPeerUid={pendingNotifDmUid}
+              onConsumedInitialThread={() => {
+                setPendingNotifChannel(null);
+                setPendingNotifDmUid(null);
+              }}
               onToast={onNotify}
             />
           )}
@@ -3213,6 +3283,13 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
           </div>
         </div>
       </SlideDrawer>
+
+      {/* Bottom-Right Real-Time Notification Toasts (Auto-dismiss after 5 seconds) */}
+      <LiveNotificationToastStack
+        toasts={liveToasts}
+        onDismiss={dismissLiveToast}
+        onSelect={handleSelectNotification}
+      />
     </div>
   );
 }

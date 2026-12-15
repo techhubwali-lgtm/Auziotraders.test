@@ -21,7 +21,7 @@ import {
   Upload,
   UserPlus,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isManagerPlusRole, isSuperAdminRole } from '../../data/permissions';
 import { GLOBAL_PORTS, TRADE_MILESTONE_META, TRADE_MILESTONE_ORDER } from '../../data/ports';
 import {
@@ -86,6 +86,8 @@ interface OrdersManagerPanelProps {
   currentRole: UserRole;
   canCreateOrder: boolean;
   canAdvanceMilestone: boolean;
+  initialSelectedOrderId?: string | null;
+  onConsumedInitialOrderId?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -194,6 +196,8 @@ export function OrdersManagerPanel({
   currentRole,
   canCreateOrder,
   canAdvanceMilestone,
+  initialSelectedOrderId,
+  onConsumedInitialOrderId,
   onToast,
 }: OrdersManagerPanelProps) {
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
@@ -229,6 +233,12 @@ export function OrdersManagerPanel({
 
   // Selected Order Slide-Over Drawer
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialSelectedOrderId) return;
+    setSelectedOrderId(initialSelectedOrderId);
+    onConsumedInitialOrderId?.();
+  }, [initialSelectedOrderId, onConsumedInitialOrderId]);
 
   // Import CSV & Manual Multi-Row Entry Modals
   const [showImportCsv, setShowImportCsv] = useState(false);

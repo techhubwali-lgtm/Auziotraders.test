@@ -324,7 +324,7 @@ service cloud.firestore {
     match /inquiries/{inquiryId} {
       allow create: if true; // Public website inquiry submission
       allow read: if hasActiveRole([
-          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
+          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts', 'operations'
         ]) ||
         ((resource.data.assignedRepUid == request.auth.uid ||
           !('assignedRepUid' in resource.data) ||
@@ -336,7 +336,7 @@ service cloud.firestore {
     }
 
     match /sourcingRequests/{requestId} {
-      allow read: if hasManagerRole() ||
+      allow read: if hasManagerRole() || hasActiveRole(['operations']) ||
         ((resource.data.assignedStaffId == request.auth.uid ||
           resource.data.assignedStaffId == '') && hasActiveRole(['team_lead', 'sales'])) ||
         (resource.data.teamLeadUid == request.auth.uid && hasActiveRole(['team_lead'])) ||
@@ -351,7 +351,7 @@ service cloud.firestore {
 
     match /quotations/{quoteId} {
       allow read: if hasActiveRole([
-          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts'
+          'owner', 'admin', 'sub_admin', 'manager', 'management', 'sales_manager', 'accounts', 'operations'
         ]) ||
         (resource.data.preparedByStaffId == request.auth.uid && hasActiveRole(['team_lead', 'sales'])) ||
         (resource.data.teamLeadUid == request.auth.uid && hasActiveRole(['team_lead'])) ||
