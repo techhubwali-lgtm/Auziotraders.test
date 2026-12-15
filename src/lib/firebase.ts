@@ -10,7 +10,12 @@ import {
   signOut,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
+import {
+  getDownloadURL,
+  getStorage,
+  ref,
+  uploadBytesResumable,
+} from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'techhub.wali@gmail.com';
@@ -149,12 +154,8 @@ export async function reauthenticateCurrentUser(password?: string): Promise<void
   await reauthenticateWithPopup(user, googleProvider);
 }
 
-// Session circuit-breaker: if Firebase Storage is unreachable or unconfigured,
-// skip waiting on subsequent uploads in the same session.
-let storageUnavailableForSession = false;
-
-const STORAGE_TIMEOUT_MS = 8000;
-const DECODE_TIMEOUT_MS = 6000;
+const STORAGE_UPLOAD_TIMEOUT_MS = 45000;
+const DECODE_TIMEOUT_MS = 10000;
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 
 function isImageFile(file: File): boolean {
@@ -217,6 +218,172 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   );
 }
 
+function uploadResumableToStorage(
+  storagePath: string,
+  payload: Blob | File,
+  contentType: string,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const storageRef = ref(storage, storagePath);
+  return withTimeout(
+    new Promise<string>((resolve, reject) => {
+      const task = uploadBytesResumable(storageRef, payload, {
+        contentType,
+        cacheControl: 'public, max-age=31536000',
+      });
+      task.on(
+        'state_changed',
+        (snapshot) => {
+          if (onProgress && snapshot.totalBytes > 0) {
+            const pct = Math.min(
+              99,
+              Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100)
+            );
+            onProgress(pct);
+          }
+        },
+        (err) => {
+          reject(err);
+        },
+        () => {
+          void getDownloadURL(task.snapshot.ref)
+            .then((url) => {
+              onProgress?.(100);
+              resolve(url);
+            })
+            .catch(reject);
+        }
+      );
+    }),
+    STORAGE_UPLOAD_TIMEOUT_MS,
+    'Firebase Storage upload timed out. Please check your connection and try again.'
+  );
+}
+
+/**
+ * Lightweight high-resolution client-side optimizer for Firebase Storage uploads.
+ * Resizes max dimension to 1920px at 0.85 WebP (or JPEG fallback) quality so
+ * teams can upload 10+ crisp high-res photos & auction sheets fast.
+ */
+async function optimizeHighResImageForStorage(
+  file: File,
+  maxDimension = 1920,
+  quality = 0.85
+): Promise<{ blob: Blob; contentType: string; ext: string }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const naturalW = Math.max(1, img.naturalWidth || img.width || 1);
+    const naturalH = Math.max(1, img.naturalHeight || img.height || 1);
+    const longest = Math.max(naturalW, naturalH);
+    const scale = longest > maxDimension ? maxDimension / longest : 1;
+    const targetW = Math.max(1, Math.round(naturalW * scale));
+    const targetH = Math.max(1, Math.round(naturalH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return {
+        blob: file,
+        contentType: file.type || 'image/jpeg',
+        ext: /\.png$/i.test(file.name) ? 'png' : 'jpg',
+      };
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    // Prefer crisp WebP at 0.85 quality, fallback to JPEG at 0.85 quality
+    const webpBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/webp', quality)
+    );
+    if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+      return { blob: webpBlob, contentType: 'image/webp', ext: 'webp' };
+    }
+
+    const jpegBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', quality)
+    );
+    if (jpegBlob && jpegBlob.size > 0) {
+      return { blob: jpegBlob, contentType: 'image/jpeg', ext: 'jpg' };
+    }
+
+    return {
+      blob: file,
+      contentType: file.type || 'image/jpeg',
+      ext: 'jpg',
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/**
+ * Direct Firebase Storage uploader for vehicle photos and Japanese auction sheets.
+ * Uploads to `vehicles/{stockCode}/{timestamp}_{filename}` via uploadBytesResumable
+ * and returns the lightweight HTTPS download URL — NEVER stores Base64 in Firestore.
+ */
+export async function uploadVehicleAssetToStorage(
+  stockCode: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<{ url: string; fileName: string; storagePath: string }> {
+  if (!auth.currentUser) {
+    throw new Error('Please sign in as an active staff member before uploading vehicle files.');
+  }
+
+  const safeStockCode =
+    (stockCode || 'UNASSIGNED')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32) || 'UNASSIGNED';
+
+  const rawBaseName = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'asset';
+  const isImage = isImageFile(file);
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+  if (!isImage && !isPdf) {
+    throw new Error('Unsupported file type. Please upload JPG, PNG, WebP, or PDF files.');
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('File exceeds the 15 MB upload limit.');
+  }
+
+  let uploadPayload: Blob | File = file;
+  let contentType = isPdf ? 'application/pdf' : file.type || 'image/jpeg';
+  let finalFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  if (isImage) {
+    const optimized = await optimizeHighResImageForStorage(file, 1920, 0.85);
+    uploadPayload = optimized.blob;
+    contentType = optimized.contentType;
+    finalFileName = `${rawBaseName}.${optimized.ext}`;
+  }
+
+  const storagePath = `vehicles/${safeStockCode}/${Date.now()}_${finalFileName}`;
+
+  try {
+    const url = await uploadResumableToStorage(storagePath, uploadPayload, contentType, onProgress);
+    return { url, fileName: file.name, storagePath };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'storage/unauthorized') {
+      throw new Error(
+        'Firebase Storage permission denied for vehicles/**. Verify your staff account is active and storage rules are deployed.'
+      );
+    }
+    throw new Error(
+      err instanceof Error
+        ? `Cloud photo upload failed: ${err.message}`
+        : 'Failed to upload file to Firebase Storage. Please try again.'
+    );
+  }
+}
+
 async function compressImageToSafeDataUrl(
   file: File,
   folder: string
@@ -263,7 +430,6 @@ async function compressImageToSafeDataUrl(
     let outMime = preserveAlpha ? 'image/png' : 'image/jpeg';
 
     if (preserveAlpha) {
-      // Try WebP first (much smaller with full alpha transparency), fallback to PNG
       const dims = [initialMaxDim, 480, 360, 280];
       for (const dim of dims) {
         const webpCandidate = renderScaled(dim, 'image/webp', 0.85);
@@ -279,7 +445,6 @@ async function compressImageToSafeDataUrl(
           break;
         }
       }
-      // Last-resort JPEG if an enormous photo was named "logo.png"
       if (dataUrl.length > maxDataUrlChars) {
         dataUrl = renderScaled(480, 'image/jpeg', 0.78);
         outMime = 'image/jpeg';
@@ -315,8 +480,8 @@ async function compressImageToSafeDataUrl(
 }
 
 /**
- * Upload a file (image or PDF/document) with fast client-side image compression
- * and a strict 3-second Firebase Storage timeout before instant fallback.
+ * General-purpose file uploader (documents, KYC, HR, branding) using uploadBytesResumable
+ * to Firebase Storage first, with a bounded inline fallback for non-vehicle metadata.
  */
 export async function uploadFileAsset(
   folder: string,
@@ -326,8 +491,6 @@ export async function uploadFileAsset(
   const storagePath = `${folder}/${Date.now()}_${safeName}`;
   const image = isImageFile(file);
 
-  // Step 1: For images, optimize on the client first so both Storage and inline fallback are fast & size-safe.
-  let preparedDataUrl: string | null = null;
   let uploadPayload: Blob | File = file;
   let contentType =
     file.type ||
@@ -339,34 +502,26 @@ export async function uploadFileAsset(
           ? 'image/jpeg'
           : 'application/octet-stream');
 
-  if (image) {
-    const compressed = await compressImageToSafeDataUrl(file, folder);
-    preparedDataUrl = compressed.dataUrl;
-    uploadPayload = compressed.blob;
-    contentType = compressed.mimeType;
+  if (image && !shouldPreserveTransparency(folder, file)) {
+    const optimized = await optimizeHighResImageForStorage(file, 1920, 0.85);
+    uploadPayload = optimized.blob;
+    contentType = optimized.contentType;
   }
 
-  // Step 2: Try Firebase Storage with a hard 3-second cap (covers both uploadBytes + getDownloadURL).
-  if (!storageUnavailableForSession) {
-    try {
-      const storageRef = ref(storage, storagePath);
-      const url = await withTimeout(
-        (async () => {
-          const snapshot = await uploadBytes(storageRef, uploadPayload, { contentType });
-          return await getDownloadURL(snapshot.ref);
-        })(),
-        STORAGE_TIMEOUT_MS,
-        'Storage upload timeout'
-      );
-      return { url, fileName: file.name, storageMode: 'firebase_storage' };
-    } catch {
-      storageUnavailableForSession = true;
+  try {
+    const url = await uploadResumableToStorage(storagePath, uploadPayload, contentType);
+    return { url, fileName: file.name, storageMode: 'firebase_storage' };
+  } catch (storageErr) {
+    // For vehicle paths, never fall back to Base64 in Firestore
+    if (folder.startsWith('vehicles')) {
+      throw storageErr;
     }
   }
 
-  // Step 3: Instant fallback to compressed inline data URI (images already compressed above).
-  if (preparedDataUrl) {
-    return { url: preparedDataUrl, fileName: file.name, storageMode: 'inline_data' };
+  // Fallback for small non-vehicle assets if Storage is temporarily unreachable
+  if (image) {
+    const compressed = await compressImageToSafeDataUrl(file, folder);
+    return { url: compressed.dataUrl, fileName: file.name, storageMode: 'inline_data' };
   }
 
   if (file.size > 650 * 1024) {

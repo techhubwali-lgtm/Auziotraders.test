@@ -386,6 +386,7 @@ export interface SourcingRequest {
   colorPref: string;
   quantity: number;
   maxBudgetUsd: number;
+  maxBudgetJpy?: number;
   budgetCurrency: CurrencyCode;
   destinationCountry: string;
   destinationPortId: string;
@@ -1008,6 +1009,9 @@ export interface HrEmployee {
   commissionRatePct: number;
   commissionTier?: string;
   perVehicleCommissionPkr?: number;
+  commissionPerVehicle?: number;
+  commissionEarnedPkr?: number;
+  commissionEarned?: number;
   cnicDocStatus?: HrDocStatus;
   cnicDocUrl?: string;
   offerLetterStatus?: HrDocStatus;

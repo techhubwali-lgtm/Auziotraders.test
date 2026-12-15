@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
-  FileText,
   Filter,
   Gavel,
   GitCompare,
@@ -19,6 +18,7 @@ import {
   Lock,
   LogIn,
   MapPin,
+  MessageCircle,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -38,13 +38,15 @@ import { CatalogSidebar } from '../components/CatalogSidebar';
 import { JpDirectDealersStock } from '../components/JpDirectDealersStock';
 import { VehicleImage } from '../components/VehicleImage';
 import { CardSkeletonGrid, SmoothCountUp } from '../components/ui/DesignSystem';
-import { calculateCif, formatJpyConverted, formatMoney, getPortById } from '../data/ports';
+import { getPortById } from '../data/ports';
 import { EN_COPY } from '../i18n/en';
 import { fetchAuctionMeta, searchLiveAuctions } from '../services/auctionFeedService';
 import { fetchCachedDealerStock } from '../services/carapisClient';
 import { fetchJpDirectCachedListings } from '../services/jpDirectDealersClient';
 import {
+  EXPORT_MAKES,
   PRICE_TIERS,
+  type AuctionMinGradeFilter,
   type CatalogFilterState,
   type CatalogSortKey,
   matchesAuctionDay,
@@ -60,15 +62,24 @@ import {
   matchesTransmission,
   normalizeBodyTypeLabel,
 } from '../utils/catalogFilterUtils';
-import { calculateUkLandedEstimate, formatDateTime } from '../utils/formatters';
+import {
+  buildVehicleWhatsAppUrl,
+  formatDateTime,
+  getVehicleFixedPriceJpy,
+} from '../utils/formatters';
 import type {
   AuctionFeedTable,
+  BodyType,
   CatalogSourceMode,
   CifBreakdown,
   CompanySettings,
   CurrencyCode,
+  DrivetrainType,
+  FuelType,
+  JpDirectListing,
   LiveAuctionFeedMode,
   LiveAuctionMetaResponse,
+  TransmissionType,
   UserProfile,
   Vehicle,
 } from '../types/portal';
@@ -137,6 +148,89 @@ const INITIAL_FILTERS: CatalogFilterState = {
 
 const JAPAN_ORIGIN_PORTS = ['Yokohama', 'Nagoya', 'Kobe', 'Osaka', 'Hakata'];
 
+function normalizeJpFuel(raw: string): FuelType {
+  const s = (raw || '').toLowerCase();
+  if (s.includes('hybrid') || s.includes('hv') || s.includes('phev')) return 'Hybrid';
+  if (s.includes('diesel')) return 'Diesel';
+  if (s.includes('ev') || s.includes('electric')) return 'Electric';
+  return 'Petrol';
+}
+
+function normalizeJpTransmission(raw: string): TransmissionType {
+  const s = (raw || '').toLowerCase();
+  if (s.includes('mt') || s.includes('manual')) return 'Manual';
+  if (s.includes('cvt')) return 'CVT';
+  return 'Automatic';
+}
+
+function normalizeJpDrivetrain(raw: string): DrivetrainType {
+  const s = (raw || '').toLowerCase();
+  if (s.includes('4wd') || s.includes('4x4')) return '4WD';
+  if (s.includes('awd')) return 'AWD';
+  return '2WD';
+}
+
+function normalizeJpBodyType(raw: string): BodyType {
+  const s = `${normalizeBodyTypeLabel(raw || '')} ${raw || ''}`.toLowerCase();
+  if (s.includes('pickup') || s.includes('truck')) return 'Pickup';
+  if (s.includes('sedan')) return 'Sedan';
+  if (s.includes('hatch') || s.includes('kei')) return 'Hatchback';
+  if (s.includes('van') || s.includes('mpv') || s.includes('minivan')) return 'Van';
+  if (s.includes('coupe') || s.includes('sport')) return 'Coupe';
+  if (s.includes('wagon') || s.includes('estate')) return 'Wagon';
+  return 'SUV';
+}
+
+function jpDirectToVehicle(item: JpDirectListing, jpyPerUsd: number): Vehicle {
+  const safeRate = jpyPerUsd > 0 ? jpyPerUsd : 154;
+  const exactJpy = Math.max(0, Math.round(item.priceJpy || item.totalPriceJpy || 0));
+  const fobUsd = exactJpy > 0 ? Math.round(exactJpy / safeRate) : 0;
+  return {
+    id: `jpdirect-${item.refId}`,
+    stockCode: item.refId,
+    listingType: 'partner_stock',
+    auctionDate: item.cachedAt || '',
+    make: item.make || 'Japan Dealer',
+    model: item.model || item.title || 'Vehicle',
+    trim: item.trim || '',
+    year: item.year || new Date().getFullYear(),
+    chassisCode: item.chassisCode || item.refId,
+    mileageKm: item.mileageKm || 0,
+    engineCc: item.engineCc || 0,
+    fuelType: normalizeJpFuel(item.fuelType),
+    transmission: normalizeJpTransmission(item.transmission),
+    drivetrain: normalizeJpDrivetrain(item.drivetrain),
+    steering: 'RHD',
+    exteriorColor: item.color || 'Verified',
+    bodyType: normalizeJpBodyType(item.bodyType),
+    originPort: 'Yokohama',
+    volumeM3: 15,
+    fobPriceUsd: fobUsd,
+    fobPriceJpy: exactJpy,
+    sellingCurrency: 'JPY',
+    status: 'available',
+    featured: false,
+    images: item.photos && item.photos.length > 0 ? item.photos : [],
+    features: item.equipment || [],
+    auctionReport: {
+      exteriorGrade: item.repairHistory === 'No Repair History' ? '4.5' : '4',
+      interiorGrade: 'B',
+      auctionHouse: item.sourceLabel || 'JP Direct Dealer',
+      lotNumber: item.refId,
+      inspectionDate: item.cachedAt ? item.cachedAt.slice(0, 10) : '',
+      inspectorNotes: `${item.sourceLabel} · ${item.location || item.prefecture || 'Japan'} · ${item.repairHistory}`,
+      mechanicalStatus: {
+        engine: 'Verified by JP Dealer',
+        transmission: 'Verified by JP Dealer',
+        suspension: 'Verified by JP Dealer',
+        airConditioning: 'Verified by JP Dealer',
+        frame: item.repairHistory || 'Verified',
+      },
+      panelMarks: {},
+    },
+  };
+}
+
 export function CatalogView({
   vehicles,
   currency,
@@ -161,9 +255,7 @@ export function CatalogView({
   onToggleCompare,
   onToggleSavedVehicle,
   onSelectVehicle,
-  onOpenProforma,
   onStartBidRequest,
-  onRequestShippingQuote,
   onOpenSourcingWizard,
   onOpenWorkflowStatus,
   onNavigateShipping,
@@ -171,6 +263,11 @@ export function CatalogView({
   const [sourceMode, setSourceModeState] = useState<CatalogSourceMode>(
     externalSourceMode || 'curated'
   );
+  // In embedded homepage mode, default to unified 'all' tab showing Auzio Stock + JP Direct + Live Auctions
+  const [embeddedAllMode, setEmbeddedAllMode] = useState<boolean>(
+    embedded && (!externalSourceMode || externalSourceMode === 'curated')
+  );
+  const [jpDirectCachedItems, setJpDirectCachedItems] = useState<JpDirectListing[]>([]);
   const [jpDirectAvailableCount, setJpDirectAvailableCount] = useState<number>(0);
   const [jpDirectCachedCount, setJpDirectCachedCount] = useState<number>(0);
   const [jpDirectLastSyncedAt, setJpDirectLastSyncedAt] = useState<string | null>(null);
@@ -201,6 +298,9 @@ export function CatalogView({
   useEffect(() => {
     if (externalSourceMode) {
       setSourceModeState(externalSourceMode);
+      if (externalSourceMode !== 'curated') {
+        setEmbeddedAllMode(false);
+      }
     }
   }, [externalSourceMode]);
 
@@ -230,7 +330,6 @@ export function CatalogView({
   const [liveRefreshTick, setLiveRefreshTick] = useState(0);
 
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
-  const fmt = (usd: number) => formatMoney(usd, currency, liveFxRates || settings.exchangeRates);
 
   // Fetch live make/model metadata + Goo-net/CarSensor & JP Direct Dealers cached counts once on mount
   useEffect(() => {
@@ -251,6 +350,7 @@ export function CatalogView({
     void fetchJpDirectCachedListings(controller.signal)
       .then((res) => {
         if (!active || controller.signal.aborted) return;
+        setJpDirectCachedItems(res.listings || []);
         setJpDirectAvailableCount(res.totalAvailableCount || res.totalCached);
         setJpDirectCachedCount(res.totalCached || 0);
         setJpDirectLastSyncedAt(res.lastSyncedAt || null);
@@ -372,6 +472,7 @@ export function CatalogView({
 
   const handleSelectCuratedCategory = useCallback(
     (patch: Partial<CatalogFilterState>) => {
+      setEmbeddedAllMode(false);
       setSourceMode('curated');
       updateFilters(patch);
     },
@@ -379,9 +480,12 @@ export function CatalogView({
   );
 
   const handleSelectLiveAuctionsFromSidebar = useCallback(() => {
+    setEmbeddedAllMode(false);
     setSourceMode('live_auctions');
     setLivePage(1);
   }, [setSourceMode]);
+
+  const jpyRateForDisplay = liveFxRates?.JPY || settings.exchangeRates.JPY || 152;
 
   // Publicly browseable curated Firestore vehicles exclude archived units
   const visibleCuratedVehicles = useMemo(
@@ -389,9 +493,32 @@ export function CatalogView({
     [vehicles]
   );
 
+  // Convert cached JP Direct Dealer listings into Vehicle cards for unified "All Car Options" grid
+  const jpDirectAsVehicles = useMemo(
+    () => jpDirectCachedItems.slice(0, 48).map((item) => jpDirectToVehicle(item, jpyRateForDisplay)),
+    [jpDirectCachedItems, jpyRateForDisplay]
+  );
+
+  // Unified list for the embedded "All Car Options" homepage tab (Auzio Stock first, then JP Direct Dealers & loaded live lots)
+  const allCombinedVehicles = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Vehicle[] = [];
+    for (const v of [...visibleCuratedVehicles, ...jpDirectAsVehicles, ...liveItems]) {
+      if (!seen.has(v.id)) {
+        seen.add(v.id);
+        combined.push(v);
+      }
+    }
+    return combined;
+  }, [visibleCuratedVehicles, jpDirectAsVehicles, liveItems]);
+
   // Active source dataset for counts & filtering
   const activeBaseVehicles =
-    sourceMode === 'live_auctions' ? liveItems : visibleCuratedVehicles;
+    embedded && embeddedAllMode
+      ? allCombinedVehicles
+      : sourceMode === 'live_auctions'
+        ? liveItems
+        : visibleCuratedVehicles;
 
   const isLiveAjes =
     liveFeedMode === 'ajes_api' ||
@@ -551,7 +678,11 @@ export function CatalogView({
           v.make.toLowerCase() !== filters.make.toLowerCase()
         )
           return false;
-        if (filters.model !== 'ALL' && v.model.toLowerCase() !== filters.model.toLowerCase())
+        if (
+          filters.model !== 'ALL' &&
+          filters.model.trim() !== '' &&
+          !`${v.model} ${v.trim}`.toLowerCase().includes(filters.model.trim().toLowerCase())
+        )
           return false;
         if (sourceMode === 'curated') {
           if (
@@ -623,12 +754,13 @@ export function CatalogView({
           const approxJpy =
             v.auctionSourceMeta?.rawAvgPriceJpy ||
             v.auctionSourceMeta?.rawStartPriceJpy ||
+            getVehicleFixedPriceJpy(v, jpyPerUsd) ||
             Math.round(v.fobPriceUsd * jpyPerUsd);
           if (!matchesPriceJpyRange(approxJpy, filters.priceJpyRange)) return false;
         }
         const qRaw = filters.searchQuery.trim();
         if (qRaw) {
-          if (sourceMode === 'curated') {
+          if (sourceMode === 'curated' || (embedded && embeddedAllMode)) {
             const hay = `${v.stockCode} ${v.make} ${v.model} ${v.trim} ${v.chassisCode} ${v.year} ${v.exteriorColor} ${v.originPort} ${v.bodyType} ${v.fuelType}`;
             if (!matchesSearchTokens(hay, qRaw)) return false;
           } else if (sourceMode === 'live_auctions') {
@@ -662,6 +794,8 @@ export function CatalogView({
   }, [
     activeBaseVehicles,
     sourceMode,
+    embedded,
+    embeddedAllMode,
     filters,
     sortBy,
     currency,
@@ -848,8 +982,836 @@ export function CatalogView({
       ? carapisLastSyncedAt || jpDirectLastSyncedAt
       : jpDirectLastSyncedAt || carapisLastSyncedAt;
 
+  // Unified makes across all export brands, yard stock, live auctions, and JP dealers
+  const embeddedQuickMakes = useMemo(() => {
+    const map = new Map<string, string>();
+    const addMake = (name?: string) => {
+      const clean = (name || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, clean);
+    };
+    for (const mk of EXPORT_MAKES) addMake(mk);
+    for (const v of allCombinedVehicles) addMake(v.make);
+    if (liveMeta?.makes) {
+      for (const m of liveMeta.makes) addMake(m.name);
+    }
+    if (jpDirectSummary?.makeCounts) {
+      for (const mk of Object.keys(jpDirectSummary.makeCounts)) addMake(mk);
+    }
+    if (dealerStockSummary?.makeCounts) {
+      for (const mk of Object.keys(dealerStockSummary.makeCounts)) addMake(mk);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [allCombinedVehicles, liveMeta, jpDirectSummary, dealerStockSummary]);
+
+  // Unified models for the searchable Model datalist (filtered by selected Make when set)
+  const embeddedQuickModels = useMemo(() => {
+    const map = new Map<string, string>();
+    const selectedMakeLower = filters.make !== 'ALL' ? filters.make.toLowerCase() : '';
+    const addModel = (modelName?: string) => {
+      const clean = (modelName || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, clean);
+    };
+    for (const v of allCombinedVehicles) {
+      if (selectedMakeLower && v.make.toLowerCase() !== selectedMakeLower) continue;
+      addModel(v.model);
+    }
+    const mergeModelMap = (
+      modelsByMake?: Record<string, { name: string; count?: number }[]>
+    ) => {
+      if (!modelsByMake) return;
+      for (const [mk, list] of Object.entries(modelsByMake)) {
+        if (selectedMakeLower && mk.toLowerCase() !== selectedMakeLower) continue;
+        for (const item of list) addModel(item.name);
+      }
+    };
+    mergeModelMap(liveMeta?.modelsByMake);
+    mergeModelMap(jpDirectSummary?.modelsByMake);
+    mergeModelMap(dealerStockSummary?.modelsByMake);
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [allCombinedVehicles, filters.make, liveMeta, jpDirectSummary, dealerStockSummary]);
+
+  const hasEmbeddedQuickFilter =
+    Boolean(filters.searchQuery.trim()) ||
+    filters.make !== 'ALL' ||
+    (filters.model !== 'ALL' && Boolean(filters.model.trim())) ||
+    (Boolean(filters.minGrade) && filters.minGrade !== 'ALL') ||
+    filters.fuel !== 'ALL' ||
+    filters.transmission !== 'ALL' ||
+    Boolean(filters.yearMin) ||
+    Boolean(filters.yearMax) ||
+    Boolean(filters.maxMileageKm) ||
+    (Boolean(filters.priceJpyRange) && filters.priceJpyRange !== 'ALL');
+
+  const activeEmbeddedTab: 'all' | CatalogSourceMode = embeddedAllMode ? 'all' : sourceMode;
+
+  const totalAllOptionsCount =
+    visibleCuratedVehicles.length +
+    (jpDirectAvailableCount || jpDirectCachedItems.length) +
+    (liveMeta?.totalEstimatedLots || liveItems.length);
+
+  // =========================================================================
+  // COMPACT ABOVE-THE-FOLD HOMEPAGE STOREFRONT (embedded === true)
+  // =========================================================================
+  if (embedded) {
+    return (
+      <div id="stock-results" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4">
+        {/* Row 1: 4 Prominent Vehicle Source Tabs with Live Counts */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Vehicle inventory sources"
+            className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          >
+            {/* Tab 1: All Car Options */}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeEmbeddedTab === 'all'}
+              onClick={() => {
+                setEmbeddedAllMode(true);
+                setSourceMode('curated');
+                updateFilters({ listingType: 'ALL', physicalStockOnly: false, todaysOfferOnly: false });
+              }}
+              className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                activeEmbeddedTab === 'all'
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-[#0F172A]'
+              }`}
+            >
+              <span>All Car Options</span>
+              <span
+                className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded font-semibold ${
+                  activeEmbeddedTab === 'all'
+                    ? 'bg-white/15 text-white'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {totalAllOptionsCount.toLocaleString()}
+              </span>
+            </button>
+
+            {/* Tab 2: Auzio Physical Stock */}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeEmbeddedTab === 'curated'}
+              onClick={() => {
+                setEmbeddedAllMode(false);
+                setSourceMode('curated');
+                updateFilters({ listingType: 'ALL', physicalStockOnly: false, todaysOfferOnly: false });
+              }}
+              className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                activeEmbeddedTab === 'curated'
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-[#0F172A]'
+              }`}
+            >
+              <ShieldCheck
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  activeEmbeddedTab === 'curated' ? 'text-emerald-400' : 'text-emerald-600'
+                }`}
+                strokeWidth={2}
+              />
+              <span>Auzio Physical Stock</span>
+              <span
+                className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded font-semibold ${
+                  activeEmbeddedTab === 'curated'
+                    ? 'bg-white/15 text-white'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {visibleCuratedVehicles.length.toLocaleString()}
+              </span>
+            </button>
+
+            {/* Tab 3: Live Japanese Auctions */}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeEmbeddedTab === 'live_auctions'}
+              onClick={() => {
+                setEmbeddedAllMode(false);
+                setSourceMode('live_auctions');
+                setLivePage(1);
+              }}
+              className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                activeEmbeddedTab === 'live_auctions'
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-[#0F172A]'
+              }`}
+            >
+              {isAuthenticated ? (
+                <Radio
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    activeEmbeddedTab === 'live_auctions' ? 'text-[#F87171]' : 'text-[#DC2626]'
+                  }`}
+                  strokeWidth={2}
+                />
+              ) : (
+                <Lock
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    activeEmbeddedTab === 'live_auctions' ? 'text-[#F87171]' : 'text-[#DC2626]'
+                  }`}
+                  strokeWidth={2}
+                />
+              )}
+              <span>Live Japanese Auctions</span>
+              {(liveMeta?.totalEstimatedLots || liveItems.length) > 0 && (
+                <span
+                  className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded font-semibold ${
+                    activeEmbeddedTab === 'live_auctions'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'bg-red-50 text-[#DC2626]'
+                  }`}
+                >
+                  {(liveMeta?.totalEstimatedLots || liveItems.length).toLocaleString()}
+                </span>
+              )}
+            </button>
+
+            {/* Tab 4: JP Direct Dealers */}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeEmbeddedTab === 'jp_direct_dealers'}
+              onClick={() => {
+                setEmbeddedAllMode(false);
+                setSourceMode('jp_direct_dealers');
+              }}
+              className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                activeEmbeddedTab === 'jp_direct_dealers'
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-[#0F172A]'
+              }`}
+            >
+              <Globe2
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  activeEmbeddedTab === 'jp_direct_dealers' ? 'text-sky-300' : 'text-slate-500'
+                }`}
+                strokeWidth={2}
+              />
+              <span>JP Direct Dealers</span>
+              {(jpDirectAvailableCount || jpDirectCachedItems.length) > 0 && (
+                <span
+                  className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded font-semibold ${
+                    activeEmbeddedTab === 'jp_direct_dealers'
+                      ? 'bg-white/15 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {(jpDirectAvailableCount || jpDirectCachedItems.length).toLocaleString()}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* Secondary Dealer Portal Switch (Goo-net & CarSensor) */}
+          {carapisAvailableCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setEmbeddedAllMode(false);
+                setSourceMode('dealer_stock');
+              }}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                activeEmbeddedTab === 'dealer_stock'
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:text-[#0F172A] hover:bg-slate-100'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Goo-net &amp; CarSensor</span>
+              <span className="tabular-nums text-[11px] opacity-80">
+                ({carapisAvailableCount.toLocaleString()})
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Row 2: Comprehensive Multi-Criteria Search Filter Bar (All Makes, Models, Years, Grade, Fuel, Transmission, Mileage, JPY Range) */}
+        <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-2.5 space-y-2">
+          {/* Sub-row 1: Universal Search, Make, Model, Auction Grade, Destination Port, Reset */}
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+            <div className="relative flex-1 min-w-[210px]">
+              <Search
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.75}
+              />
+              <input
+                type="text"
+                value={filters.searchQuery}
+                onChange={(e) => updateFilters({ searchQuery: e.target.value })}
+                placeholder="Search any car, make, model, chassis, lot #..."
+                aria-label="Search any car, make, model, chassis, or lot number"
+                className="w-full h-9 pl-9 pr-3 rounded-lg bg-white border border-slate-200 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A]"
+              />
+            </div>
+
+            <select
+              aria-label="Filter by Make"
+              value={filters.make}
+              onChange={(e) => updateFilters({ make: e.target.value, model: 'ALL' })}
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F172A] cursor-pointer min-w-[130px]"
+            >
+              <option value="ALL">All Makes</option>
+              {embeddedQuickMakes.map((mk) => (
+                <option key={mk} value={mk}>
+                  {mk}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative min-w-[140px] flex-1 lg:flex-none lg:w-44">
+              <input
+                type="text"
+                list="embedded-catalog-models"
+                aria-label="Filter by Model"
+                value={filters.model === 'ALL' ? '' : filters.model}
+                onChange={(e) =>
+                  updateFilters({
+                    model: e.target.value.trim() ? e.target.value : 'ALL',
+                  })
+                }
+                placeholder="Any Model (e.g. Prius)"
+                className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A]"
+              />
+              <datalist id="embedded-catalog-models">
+                {embeddedQuickModels.map((mod) => (
+                  <option key={mod} value={mod} />
+                ))}
+              </datalist>
+            </div>
+
+            <select
+              aria-label="Filter by Auction Grade"
+              value={filters.minGrade || 'ALL'}
+              onChange={(e) => {
+                const val = e.target.value as AuctionMinGradeFilter;
+                updateFilters({
+                  minGrade: val,
+                  highGradeOnly: val === '4.5' || val === '5',
+                });
+              }}
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-sm text-[#0F172A] focus:outline-none focus:border-[#0F172A] cursor-pointer min-w-[130px]"
+            >
+              <option value="ALL">Any Grade</option>
+              <option value="5">Grade 5 / S</option>
+              <option value="4.5">Grade 4.5+</option>
+              <option value="4">Grade 4+</option>
+              <option value="3.5">Grade 3.5+</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={onNavigateShipping}
+              title="Change destination port"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-white border border-slate-200 hover:border-slate-300 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#DC2626] shrink-0" strokeWidth={2} />
+              <span>Port: {activePort.name}</span>
+            </button>
+
+            {hasEmbeddedQuickFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg bg-white border border-slate-200 hover:border-slate-300 text-xs font-semibold text-slate-600 hover:text-[#0F172A] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={2} />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+
+          {/* Sub-row 2: Fuel Type, Transmission, Year Range (Min/Max), Max Mileage (km), Price Range (JPY) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <select
+              aria-label="Filter by Fuel Type"
+              value={filters.fuel}
+              onChange={(e) => updateFilters({ fuel: e.target.value })}
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-[#0F172A] focus:outline-none focus:border-[#0F172A] cursor-pointer"
+            >
+              <option value="ALL">All Fuel Types</option>
+              <option value="Petrol">Petrol</option>
+              <option value="Hybrid">Hybrid</option>
+              <option value="Diesel">Diesel</option>
+              <option value="Electric">Electric (EV)</option>
+            </select>
+
+            <select
+              aria-label="Filter by Transmission"
+              value={filters.transmission}
+              onChange={(e) => updateFilters({ transmission: e.target.value })}
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-[#0F172A] focus:outline-none focus:border-[#0F172A] cursor-pointer"
+            >
+              <option value="ALL">All Transmissions</option>
+              <option value="Automatic">Automatic</option>
+              <option value="CVT">CVT</option>
+              <option value="Manual">Manual</option>
+            </select>
+
+            <input
+              type="number"
+              min={1980}
+              max={2027}
+              step="1"
+              aria-label="Minimum Year"
+              value={filters.yearMin}
+              onChange={(e) => updateFilters({ yearMin: e.target.value })}
+              placeholder="Min Year (e.g. 2015)"
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A] tabular-nums"
+            />
+
+            <input
+              type="number"
+              min={1980}
+              max={2027}
+              step="1"
+              aria-label="Maximum Year"
+              value={filters.yearMax}
+              onChange={(e) => updateFilters({ yearMax: e.target.value })}
+              placeholder="Max Year (e.g. 2026)"
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A] tabular-nums"
+            />
+
+            <select
+              aria-label="Filter by Max Mileage (km)"
+              value={filters.maxMileageKm}
+              onChange={(e) => updateFilters({ maxMileageKm: e.target.value })}
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-[#0F172A] focus:outline-none focus:border-[#0F172A] cursor-pointer tabular-nums"
+            >
+              <option value="">Any Mileage (km)</option>
+              <option value="30000">Up to 30,000 km</option>
+              <option value="50000">Up to 50,000 km</option>
+              <option value="80000">Up to 80,000 km</option>
+              <option value="100000">Up to 100,000 km</option>
+              <option value="150000">Up to 150,000 km</option>
+              <option value="200000">Up to 200,000 km</option>
+            </select>
+
+            <select
+              aria-label="Filter by Price Range (JPY)"
+              value={filters.priceJpyRange || 'ALL'}
+              onChange={(e) =>
+                updateFilters({
+                  priceJpyRange: e.target.value as CatalogFilterState['priceJpyRange'],
+                })
+              }
+              className="h-9 px-2.5 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-[#0F172A] focus:outline-none focus:border-[#0F172A] cursor-pointer tabular-nums"
+            >
+              <option value="ALL">All JPY Ranges</option>
+              <option value="under_1m">Under ¥1,000,000</option>
+              <option value="1m_2m">¥1,000,000 – ¥2,000,000</option>
+              <option value="2m_3_5m">¥2,000,000 – ¥3,500,000</option>
+              <option value="3_5m_5m">¥3,500,000 – ¥5,000,000</option>
+              <option value="over_5m">Over ¥5,000,000</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="catalog-listings-anchor" className="scroll-mt-20" />
+
+        {/* Row 3: Active Tab Content */}
+        {activeEmbeddedTab === 'dealer_stock' ? (
+          <CarapisDealerStock
+            currency={currency}
+            settings={settings}
+            liveFxRates={liveFxRates}
+            jpyFxRates={jpyFxRates}
+            selectedPortId={selectedPortId}
+            canViewDealerPrices={isAuthenticated}
+            userProfile={userProfile}
+            externalFilters={filters}
+            externalSortBy={sortBy}
+            resetNonce={resetNonce}
+            onExternalFilterChange={updateFilters}
+            onResetAllFilters={resetFilters}
+            onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
+            onInquirySubmitted={onDealerInquirySubmitted}
+            onCountLoaded={setCarapisAvailableCount}
+            onMetaLoaded={(meta) => {
+              setCarapisAvailableCount(meta.totalCached);
+              setCarapisLastSyncedAt(meta.lastSyncedAt);
+            }}
+            onCatalogSummary={setDealerStockSummary}
+          />
+        ) : activeEmbeddedTab === 'jp_direct_dealers' ? (
+          <JpDirectDealersStock
+            currency={currency}
+            settings={settings}
+            liveFxRates={liveFxRates}
+            jpyFxRates={jpyFxRates}
+            selectedPortId={selectedPortId}
+            canViewDealerPrices={isAuthenticated}
+            canManualSync={canImportToFirestore}
+            userProfile={userProfile}
+            externalFilters={filters}
+            externalSortBy={sortBy}
+            fullSearchNonce={jpDirectFullSearchNonce}
+            hideExternalChrome={true}
+            resetNonce={resetNonce}
+            onResetAllFilters={resetFilters}
+            onOpenLogin={(mode) => onOpenLogin?.(mode || 'login')}
+            onInquirySubmitted={onDealerInquirySubmitted}
+            onCountLoaded={(totalAvailable, totalCached) => {
+              setJpDirectAvailableCount(totalAvailable || totalCached);
+              setJpDirectCachedCount(totalCached);
+            }}
+            onMetaLoaded={(meta) => {
+              setJpDirectAvailableCount(meta.totalAvailableCount || meta.totalCached);
+              setJpDirectCachedCount(meta.totalCached);
+              setJpDirectLastSyncedAt(meta.lastSyncedAt);
+            }}
+            onLiveSearchingChange={setJpDirectLiveSearching}
+            onCatalogSummary={setJpDirectSummary}
+          />
+        ) : activeEmbeddedTab === 'live_auctions' && !isAuthenticated ? (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-center space-y-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0F172A] text-white flex items-center justify-center mx-auto">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1 max-w-lg mx-auto">
+              <h3 className="text-base font-semibold text-[#0F172A]">
+                Sign in to Browse Live Japanese Auctions
+              </h3>
+              <p className="text-sm text-slate-600">
+                Live USS, TAA, CAA &amp; HAA auction lanes are restricted to registered dealers and staff.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenLogin?.('login')}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Log in to View Live Auctions</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmbeddedAllMode(false);
+                  setSourceMode('jp_direct_dealers');
+                }}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                <Globe2 className="w-3.5 h-3.5" />
+                <span>Browse JP Direct Dealers</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Compact Live Auction Controls Strip (only when Live Japanese Auctions tab is active) */}
+            {activeEmbeddedTab === 'live_auctions' && isAuthenticated && (
+              <div className="bg-[#0F172A] text-white rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveTable('main');
+                      setLivePage(1);
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                      liveTable === 'main'
+                        ? 'bg-[#DC2626] text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Upcoming Live Lots
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveTable('stats');
+                      setLivePage(1);
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                      liveTable === 'stats'
+                        ? 'bg-[#DC2626] text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Sold Price Stats
+                  </button>
+                  {liveMeta?.auctions && liveMeta.auctions.length > 0 && (
+                    <select
+                      aria-label="Filter by Japanese auction house"
+                      value={liveAuctionHouse}
+                      onChange={(e) => {
+                        setLiveAuctionHouse(e.target.value);
+                        setLivePage(1);
+                      }}
+                      className="h-7 px-2 rounded bg-white/10 border border-white/20 text-white text-xs cursor-pointer"
+                    >
+                      <option value="ALL" className="text-[#0F172A]">
+                        All Auction Houses ({liveMeta.auctions.length})
+                      </option>
+                      {liveMeta.auctions.slice(0, 60).map((house) => (
+                        <option key={house.name} value={house.name} className="text-[#0F172A]">
+                          {house.name} ({house.count.toLocaleString()})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLiveRefreshTick((t) => t + 1)}
+                  className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${liveLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            )}
+
+            {activeEmbeddedTab === 'live_auctions' && liveError && !liveLoading && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-900">
+                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
+                <span>{liveError}</span>
+              </div>
+            )}
+
+            {/* High-Density 3-to-4 Column Vehicle Grid */}
+            {activeEmbeddedTab === 'live_auctions' && liveLoading ? (
+              <CardSkeletonGrid count={8} />
+            ) : filteredVehicles.length === 0 ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center space-y-3">
+                <div className="text-base font-semibold text-[#0F172A]">
+                  No vehicles match your current filters
+                </div>
+                <p className="text-sm text-slate-600 max-w-md mx-auto">
+                  Reset your filters or request custom sourcing directly from Japanese auctions and dealers.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Filters</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenSourcingWizard}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <span>Request a Vehicle</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                  {filteredVehicles.map((vehicle) => {
+                    const isSaved = savedVehicleIds.includes(vehicle.id);
+                    const isLiveFeed = Boolean(vehicle.auctionSourceMeta);
+                    const isJpDealer =
+                      vehicle.id.startsWith('jpdirect-') || vehicle.listingType === 'partner_stock';
+                    const sourceBadgeLabel = isLiveFeed
+                      ? 'Live Auction'
+                      : isJpDealer
+                        ? 'JP Dealer'
+                        : 'Yard Stock';
+                    const sourceBadgeStyle = isLiveFeed
+                      ? 'bg-[#0F172A]/90 text-white'
+                      : isJpDealer
+                        ? 'bg-sky-900/90 text-white'
+                        : 'bg-emerald-700/90 text-white';
+                    const auctionStartJpy = vehicle.auctionSourceMeta?.rawStartPriceJpy || 0;
+                    const auctionAvgJpy = vehicle.auctionSourceMeta?.rawAvgPriceJpy || 0;
+                    const showAuctionPrices =
+                      isLiveFeed && (auctionStartJpy > 0 || auctionAvgJpy > 0);
+                    const stockOrLotCode = vehicle.auctionSourceMeta?.lotNumber
+                      ? `Lot #${vehicle.auctionSourceMeta.lotNumber}`
+                      : vehicle.stockCode;
+                    const whatsappHref = buildVehicleWhatsAppUrl({
+                      whatsappPhone: settings.whatsappPhone,
+                      whatsappNumber: settings.whatsappNumber,
+                      year: vehicle.year,
+                      make: vehicle.make,
+                      model: vehicle.model,
+                      stockOrLotCode,
+                    });
+                    const gradeLabel = vehicle.auctionReport?.exteriorGrade
+                      ? `Grade ${vehicle.auctionReport.exteriorGrade}`
+                      : 'Verified';
+
+                    return (
+                      <article
+                        key={vehicle.id}
+                        className="bg-white border border-slate-200 rounded-xl shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col"
+                      >
+                        {/* 16:10 Clean Photo */}
+                        <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onSelectVehicle(vehicle)}
+                            className="w-full h-full block cursor-pointer"
+                          >
+                            <VehicleImage
+                              src={vehicle.images[0]}
+                              alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+                              className="hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </button>
+
+                          <span
+                            className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[11px] font-semibold tracking-wide ${sourceBadgeStyle}`}
+                          >
+                            {sourceBadgeLabel}
+                          </span>
+
+                          <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/95 text-[#0F172A] border border-slate-200 tabular-nums">
+                            {gradeLabel}
+                          </span>
+
+                          {!isLiveFeed && vehicle.status !== 'available' && (
+                            <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-[#DC2626] text-white">
+                              {vehicle.status}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Compact Card Body */}
+                        <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => onSelectVehicle(vehicle)}
+                              className="text-left text-[15px] font-semibold text-[#0F172A] hover:text-[#DC2626] transition-colors cursor-pointer line-clamp-1 w-full"
+                            >
+                              {vehicle.year} {vehicle.make} {vehicle.model}
+                            </button>
+                            <div className="text-xs text-slate-500 mt-1 truncate tabular-nums">
+                              {vehicle.mileageKm > 0
+                                ? `${vehicle.mileageKm.toLocaleString()} km`
+                                : 'Sheet Verified'}{' '}
+                              · {vehicle.transmission} · {gradeLabel}
+                            </div>
+                          </div>
+
+                          {/* Auction Start / Average Price (Live Auctions Only) + WhatsApp for Price */}
+                          <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                            {showAuctionPrices && (
+                              <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                                <div>
+                                  <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                                    Auction Start
+                                  </div>
+                                  <div className="text-[13px] font-bold text-[#0F172A] tabular-nums">
+                                    {auctionStartJpy > 0
+                                      ? `¥${auctionStartJpy.toLocaleString('en-US')}`
+                                      : '—'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                                    Average Price
+                                  </div>
+                                  <div className="text-[13px] font-bold text-[#0F172A] tabular-nums">
+                                    {auctionAvgJpy > 0
+                                      ? `¥${auctionAvgJpy.toLocaleString('en-US')}`
+                                      : '—'}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={whatsappHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                                <span>WhatsApp for Price</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => onSelectVehicle(vehicle)}
+                                className="h-8 px-2.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                Details
+                              </button>
+                              {onToggleSavedVehicle && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleSavedVehicle(vehicle.id)}
+                                  aria-label={isSaved ? 'Remove from saved' : 'Save vehicle'}
+                                  className={`w-8 h-8 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                                    isSaved
+                                      ? 'bg-red-50 text-[#DC2626] border-red-200'
+                                      : 'bg-white text-slate-400 border-slate-200 hover:text-[#DC2626] hover:border-red-200'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`w-3.5 h-3.5 ${isSaved ? 'fill-[#DC2626]' : ''}`}
+                                    strokeWidth={2}
+                                  />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {/* Live Auctions Pagination Bar (embedded mode) */}
+                {activeEmbeddedTab === 'live_auctions' && liveTotalPages > 1 && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="tabular-nums text-slate-600">
+                      Page <strong className="text-[#0F172A]">{livePage.toLocaleString()}</strong> of{' '}
+                      <strong className="text-[#0F172A]">{liveTotalPages.toLocaleString()}</strong>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={livePage <= 1 || liveLoading}
+                        onClick={() => {
+                          setLivePage((p) => Math.max(1, p - 1));
+                          jumpToResults();
+                        }}
+                        className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-white border border-slate-200 text-[#0F172A] font-semibold disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>Prev</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={livePage >= liveTotalPages || liveLoading}
+                        onClick={() => {
+                          setLivePage((p) => Math.min(liveTotalPages, p + 1));
+                          jumpToResults();
+                        }}
+                        className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#0F172A] text-white font-semibold disabled:opacity-40 cursor-pointer"
+                      >
+                        <span>Next</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className={embedded ? 'space-y-6' : 'space-y-6 pb-16'}>
+    <div className="space-y-6 pb-16">
       {/* Compact Yokohama Export Hero (hidden when embedded on unified Home page) */}
       {!embedded && (
         <section className="relative auzio-navy-pattern text-white overflow-hidden border-b border-white/10">
@@ -1769,39 +2731,28 @@ export function CatalogView({
               <>
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
                   {filteredVehicles.map((vehicle) => {
-                    const cif = calculateCif({
-                      fobUsd: vehicle.fobPriceUsd,
-                      volumeM3: vehicle.volumeM3,
-                      portId: selectedPortId,
-                      shippingMethod: 'roro',
-                      includeInsurance: true,
-                    });
                     const isCompared = compareIds.includes(vehicle.id);
                     const isSaved = savedVehicleIds.includes(vehicle.id);
-                    const isUkPort =
-                      activePort.country === 'United Kingdom' ||
-                      selectedPortId === 'southampton-uk' ||
-                      selectedPortId === 'liverpool-uk';
-                    const ukLandedEst =
-                      isUkPort && cif.rateAvailable
-                        ? calculateUkLandedEstimate({
-                            carPriceUsd: vehicle.fobPriceUsd,
-                            shippingUsd: cif.freightUsd + cif.inspectionUsd + cif.insuranceUsd,
-                          })
-                        : null;
                     const listingKey = vehicle.listingType || 'auzio_stock';
                     const listingMeta = EN_COPY.listingTypes[listingKey];
                     const isAuction = listingKey === 'auction_listing';
                     const isLiveFeed = Boolean(vehicle.auctionSourceMeta);
                     const isSoldStat = vehicle.auctionSourceMeta?.table === 'stats';
-                    const rawJpy = isSoldStat
-                      ? vehicle.auctionSourceMeta?.rawFinishPriceJpy ||
-                        vehicle.auctionSourceMeta?.rawAvgPriceJpy ||
-                        0
-                      : vehicle.auctionSourceMeta?.rawAvgPriceJpy ||
-                        vehicle.auctionSourceMeta?.rawStartPriceJpy ||
-                        vehicle.auctionSourceMeta?.rawFinishPriceJpy ||
-                        0;
+                    const auctionStartJpy = vehicle.auctionSourceMeta?.rawStartPriceJpy || 0;
+                    const auctionAvgJpy = vehicle.auctionSourceMeta?.rawAvgPriceJpy || 0;
+                    const showAuctionPrices =
+                      isLiveFeed && (auctionStartJpy > 0 || auctionAvgJpy > 0);
+                    const stockOrLotCode = vehicle.auctionSourceMeta?.lotNumber
+                      ? `Lot #${vehicle.auctionSourceMeta.lotNumber}`
+                      : vehicle.stockCode;
+                    const whatsappHref = buildVehicleWhatsAppUrl({
+                      whatsappPhone: settings.whatsappPhone,
+                      whatsappNumber: settings.whatsappNumber,
+                      year: vehicle.year,
+                      make: vehicle.make,
+                      model: vehicle.model,
+                      stockOrLotCode,
+                    });
 
                     return (
                       <article
@@ -1919,106 +2870,59 @@ export function CatalogView({
                             </div>
                           </div>
 
-                          {/* Pricing Block */}
-                          <div className="space-y-2">
-                            {isLiveFeed && rawJpy > 0 && (
-                              <div className="flex items-baseline justify-between gap-2 text-[12px] px-1">
-                                <span className="text-slate-500">
-                                  {vehicle.auctionSourceMeta?.priceBasis === 'finish'
-                                    ? 'Sold Hammer'
-                                    : vehicle.auctionSourceMeta?.priceBasis === 'average'
-                                      ? 'Auction Avg'
-                                      : 'Auction Start'}
-                                </span>
-                                <span className="font-semibold text-[#DC2626] tabular-nums text-right">
-                                  {formatJpyConverted(rawJpy, currency, settings.exchangeRates)}
-                                  {currency !== 'JPY' && (
-                                    <span className="font-normal text-slate-500 ml-1">
-                                      (¥{rawJpy.toLocaleString()})
-                                    </span>
-                                  )}
-                                </span>
-                              </div>
-                            )}
-
-                            <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 space-y-1">
-                              <div className="flex items-center justify-between text-[12px]">
-                                <span className="font-semibold text-slate-500">
-                                  {cif.rateAvailable ? 'Est. CIF Total' : 'Ocean Shipping'}
-                                </span>
-                                <span className="text-slate-500 truncate max-w-[50%]">
-                                  to {activePort.name}
-                                </span>
-                              </div>
-                              <div className="flex items-baseline justify-between gap-2">
-                                {cif.rateAvailable ? (
-                                  <div className="text-[20px] font-bold tabular-nums text-[#0F172A]">
-                                    {fmt(cif.totalCifUsd)}
-                                  </div>
-                                ) : (
-                                  <div className="text-[14px] font-semibold text-[#0F172A]">
-                                    Custom Quote
-                                  </div>
-                                )}
-                                <span className="text-[12px] text-slate-500 tabular-nums">
-                                  {isSoldStat
-                                    ? 'Ref. FOB'
-                                    : vehicle.fobPriceJpy && vehicle.fobPriceJpy > 0
-                                      ? `FOB ${formatJpyConverted(vehicle.fobPriceJpy, currency, liveFxRates || settings.exchangeRates)}`
-                                      : `FOB ${fmt(vehicle.fobPriceUsd)}`}
-                                </span>
-                              </div>
-                              {ukLandedEst && (
-                                <div className="pt-1.5 mt-1 border-t border-slate-200 flex items-baseline justify-between gap-2 text-[12px]">
-                                  <span className="text-slate-500">
-                                    UK Landed Est. (10% duty, 20% VAT)
-                                  </span>
-                                  <span className="font-semibold text-[#0F172A] tabular-nums shrink-0">
-                                    {fmt(ukLandedEst.totalLandedUsd)}
-                                  </span>
+                          {/* Auction Start & Average Price (Live Auctions Only — FOB/CIF Hidden) */}
+                          {showAuctionPrices && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 grid grid-cols-2 gap-3">
+                              <div>
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                  Auction Start Price
                                 </div>
-                              )}
+                                <div className="text-[16px] font-bold tabular-nums text-[#0F172A] mt-0.5">
+                                  {auctionStartJpy > 0
+                                    ? `¥${auctionStartJpy.toLocaleString('en-US')}`
+                                    : '—'}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                  Average Price
+                                </div>
+                                <div className="text-[16px] font-bold tabular-nums text-[#0F172A] mt-0.5">
+                                  {auctionAvgJpy > 0
+                                    ? `¥${auctionAvgJpy.toLocaleString('en-US')}`
+                                    : '—'}
+                                </div>
+                              </div>
                             </div>
-                          </div>
+                          )}
 
-                          {/* Card Actions: View (Secondary) + Primary CTA + Heart */}
+                          {/* Card Actions: WhatsApp for Price + View + Optional Bid & Heart */}
                           <div className="space-y-2 pt-1">
+                            <a
+                              href={whatsappHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full inline-flex items-center justify-center gap-2 h-10 px-3 rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold transition-colors whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-4 h-4 shrink-0" strokeWidth={2} />
+                              <span>WhatsApp for Price</span>
+                            </a>
+
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => onSelectVehicle(vehicle)}
-                                className="flex-1 auzio-btn auzio-btn-secondary h-10 px-3 text-[13px]"
+                                className="flex-1 auzio-btn auzio-btn-secondary h-9 px-3 text-[13px]"
                               >
-                                {isLiveFeed ? 'View Sheet' : 'View'}
+                                {isLiveFeed ? 'View Sheet' : 'View Details'}
                               </button>
-                              {!cif.rateAvailable ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onRequestShippingQuote
-                                      ? onRequestShippingQuote(vehicle)
-                                      : onStartBidRequest(vehicle)
-                                  }
-                                  className="flex-1 auzio-btn auzio-btn-primary h-10 px-3 text-[13px] whitespace-nowrap"
-                                >
-                                  Request Quote
-                                </button>
-                              ) : isAuction ? (
+                              {isAuction && (
                                 <button
                                   type="button"
                                   onClick={() => onStartBidRequest(vehicle)}
-                                  className="flex-1 auzio-btn auzio-btn-primary h-10 px-3 text-[13px] whitespace-nowrap"
+                                  className="flex-1 auzio-btn auzio-btn-primary h-9 px-3 text-[13px] whitespace-nowrap"
                                 >
                                   Bid / Quote
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenProforma({ vehicle, cif })}
-                                  className="flex-1 auzio-btn auzio-btn-primary h-10 px-3 text-[13px] whitespace-nowrap"
-                                >
-                                  <FileText className="w-4 h-4" strokeWidth={1.75} />
-                                  <span>Proforma</span>
                                 </button>
                               )}
                               {onToggleSavedVehicle && (
@@ -2026,7 +2930,7 @@ export function CatalogView({
                                   type="button"
                                   onClick={() => onToggleSavedVehicle(vehicle.id)}
                                   aria-label={isSaved ? 'Remove from saved cars' : 'Save vehicle'}
-                                  className={`w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-[10px] border transition-colors cursor-pointer ${
+                                  className={`w-9 h-9 shrink-0 inline-flex items-center justify-center rounded-[10px] border transition-colors cursor-pointer ${
                                     isSaved
                                       ? 'bg-red-50 text-[#DC2626] border-red-200'
                                       : 'bg-white text-slate-500 border-slate-200 hover:border-[#DC2626] hover:text-[#DC2626]'

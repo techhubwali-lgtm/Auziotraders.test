@@ -46,7 +46,12 @@ import type {
   UserRole,
   Vehicle,
 } from '../../types/portal';
-import { formatDate, formatUsdInCurrency, isValidEmail } from '../../utils/formatters';
+import {
+  formatDate,
+  formatUsdInCurrency,
+  getVehicleFixedPriceJpy,
+  isValidEmail,
+} from '../../utils/formatters';
 import {
   ConfirmModal,
   EmptyState,
@@ -326,7 +331,14 @@ export function SalesRepDashboardPanel({
       .reduce((sum, q) => sum + Math.round((Number(q.totalCifUsd) || 0) * jpyRate), 0);
     const sourcingTotal = mySourcing
       .filter((s) => s.status === 'new' || s.status === 'options_sent')
-      .reduce((sum, s) => sum + Math.round((Number(s.maxBudgetUsd) || 0) * jpyRate), 0);
+      .reduce(
+        (sum, s) =>
+          sum +
+          (typeof s.maxBudgetJpy === 'number' && s.maxBudgetJpy > 0
+            ? Math.round(s.maxBudgetJpy)
+            : Math.round((Number(s.maxBudgetUsd) || 0) * jpyRate)),
+        0
+      );
     return Math.round(orderTotal + quoteTotal + sourcingTotal);
   }, [myOrders, myQuotations, mySourcing, fxRates, jpyRate]);
 
@@ -755,7 +767,8 @@ export function SalesRepDashboardPanel({
       setQsMake(v.make);
       setQsModel(`${v.model} ${v.trim || ''}`.trim());
       setQsYear(String(v.year));
-      setQsBudgetJpy(v.fobPriceUsd ? String(Math.round(v.fobPriceUsd * jpyRate)) : '');
+      const exactJpy = getVehicleFixedPriceJpy(v, jpyRate);
+      setQsBudgetJpy(exactJpy > 0 ? String(exactJpy) : '');
     }
   };
 
@@ -771,8 +784,8 @@ export function SalesRepDashboardPanel({
     setQsErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    const budgetJpyNum = Math.max(0, Number(qsBudgetJpy) || 0);
-    const budgetUsdEquiv = Math.round(budgetJpyNum / jpyRate);
+    const exactBudgetJpy = Math.max(0, Math.round(Number(qsBudgetJpy) || 0));
+    const budgetUsdEquiv = Math.round(exactBudgetJpy / jpyRate);
     const port = getPortById(qsPortId);
     setSavingQuoteOrSale(true);
     try {
@@ -787,7 +800,8 @@ export function SalesRepDashboardPanel({
           model: qsModel,
           yearMin: Number(qsYear) || 2020,
           yearMax: Number(qsYear) || 2020,
-          maxBudgetUsd: budgetUsdEquiv || 12000,
+          maxBudgetUsd: budgetUsdEquiv,
+          maxBudgetJpy: exactBudgetJpy,
           budgetCurrency: 'JPY',
           destinationCountry: port.country || quoteDrawerCustomer.country || 'United Kingdom',
           destinationPortId: port.id,
@@ -819,9 +833,11 @@ export function SalesRepDashboardPanel({
           destinationPortName: port.name,
           shippingMethod: 'roro',
           fobUsd: budgetUsdEquiv,
-          freightUsd: 1450,
-          inspectionUsd: 285,
-          insuranceUsd: 180,
+          freightUsd: 0,
+          inspectionUsd: 0,
+          insuranceUsd: 0,
+          cnfPriceNative: exactBudgetJpy,
+          paidNativeAmount: 0,
           currency: 'JPY',
           lockedExchangeRate: jpyRate,
           authorizedMaxBidUsd: budgetUsdEquiv,
@@ -1630,7 +1646,9 @@ export function SalesRepDashboardPanel({
                                   {req.vendorSource || 'AA Japan'}
                                 </td>
                                 <td className="text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                                  {fmt(req.maxBudgetUsd || 0)}
+                                  {typeof req.maxBudgetJpy === 'number' && req.maxBudgetJpy > 0
+                                    ? formatRepMoney(req.maxBudgetJpy, 'JPY')
+                                    : fmt(req.maxBudgetUsd || 0)}
                                 </td>
                                 <td className="whitespace-nowrap">
                                   <StatusBadge
@@ -2485,7 +2503,7 @@ export function SalesRepDashboardPanel({
                 <option value="">Type custom car details below...</option>
                 {availableVehicles.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.year} {v.make} {v.model} ({v.stockCode}) — {fmt(v.fobPriceUsd)}
+                    {v.year} {v.make} {v.model} ({v.stockCode}) — ¥{getVehicleFixedPriceJpy(v, jpyRate).toLocaleString()}
                   </option>
                 ))}
               </select>
@@ -2528,6 +2546,8 @@ export function SalesRepDashboardPanel({
               </label>
               <input
                 type="number"
+                step="1"
+                inputMode="numeric"
                 min={1990}
                 max={2027}
                 value={qsYear}
@@ -2546,7 +2566,8 @@ export function SalesRepDashboardPanel({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step="1"
+                  inputMode="numeric"
                   value={qsBudgetJpy}
                   onChange={(e) => setQsBudgetJpy(e.target.value)}
                   placeholder="e.g. 2500000"

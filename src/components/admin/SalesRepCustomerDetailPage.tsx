@@ -2440,7 +2440,8 @@ export function SalesRepCustomerDetailPage({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step="1"
+                  inputMode="numeric"
                   value={carCnfPrice}
                   onChange={(e) => setCarCnfPrice(e.target.value)}
                   placeholder="2750000"
@@ -2449,7 +2450,7 @@ export function SalesRepCustomerDetailPage({
               </div>
               {Number(carCnfPrice) > 0 && (
                 <div className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
-                  {formatRepMoney(Number(carCnfPrice), 'JPY')}
+                  {formatRepMoney(Math.round(Number(carCnfPrice)), 'JPY')}
                 </div>
               )}
               <FieldError message={carErrors.cnf} />
@@ -2465,7 +2466,8 @@ export function SalesRepCustomerDetailPage({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step="1"
+                  inputMode="numeric"
                   value={carPaidNow}
                   onChange={(e) => setCarPaidNow(e.target.value)}
                   placeholder="0"
@@ -2714,7 +2716,8 @@ export function SalesRepCustomerDetailPage({
                 <input
                   type="number"
                   min={1}
-                  step="any"
+                  step="1"
+                  inputMode="numeric"
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
                   placeholder="e.g. 500000"
@@ -2723,7 +2726,7 @@ export function SalesRepCustomerDetailPage({
               </div>
               {Number(payAmount) > 0 && (
                 <div className="mt-1 text-[11.5px] font-semibold text-[#16A34A] tabular-nums">
-                  {formatRepMoney(Number(payAmount), 'JPY')}
+                  {formatRepMoney(Math.round(Number(payAmount)), 'JPY')}
                 </div>
               )}
             </div>

@@ -24,9 +24,13 @@ import {
   uploadFileAsset,
 } from '../lib/firebase';
 import {
+  allocateGlobalOrderNumbers,
+  extractOrderSequenceNumber,
+  formatOrderNumber,
   generateDocumentId,
   generateTrackingCode,
   recordAuditLog,
+  syncOrderCounterAtLeast,
 } from './firestoreService';
 import { isStaffRole, isSuperAdminRole } from '../data/permissions';
 import type {
@@ -460,6 +464,7 @@ export async function createConnectedExportOrder(params: {
   inspectionUsd: number;
   insuranceUsd: number;
   paidUsd?: number;
+  cnfPriceNative?: number;
   paidNativeAmount?: number;
   currency: CurrencyCode;
   lockedExchangeRate?: number;
@@ -479,23 +484,62 @@ export async function createConnectedExportOrder(params: {
   etaDate?: string;
 }): Promise<{ orderId: string; orderNumber: string; trackingCode: string }> {
   const orderId = generateDocumentId('ord');
-  const orderNumber = generateNextOrderNumber(params.existingOrders);
+  const [orderNumber] = await allocateGlobalOrderNumbers(1, params.existingOrders);
   const trackingCode = generateTrackingCode();
-  const totalCifUsd = Math.round(
-    (params.fobUsd || 0) +
-      (params.freightUsd || 0) +
-      (params.inspectionUsd || 0) +
-      (params.insuranceUsd || 0)
-  );
-  const paidUsd = Math.max(0, Math.round(params.paidUsd || 0));
+  const safeRate = params.lockedExchangeRate && params.lockedExchangeRate > 0 ? params.lockedExchangeRate : 1;
+  const orderCurr = normalizeRepCurrency(params.currency || 'JPY');
+  const hasExplicitCnfNative =
+    typeof params.cnfPriceNative === 'number' && Number.isFinite(params.cnfPriceNative) && params.cnfPriceNative >= 0;
+  const hasExplicitPaidNative =
+    typeof params.paidNativeAmount === 'number' && Number.isFinite(params.paidNativeAmount) && params.paidNativeAmount >= 0;
+
+  const totalCifUsd = hasExplicitCnfNative && safeRate > 0
+    ? Math.max(0, Math.round(params.cnfPriceNative! / safeRate))
+    : Math.round(
+        (params.fobUsd || 0) +
+          (params.freightUsd || 0) +
+          (params.inspectionUsd || 0) +
+          (params.insuranceUsd || 0)
+      );
+  const paidUsd = hasExplicitPaidNative && safeRate > 0
+    ? Math.max(0, Math.round(params.paidNativeAmount! / safeRate))
+    : Math.max(0, Math.round(params.paidUsd || 0));
   const balanceUsd = Math.max(0, totalCifUsd - paidUsd);
+
+  const exactCnfNative = hasExplicitCnfNative
+    ? Math.max(0, orderCurr === 'JPY' ? Math.round(params.cnfPriceNative!) : roundExactMoney(params.cnfPriceNative!))
+    : Math.max(0, orderCurr === 'JPY' ? Math.round(totalCifUsd * safeRate) : roundExactMoney(totalCifUsd * safeRate));
+  const exactPaidNative = hasExplicitPaidNative
+    ? Math.max(0, orderCurr === 'JPY' ? Math.round(params.paidNativeAmount!) : roundExactMoney(params.paidNativeAmount!))
+    : Math.max(0, orderCurr === 'JPY' ? Math.round(paidUsd * safeRate) : roundExactMoney(paidUsd * safeRate));
+  const exactBalanceNative = Math.max(
+    0,
+    orderCurr === 'JPY' ? Math.round(exactCnfNative - exactPaidNative) : roundExactMoney(exactCnfNative - exactPaidNative)
+  );
+
   const milestone: TradeOrderMilestone = params.initialMilestone || 'vehicle_purchased';
   const nowIso = new Date().toISOString();
   const cleanDealDate = (params.dealDate || '').trim().slice(0, 24) || nowIso.slice(0, 10);
   const cleanContainerNo = (params.containerNumber || '').trim().toUpperCase().slice(0, 32);
   const cleanVessel = (params.vesselName || '').trim().slice(0, 100);
   const cleanEta = (params.etaDate || '').trim().slice(0, 24);
-  const safeRate = params.lockedExchangeRate && params.lockedExchangeRate > 0 ? params.lockedExchangeRate : 1;
+
+  const initialRepPayments: RepOrderPayment[] =
+    exactPaidNative > 0
+      ? [
+          {
+            id: generateDocumentId('pay'),
+            date: cleanDealDate,
+            amount: exactPaidNative,
+            currency: orderCurr,
+            method: 'Bank transfer',
+            reference: `INITIAL-${orderNumber}`,
+            recordedByUid: auth.currentUser?.uid || params.assignedRepUid,
+            recordedByName: params.actorName,
+            createdAt: nowIso,
+          },
+        ]
+      : [];
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'orders', orderId), {
@@ -514,16 +558,21 @@ export async function createConnectedExportOrder(params: {
     destinationPortId: params.destinationPortId.trim().slice(0, 64),
     destinationPortName: params.destinationPortName.trim().slice(0, 100),
     shippingMethod: params.shippingMethod,
-    fobUsd: Math.round(params.fobUsd || 0),
-    freightUsd: Math.round(params.freightUsd || 0),
-    inspectionUsd: Math.round(params.inspectionUsd || 0),
-    insuranceUsd: Math.round(params.insuranceUsd || 0),
+    fobUsd: hasExplicitCnfNative ? totalCifUsd : Math.round(params.fobUsd || 0),
+    freightUsd: hasExplicitCnfNative ? 0 : Math.round(params.freightUsd || 0),
+    inspectionUsd: hasExplicitCnfNative ? 0 : Math.round(params.inspectionUsd || 0),
+    insuranceUsd: hasExplicitCnfNative ? 0 : Math.round(params.insuranceUsd || 0),
     totalCifUsd,
     paidUsd,
     balanceUsd,
-    currency: params.currency || 'JPY',
+    currency: orderCurr,
+    orderCurrency: orderCurr,
+    cnfPriceNative: exactCnfNative,
+    paidAmountNative: exactPaidNative,
+    balanceAmountNative: exactBalanceNative,
+    repPayments: initialRepPayments,
     lockedExchangeRate: safeRate,
-    lockedCurrency: params.currency || 'JPY',
+    lockedCurrency: orderCurr,
     lockedRateDate: cleanDealDate,
     dealDate: cleanDealDate,
     authorizedMaxBidUsd: Math.round(params.authorizedMaxBidUsd || 0),
@@ -562,7 +611,7 @@ export async function createConnectedExportOrder(params: {
     destinationPortName: params.destinationPortName,
     shippingMethod: params.shippingMethod,
     quotedCifUsd: totalCifUsd,
-    currency: params.currency || 'JPY',
+    currency: orderCurr,
     milestone,
     vesselName: cleanVessel,
     etaDate: cleanEta,
@@ -598,11 +647,11 @@ export async function createConnectedExportOrder(params: {
     counterpartyName: params.customerCompany || params.customerName,
     category: 'Vehicle Export Proforma',
     amountUsd: totalCifUsd,
-    nativeAmount: Math.round(totalCifUsd * safeRate),
+    nativeAmount: exactCnfNative,
     lockedExchangeRate: safeRate,
-    currency: params.currency || 'JPY',
-    status: balanceUsd === 0 && totalCifUsd > 0 ? 'paid' : 'pending',
-    reconciled: balanceUsd === 0 && totalCifUsd > 0,
+    currency: orderCurr,
+    status: exactBalanceNative === 0 && exactCnfNative > 0 ? 'paid' : 'pending',
+    reconciled: exactBalanceNative === 0 && exactCnfNative > 0,
     transactionDate: cleanDealDate,
     dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
     notes: `Auto-generated from ${orderNumber} (${params.vehicleTitle})`,
@@ -614,7 +663,7 @@ export async function createConnectedExportOrder(params: {
   });
 
   // If Amount Already Paid was entered, sync a reconciled payment record into Accounts
-  if (paidUsd > 0) {
+  if (exactPaidNative > 0 || paidUsd > 0) {
     const payId = generateDocumentId('fin');
     batch.set(doc(db, 'financeRecords', payId), {
       type: 'payment',
@@ -625,9 +674,9 @@ export async function createConnectedExportOrder(params: {
       counterpartyName: params.customerCompany || params.customerName,
       category: 'Customer Vehicle Payment',
       amountUsd: paidUsd,
-      nativeAmount: Math.round(params.paidNativeAmount || paidUsd * safeRate),
+      nativeAmount: exactPaidNative,
       lockedExchangeRate: safeRate,
-      currency: params.currency || 'JPY',
+      currency: orderCurr,
       status: 'reconciled',
       reconciled: true,
       verifiedByName: params.actorName,
@@ -854,6 +903,43 @@ export async function logOrderPaymentAndSyncAccounts(params: {
     params.referenceCode.trim().slice(0, 48) ||
     generateNextInvoiceNumber('AUZ-PAY', params.existingFinance);
 
+  const exactAmountNative =
+    normalizeRepCurrency(params.currency || 'JPY') === 'JPY'
+      ? Math.max(0, Math.round(Number(params.amountNative) || 0))
+      : Math.max(0, roundExactMoney(Number(params.amountNative) || 0));
+
+  const currentPricing = getOrderNativePricing(params.order);
+  const paymentCurr = normalizeRepCurrency(params.currency || currentPricing.currency || 'JPY');
+  const nextPaidNative =
+    paymentCurr === currentPricing.currency
+      ? paymentCurr === 'JPY'
+        ? Math.round(currentPricing.paid + exactAmountNative)
+        : roundExactMoney(currentPricing.paid + exactAmountNative)
+      : currentPricing.currency === 'JPY'
+        ? Math.round(currentPricing.paid + amountUsd * (params.order.lockedExchangeRate || safeRate))
+        : roundExactMoney(currentPricing.paid + amountUsd);
+  const nextBalanceNative = Math.max(
+    0,
+    currentPricing.currency === 'JPY'
+      ? Math.round(currentPricing.cnf - nextPaidNative)
+      : roundExactMoney(currentPricing.cnf - nextPaidNative)
+  );
+  const existingRepPayments = Array.isArray(params.order.repPayments) ? params.order.repPayments : [];
+  const nextRepPayments: RepOrderPayment[] = [
+    ...existingRepPayments,
+    {
+      id: paymentId,
+      date: params.transactionDate || nowIso.slice(0, 10),
+      amount: exactAmountNative,
+      currency: paymentCurr,
+      method: 'Bank transfer' as const,
+      reference: refCode,
+      recordedByUid: auth.currentUser?.uid || '',
+      recordedByName: params.actorName,
+      createdAt: nowIso,
+    },
+  ].slice(-50);
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'financeRecords', paymentId), {
     type: 'payment',
@@ -864,7 +950,7 @@ export async function logOrderPaymentAndSyncAccounts(params: {
     counterpartyName: params.order.customerCompany || params.order.customerName,
     category: 'Customer Vehicle Payment',
     amountUsd,
-    nativeAmount: Math.round(params.amountNative),
+    nativeAmount: exactAmountNative,
     lockedExchangeRate: safeRate,
     currency: params.currency,
     status: 'reconciled',
@@ -883,7 +969,13 @@ export async function logOrderPaymentAndSyncAccounts(params: {
   batch.update(doc(db, 'orders', params.order.id), {
     paidUsd: nextPaidUsd,
     balanceUsd: nextBalanceUsd,
-    ...(nextBalanceUsd === 0 && params.order.milestone === 'payment_pending'
+    orderCurrency: currentPricing.currency,
+    cnfPriceNative: currentPricing.cnf,
+    paidAmountNative: nextPaidNative,
+    balanceAmountNative: nextBalanceNative,
+    repPayments: nextRepPayments,
+    financialEditedAt: nowIso,
+    ...(nextBalanceNative === 0 && params.order.milestone === 'payment_pending'
       ? { milestone: 'payment_received' }
       : {}),
     updatedAt: serverTimestamp(),
@@ -921,6 +1013,8 @@ export interface HistoricalOrderCsvInput {
   destinationPortId?: string;
   totalUsd: number;
   paidUsd: number;
+  cnfPriceNative?: number;
+  paidAmountNative?: number;
   containerNumber?: string;
   vesselName?: string;
   dealDate?: string;
@@ -947,6 +1041,14 @@ export async function bulkImportHistoricalOrders(params: {
   const sourceLabel = params.sourceLabel || 'Historical Orders CSV';
   let importedCount = 0;
 
+  const autoNumberNeeded = params.rows.filter((r) => !(r.orderNumber || '').trim()).length;
+  const allocatedNumbers =
+    autoNumberNeeded > 0
+      ? await allocateGlobalOrderNumbers(autoNumberNeeded, params.existingOrders)
+      : [];
+  let allocIdx = 0;
+  let maxExplicitSeq = 0;
+
   // Commit in batches of 80 rows (each row uses up to 4 writes = 320 ops < 500 Firestore limit)
   const CHUNK_SIZE = 80;
   for (let start = 0; start < params.rows.length; start += CHUNK_SIZE) {
@@ -955,19 +1057,44 @@ export async function bulkImportHistoricalOrders(params: {
 
     for (const row of chunk) {
       const orderId = generateDocumentId('ord');
-      const orderNumber =
-        (row.orderNumber || '').trim().toUpperCase() || generateNextOrderNumber(runningOrders);
+      const explicitNumber = (row.orderNumber || '').trim().toUpperCase();
+      if (explicitNumber) {
+        const seq = extractOrderSequenceNumber(explicitNumber);
+        if (seq > maxExplicitSeq) maxExplicitSeq = seq;
+      }
+      const orderNumber = explicitNumber || allocatedNumbers[allocIdx++];
       const trackingCode = generateTrackingCode();
-      const totalCifUsd = Math.max(0, Math.round(row.totalUsd || 0));
-      const paidUsd = Math.max(0, Math.min(totalCifUsd || Number.MAX_SAFE_INTEGER, Math.round(row.paidUsd || 0)));
+      const rowCurr = normalizeRepCurrency(row.currency || 'JPY');
+      const safeRate = row.lockedExchangeRate && row.lockedExchangeRate > 0 ? row.lockedExchangeRate : 1;
+      const hasExplicitCnfNative =
+        typeof row.cnfPriceNative === 'number' && Number.isFinite(row.cnfPriceNative) && row.cnfPriceNative >= 0;
+      const hasExplicitPaidNative =
+        typeof row.paidAmountNative === 'number' && Number.isFinite(row.paidAmountNative) && row.paidAmountNative >= 0;
+      const totalCifUsd = hasExplicitCnfNative && safeRate > 0
+        ? Math.max(0, Math.round(row.cnfPriceNative! / safeRate))
+        : Math.max(0, Math.round(row.totalUsd || 0));
+      const paidUsd = hasExplicitPaidNative && safeRate > 0
+        ? Math.max(0, Math.round(row.paidAmountNative! / safeRate))
+        : Math.max(0, Math.min(totalCifUsd || Number.MAX_SAFE_INTEGER, Math.round(row.paidUsd || 0)));
       const balanceUsd = Math.max(0, totalCifUsd - paidUsd);
+
+      const exactCnfNative = hasExplicitCnfNative
+        ? Math.max(0, rowCurr === 'JPY' ? Math.round(row.cnfPriceNative!) : roundExactMoney(row.cnfPriceNative!))
+        : Math.max(0, rowCurr === 'JPY' ? Math.round(totalCifUsd * safeRate) : roundExactMoney(totalCifUsd * safeRate));
+      const exactPaidNative = hasExplicitPaidNative
+        ? Math.max(0, rowCurr === 'JPY' ? Math.round(row.paidAmountNative!) : roundExactMoney(row.paidAmountNative!))
+        : Math.max(0, rowCurr === 'JPY' ? Math.round(paidUsd * safeRate) : roundExactMoney(paidUsd * safeRate));
+      const exactBalanceNative = Math.max(
+        0,
+        rowCurr === 'JPY' ? Math.round(exactCnfNative - exactPaidNative) : roundExactMoney(exactCnfNative - exactPaidNative)
+      );
+
       const cleanContainer = (row.containerNumber || '').trim().toUpperCase().slice(0, 32);
       const cleanChassis = (row.chassisCode || '').trim().toUpperCase().slice(0, 40);
       const cleanStockCode = (row.stockCode || '').trim().toUpperCase().slice(0, 32) || cleanChassis || 'MAN';
       const cleanDealDate = (row.dealDate || '').trim().slice(0, 24) || nowIso.slice(0, 10);
       const cleanEta = (row.etaDate || '').trim().slice(0, 24);
       const cleanVessel = (row.vesselName || '').trim().slice(0, 100);
-      const safeRate = row.lockedExchangeRate && row.lockedExchangeRate > 0 ? row.lockedExchangeRate : 1;
 
       batch.set(doc(db, 'orders', orderId), {
         orderNumber,
@@ -992,9 +1119,13 @@ export async function bulkImportHistoricalOrders(params: {
         totalCifUsd,
         paidUsd,
         balanceUsd,
-        currency: row.currency || 'JPY',
+        currency: rowCurr,
+        orderCurrency: rowCurr,
+        cnfPriceNative: exactCnfNative,
+        paidAmountNative: exactPaidNative,
+        balanceAmountNative: exactBalanceNative,
         lockedExchangeRate: safeRate,
-        lockedCurrency: row.currency || 'JPY',
+        lockedCurrency: rowCurr,
         lockedRateDate: cleanDealDate,
         dealDate: cleanDealDate,
         authorizedMaxBidUsd: 0,
@@ -1139,6 +1270,10 @@ export async function bulkImportHistoricalOrders(params: {
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'orders');
     }
+  }
+
+  if (maxExplicitSeq > 0) {
+    await syncOrderCounterAtLeast(maxExplicitSeq);
   }
 
   await recordDetailedAuditLog({
@@ -1947,7 +2082,10 @@ export async function syncStaffFromUsersToHr(params: {
           baseSalaryPkr: 0,
           commissionRatePct: 0,
           commissionTier: 'Standard',
-          perVehicleCommissionPkr: u.role === 'sales' ? 15000 : u.role === 'team_lead' ? 20000 : 0,
+          perVehicleCommissionPkr: 0,
+          commissionPerVehicle: 0,
+          commissionEarnedPkr: 0,
+          commissionEarned: 0,
           cnicDocStatus: 'missing',
           offerLetterStatus: 'pending',
           contractStatus: 'pending',
@@ -2017,7 +2155,10 @@ export async function syncStaffFromUsersToHr(params: {
         baseSalaryPkr: 0,
         commissionRatePct: 0,
         commissionTier: 'Standard',
-        perVehicleCommissionPkr: u.role === 'sales' ? 15000 : u.role === 'team_lead' ? 20000 : 0,
+        perVehicleCommissionPkr: 0,
+        commissionPerVehicle: 0,
+        commissionEarnedPkr: 0,
+        commissionEarned: 0,
         attendanceDaysThisMonth: 0,
         leaveDaysRemaining: 24,
         performanceRating: 0,
@@ -2153,8 +2294,10 @@ export async function syncUserRoleChangeToHr(params: {
       payload.baseSalaryPkr = 0;
       payload.commissionRatePct = 0;
       payload.commissionTier = 'Standard';
-      payload.perVehicleCommissionPkr =
-        updates.role === 'sales' ? 15000 : updates.role === 'team_lead' ? 20000 : 0;
+      payload.perVehicleCommissionPkr = 0;
+      payload.commissionPerVehicle = 0;
+      payload.commissionEarnedPkr = 0;
+      payload.commissionEarned = 0;
       payload.cnicDocStatus = 'missing';
       payload.offerLetterStatus = 'pending';
       payload.contractStatus = 'pending';
@@ -2212,6 +2355,7 @@ export async function createEmployeeWithRealLogin(params: {
   commissionRatePct?: number;
   commissionTier?: string;
   perVehicleCommissionPkr: number;
+  commissionEarnedPkr?: number;
   status?: HrEmployee['status'];
   bankName?: string;
   bankAccountNumber?: string;
@@ -2242,6 +2386,7 @@ export async function createEmployeeWithRealLogin(params: {
     (params.employeeCode || '').trim() || generateNextEmployeeCode(params.existingEmployees);
   const baseSalaryUsd = Math.round((params.baseSalaryPkr || 0) / Math.max(1, params.fxPkrPerUsd || 278));
   const perVehicleCommPkr = Math.max(0, Math.round(Number(params.perVehicleCommissionPkr) || 0));
+  const earnedCommPkr = Math.max(0, Math.round(Number(params.commissionEarnedPkr) || 0));
   const empStatus: HrEmployee['status'] = params.status || 'active';
 
   const batch = writeBatch(db);
@@ -2317,6 +2462,9 @@ export async function createEmployeeWithRealLogin(params: {
       commissionRatePct: Number(params.commissionRatePct) || 0,
       commissionTier: (params.commissionTier || 'Standard').trim().slice(0, 60),
       perVehicleCommissionPkr: perVehicleCommPkr,
+      commissionPerVehicle: perVehicleCommPkr,
+      commissionEarnedPkr: earnedCommPkr,
+      commissionEarned: earnedCommPkr,
       cnicDocStatus: params.cnicDocStatus || (params.cnic.trim() ? 'uploaded' : 'missing'),
       offerLetterStatus: params.offerLetterStatus || 'pending',
       contractStatus: params.contractStatus || 'pending',
@@ -2383,11 +2531,41 @@ export async function updateEmployeeAndSyncRole(params: {
   const nextCode = (params.updates.employeeCode ?? params.employee.employeeCode ?? '').trim();
   const nextEmail = (params.updates.email ?? params.employee.email ?? '').trim().toLowerCase();
 
+  const mirroredPerVehicle =
+    params.updates.perVehicleCommissionPkr !== undefined
+      ? Math.max(0, Math.round(Number(params.updates.perVehicleCommissionPkr) || 0))
+      : params.updates.commissionPerVehicle !== undefined
+        ? Math.max(0, Math.round(Number(params.updates.commissionPerVehicle) || 0))
+        : undefined;
+  const mirroredEarned =
+    params.updates.commissionEarnedPkr !== undefined
+      ? Math.max(0, Math.round(Number(params.updates.commissionEarnedPkr) || 0))
+      : params.updates.commissionEarned !== undefined
+        ? Math.max(0, Math.round(Number(params.updates.commissionEarned) || 0))
+        : undefined;
+
   const sanitizedUpdates: Partial<HrEmployee> = {
     ...params.updates,
     ...(params.updates.email !== undefined ? { email: nextEmail } : {}),
     ...(params.updates.employeeCode !== undefined ? { employeeCode: nextCode } : {}),
+    ...(mirroredPerVehicle !== undefined
+      ? { perVehicleCommissionPkr: mirroredPerVehicle, commissionPerVehicle: mirroredPerVehicle }
+      : {}),
+    ...(mirroredEarned !== undefined
+      ? { commissionEarnedPkr: mirroredEarned, commissionEarned: mirroredEarned }
+      : {}),
   };
+
+  const hasUserSyncedFieldChanges =
+    (params.updates.role !== undefined && params.updates.role !== params.employee.role) ||
+    (params.updates.fullName !== undefined && nextName !== (params.employee.fullName || '').trim()) ||
+    (params.updates.email !== undefined && nextEmail !== (params.employee.email || '').trim().toLowerCase()) ||
+    (params.updates.department !== undefined && params.updates.department !== params.employee.department) ||
+    (params.updates.status !== undefined && params.updates.status !== params.employee.status) ||
+    (params.updates.employeeCode !== undefined && nextCode !== (params.employee.employeeCode || '').trim()) ||
+    (params.updates.phone !== undefined && params.updates.phone !== (params.employee.phone || '')) ||
+    (params.updates.teamLeadUid !== undefined && params.updates.teamLeadUid !== (params.employee.teamLeadUid || '')) ||
+    (params.updates.teamLeadName !== undefined && params.updates.teamLeadName !== (params.employee.teamLeadName || ''));
 
   const batch = writeBatch(db);
   // Always include base required fields so saving an auto-synced user creates a complete hrEmployees doc cleanly
@@ -2414,18 +2592,8 @@ export async function updateEmployeeAndSyncRole(params: {
     { merge: true }
   );
 
-  // Sync shared staff fields (including work email & employee number) back to Users & Roles
-  if (
-    params.updates.role ||
-    params.updates.fullName ||
-    params.updates.email !== undefined ||
-    params.updates.department ||
-    params.updates.status ||
-    params.updates.employeeCode !== undefined ||
-    params.updates.phone !== undefined ||
-    params.updates.teamLeadUid !== undefined ||
-    params.updates.teamLeadName !== undefined
-  ) {
+  // Sync shared staff fields (including work email & employee number) back to Users & Roles only when those fields actually changed
+  if (hasUserSyncedFieldChanges) {
     batch.set(
       doc(db, 'users', userUid),
       {
@@ -2449,24 +2617,24 @@ export async function updateEmployeeAndSyncRole(params: {
       },
       { merge: true }
     );
-  }
 
-  if (nextEmail && nextEmail.includes('@')) {
-    batch.set(
-      doc(db, 'staffByEmail', nextEmail),
-      {
-        uid: userUid,
-        email: nextEmail,
-        displayName: nextName,
-        role: nextRole,
-        department: nextDept,
-        employeeCode: nextCode,
-        accountStatus: nextStatus === 'inactive' ? 'suspended' : 'active',
-        archived: nextStatus === 'inactive',
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    if (nextEmail && nextEmail.includes('@')) {
+      batch.set(
+        doc(db, 'staffByEmail', nextEmail),
+        {
+          uid: userUid,
+          email: nextEmail,
+          displayName: nextName,
+          role: nextRole,
+          department: nextDept,
+          employeeCode: nextCode,
+          accountStatus: nextStatus === 'inactive' ? 'suspended' : 'active',
+          archived: nextStatus === 'inactive',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
   }
 
   if (params.privateUpdates) {
@@ -2499,6 +2667,7 @@ export async function updateEmployeeAndSyncRole(params: {
       status: params.employee.status,
       department: params.employee.department,
       perVehicleCommissionPkr: params.employee.perVehicleCommissionPkr ?? 0,
+      commissionEarnedPkr: params.employee.commissionEarnedPkr ?? params.employee.commissionEarned ?? 0,
       commissionRatePct: params.employee.commissionRatePct ?? 0,
       commissionTier: params.employee.commissionTier || 'Standard',
     },
@@ -2509,13 +2678,74 @@ export async function updateEmployeeAndSyncRole(params: {
       status: nextStatus,
       department: nextDept,
       perVehicleCommissionPkr:
-        params.updates.perVehicleCommissionPkr ?? params.employee.perVehicleCommissionPkr ?? 0,
+        mirroredPerVehicle ?? params.employee.perVehicleCommissionPkr ?? 0,
+      commissionEarnedPkr:
+        mirroredEarned ?? params.employee.commissionEarnedPkr ?? params.employee.commissionEarned ?? 0,
       commissionRatePct:
         params.updates.commissionRatePct ?? params.employee.commissionRatePct ?? 0,
       commissionTier:
         params.updates.commissionTier ?? params.employee.commissionTier ?? 'Standard',
     },
   });
+}
+
+export async function zeroAllEmployeeCommissions(params: {
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<{ totalEmployees: number; updatedCount: number }> {
+  let snapshot;
+  try {
+    snapshot = await getDocs(collection(db, 'hrEmployees'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'hrEmployees');
+    throw error;
+  }
+
+  const docs = snapshot.docs;
+  const totalEmployees = docs.length;
+  if (totalEmployees === 0) {
+    return { totalEmployees: 0, updatedCount: 0 };
+  }
+
+  const CHUNK_SIZE = 400;
+  let updatedCount = 0;
+
+  for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
+    const chunk = docs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const empDoc of chunk) {
+      batch.set(
+        doc(db, 'hrEmployees', empDoc.id),
+        {
+          perVehicleCommissionPkr: 0,
+          commissionPerVehicle: 0,
+          commissionRatePct: 0,
+          commissionEarnedPkr: 0,
+          commissionEarned: 0,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      updatedCount++;
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'hrEmployees');
+    }
+  }
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'hr_zero_all_commissions',
+    targetType: 'hrEmployee',
+    targetId: 'bulk-zero-commissions',
+    summary: `Reset per-vehicle commission rates and earned commissions to PKR 0 across ${updatedCount} employee record(s).`,
+    after: { totalEmployees, updatedCount },
+  });
+
+  return { totalEmployees, updatedCount };
 }
 
 export async function deactivateEmployeeAndReassign(params: {
@@ -3775,6 +4005,7 @@ export async function createSalesRepQuoteRequest(params: {
   yearMin?: number;
   yearMax?: number;
   maxBudgetUsd: number;
+  maxBudgetJpy?: number;
   budgetCurrency: CurrencyCode;
   destinationCountry: string;
   destinationPortId: string;
@@ -3790,7 +4021,11 @@ export async function createSalesRepQuoteRequest(params: {
   const path = `sourcingRequests/${id}`;
   const yMin = Math.max(1985, Math.min(2027, Math.round(params.yearMin || 2018)));
   const yMax = Math.max(yMin, Math.min(2027, Math.round(params.yearMax || yMin)));
-  const budgetUsd = Math.max(1000, Math.min(2000000, Math.round(params.maxBudgetUsd || 10000)));
+  const budgetUsd = Math.max(0, Math.min(2000000, Math.round(params.maxBudgetUsd || 0)));
+  const exactBudgetJpy =
+    typeof params.maxBudgetJpy === 'number' && Number.isFinite(params.maxBudgetJpy) && params.maxBudgetJpy > 0
+      ? Math.max(0, Math.round(params.maxBudgetJpy))
+      : undefined;
   const carTypeLabel = params.carSourceType === 'auction_car' ? 'Auction Car' : 'Custom Car';
   const combinedNotes = [
     `[Car Type: ${carTypeLabel} | Supplier: ${params.vendorSource}]`,
@@ -3821,7 +4056,8 @@ export async function createSalesRepQuoteRequest(params: {
       colorPref: 'Any',
       quantity: 1,
       maxBudgetUsd: budgetUsd,
-      budgetCurrency: params.budgetCurrency || 'GBP',
+      ...(exactBudgetJpy !== undefined ? { maxBudgetJpy: exactBudgetJpy } : {}),
+      budgetCurrency: params.budgetCurrency || 'JPY',
       destinationCountry: params.destinationCountry.trim().slice(0, 80) || 'United Kingdom',
       destinationPortId: params.destinationPortId.trim().slice(0, 64) || 'southampton-uk',
       sourcingChannel: params.carSourceType === 'auction_car' ? 'auction' : 'either',
@@ -4984,7 +5220,12 @@ function roundExactMoney(amount: number): number {
 }
 
 export function formatRepMoney(amount: number, curr: RepOrderCurrency): string {
-  const sym = REP_CURRENCY_SYMBOLS[curr] || '£';
+  const sym = REP_CURRENCY_SYMBOLS[curr] || '¥';
+  if (curr === 'JPY') {
+    const safeInt = Number.isFinite(amount) ? Math.round(amount) : 0;
+    const sign = safeInt < 0 ? '-' : '';
+    return `${sign}${sym}${Math.abs(safeInt).toLocaleString('en-US')}`;
+  }
   const safe = roundExactMoney(amount);
   const sign = safe < 0 ? '-' : '';
   const absVal = Math.abs(safe);
@@ -5070,13 +5311,16 @@ export function getOrderNativePricing(
       ? order.lockedExchangeRate
       : getRepFxRateFromUsd(curr, fxRates);
 
+  const roundForCurr = (val: number) =>
+    curr === 'JPY' ? Math.round(val) : roundExactMoney(val);
+
   const cnf =
     typeof order.cnfPriceNative === 'number' && Number.isFinite(order.cnfPriceNative)
-      ? Math.max(0, roundExactMoney(order.cnfPriceNative))
-      : Math.max(0, roundExactMoney((order.totalCifUsd || 0) * rate));
+      ? Math.max(0, roundForCurr(order.cnfPriceNative))
+      : Math.max(0, roundForCurr((order.totalCifUsd || 0) * rate));
 
   const paidFromList = Array.isArray(order.repPayments)
-    ? roundExactMoney(order.repPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0))
+    ? roundForCurr(order.repPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0))
     : null;
 
   const hasExplicitPaidNative =
@@ -5084,14 +5328,14 @@ export function getOrderNativePricing(
 
   const paid =
     order.financialEditedAt && hasExplicitPaidNative
-      ? Math.max(0, roundExactMoney(order.paidAmountNative as number))
+      ? Math.max(0, roundForCurr(order.paidAmountNative as number))
       : paidFromList !== null && paidFromList > 0
         ? Math.max(0, paidFromList)
         : hasExplicitPaidNative
-          ? Math.max(0, roundExactMoney(order.paidAmountNative as number))
-          : Math.max(0, roundExactMoney((order.paidUsd || 0) * rate));
+          ? Math.max(0, roundForCurr(order.paidAmountNative as number))
+          : Math.max(0, roundForCurr((order.paidUsd || 0) * rate));
 
-  const balance = Math.max(0, roundExactMoney(cnf - paid));
+  const balance = Math.max(0, roundForCurr(cnf - paid));
   return { currency: curr, cnf, paid, balance };
 }
 
@@ -5213,7 +5457,7 @@ export async function createSalesRepOrder(
   }
 
   const orderId = generateDocumentId('ord');
-  const orderNumber = generateNextOrderNumber(input.existingOrders);
+  const [orderNumber] = await allocateGlobalOrderNumbers(1, input.existingOrders);
   const trackingCode = generateTrackingCode();
   const todayStr = new Date().toISOString().slice(0, 10);
   const nowIso = new Date().toISOString();
@@ -5577,9 +5821,11 @@ export async function updateOrderFinancialValues(params: {
   const { order } = params;
   const prevPricing = getOrderNativePricing(order, params.fxRates);
   const nextCurrency = normalizeRepCurrency(params.currency);
-  const nextCnf = Math.max(0, roundExactMoney(Number(params.cnfPriceNative) || 0));
-  const nextPaid = Math.max(0, roundExactMoney(Number(params.paidAmountNative) || 0));
-  const nextBalance = Math.max(0, roundExactMoney(nextCnf - nextPaid));
+  const roundNext = (val: number) =>
+    nextCurrency === 'JPY' ? Math.round(val) : roundExactMoney(val);
+  const nextCnf = Math.max(0, roundNext(Number(params.cnfPriceNative) || 0));
+  const nextPaid = Math.max(0, roundNext(Number(params.paidAmountNative) || 0));
+  const nextBalance = Math.max(0, roundNext(nextCnf - nextPaid));
 
   const rate = getRepFxRateFromUsd(nextCurrency, params.fxRates);
   const nextTotalCifUsd = Math.max(0, roundExactMoney(nextCnf / rate));
@@ -5803,11 +6049,21 @@ export async function updateCustomerFinancialOverride(params: {
         customFinancialCurrency: nextCurrency,
         customTotalValueNative:
           params.customTotalValueNative !== null
-            ? Math.max(0, roundExactMoney(Number(params.customTotalValueNative) || 0))
+            ? Math.max(
+                0,
+                nextCurrency === 'JPY'
+                  ? Math.round(Number(params.customTotalValueNative) || 0)
+                  : roundExactMoney(Number(params.customTotalValueNative) || 0)
+              )
             : null,
         customTotalPaidNative:
           params.customTotalPaidNative !== null
-            ? Math.max(0, roundExactMoney(Number(params.customTotalPaidNative) || 0))
+            ? Math.max(
+                0,
+                nextCurrency === 'JPY'
+                  ? Math.round(Number(params.customTotalPaidNative) || 0)
+                  : roundExactMoney(Number(params.customTotalPaidNative) || 0)
+              )
             : null,
         updatedAt: serverTimestamp(),
       };
@@ -5844,7 +6100,7 @@ export async function addSalesRepOrderPayment(params: {
 }): Promise<RepOrderPayment> {
   const { order } = params;
   const pricing = getOrderJpyPricing(order, params.fxRates);
-  const amount = Math.max(0, roundExactMoney(Number(params.amount) || 0));
+  const amount = Math.max(0, Math.round(Number(params.amount) || 0));
   if (amount <= 0) {
     throw new Error('Payment amount must be greater than zero.');
   }
@@ -5878,7 +6134,7 @@ export async function addSalesRepOrderPayment(params: {
   const rawExistingList = Array.isArray(order.repPayments) ? order.repPayments : [];
   const existingList: RepOrderPayment[] = rawExistingList.map((p) => {
     const pCurr = normalizeRepCurrency(p.currency || order.orderCurrency || order.currency || 'JPY');
-    if (pCurr === 'JPY') return { ...p, currency: 'JPY' };
+    if (pCurr === 'JPY') return { ...p, amount: Math.round(Number(p.amount) || 0), currency: 'JPY' };
     return {
       ...p,
       amount: Math.round(convertRepMoney(Number(p.amount) || 0, pCurr, 'JPY', params.fxRates)),
@@ -5887,12 +6143,12 @@ export async function addSalesRepOrderPayment(params: {
   });
 
   const priorLegacyPaid =
-    existingList.length === 0 && pricing.paid > 0 ? pricing.paid : 0;
+    existingList.length === 0 && pricing.paid > 0 ? Math.round(pricing.paid) : 0;
   const nextPayments = [...existingList, newPayment].slice(-50);
-  const nextPaidNative = roundExactMoney(
-    priorLegacyPaid + nextPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  const nextPaidNative = Math.round(
+    priorLegacyPaid + nextPayments.reduce((sum, p) => sum + Math.round(Number(p.amount) || 0), 0)
   );
-  const nextBalanceNative = Math.max(0, roundExactMoney(pricing.cnf - nextPaidNative));
+  const nextBalanceNative = Math.max(0, Math.round(pricing.cnf - nextPaidNative));
 
   const rate = getRepFxRateFromUsd('JPY', params.fxRates);
   const amountUsd = Math.max(0.01, roundExactMoney(amount / rate));
@@ -6085,6 +6341,11 @@ export async function bulkImportSalesRepOrders(params: {
   const todayStr = new Date().toISOString().slice(0, 10);
   const nowIso = new Date().toISOString();
   let importedCount = 0;
+  const allocatedNumbers = await allocateGlobalOrderNumbers(
+    validRows.length,
+    params.existingOrders
+  );
+  let allocIdx = 0;
   const CHUNK_SIZE = 70; // up to 4 writes per row = 280 ops (< 500 Firestore batch cap)
 
   for (let start = 0; start < validRows.length; start += CHUNK_SIZE) {
@@ -6093,7 +6354,7 @@ export async function bulkImportSalesRepOrders(params: {
 
     for (const row of chunk) {
       const orderId = generateDocumentId('ord');
-      const orderNumber = generateNextOrderNumber(runningOrders);
+      const orderNumber = allocatedNumbers[allocIdx++];
       const trackingCode = generateTrackingCode();
       const curr = normalizeRepCurrency(row.currency);
       const rate = getRepFxRateFromUsd(curr, params.fxRates);
@@ -6316,5 +6577,136 @@ export async function bulkImportSalesRepOrders(params: {
   return { importedCount, skippedDuplicates };
 }
 
-// Re-export recordAuditLog for convenience
-export { recordAuditLog };
+function getOrderChronoTimestampMs(data: Record<string, unknown>): number {
+  const created = data.createdAt;
+  if (created && typeof created === 'object') {
+    if ('toMillis' in created && typeof (created as Timestamp).toMillis === 'function') {
+      const ms = (created as Timestamp).toMillis();
+      if (Number.isFinite(ms) && ms > 0) return ms;
+    }
+    if ('seconds' in created && typeof (created as { seconds?: unknown }).seconds === 'number') {
+      const ms = (created as { seconds: number }).seconds * 1000;
+      if (Number.isFinite(ms) && ms > 0) return ms;
+    }
+  } else if (typeof created === 'string' && created.trim()) {
+    const ms = Date.parse(created);
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+
+  for (const dateField of ['dealDate', 'lockedRateDate'] as const) {
+    const raw = data[dateField];
+    if (typeof raw === 'string' && raw.trim()) {
+      const ms = Date.parse(raw);
+      if (Number.isFinite(ms) && ms > 0) return ms;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Fetches every document in the `orders` collection, sorts chronologically
+ * from oldest to newest (by `createdAt` or `dealDate`), updates ONLY the
+ * `orderNumber` field sequentially (`AUZ-ORD-0001`, `AUZ-ORD-0002`, ...),
+ * and sets `counters/orders.lastNumber` to the total order count.
+ * Every other field (customer, vehicle, chassis, financials, payments,
+ * documents, stage) remains 100% untouched.
+ */
+export async function renumberAllOrdersSequentially(params: {
+  actorRole: UserRole;
+  actorName: string;
+}): Promise<{
+  totalOrders: number;
+  updatedCount: number;
+  lastOrderNumber: string;
+}> {
+  let snapshot;
+  try {
+    snapshot = await getDocs(collection(db, 'orders'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'orders');
+  }
+
+  const allDocs = snapshot.docs.map((docSnap) => {
+    const data = docSnap.data() as Record<string, unknown>;
+    return {
+      id: docSnap.id,
+      currentOrderNumber: typeof data.orderNumber === 'string' ? data.orderNumber : '',
+      sortMs: getOrderChronoTimestampMs(data),
+    };
+  });
+
+  // Sort oldest -> newest, with deterministic doc ID tie-breaker
+  allDocs.sort((a, b) => {
+    if (a.sortMs !== b.sortMs) return a.sortMs - b.sortMs;
+    return a.id.localeCompare(b.id);
+  });
+
+  const totalOrders = allDocs.length;
+  const pendingUpdates: Array<{ id: string; nextOrderNumber: string }> = [];
+
+  for (let idx = 0; idx < allDocs.length; idx++) {
+    const item = allDocs[idx];
+    const nextOrderNumber = formatOrderNumber(idx + 1);
+    if (item.currentOrderNumber !== nextOrderNumber) {
+      pendingUpdates.push({ id: item.id, nextOrderNumber });
+    }
+  }
+
+  // Commit ONLY `orderNumber` updates in safe chunks (<= 400 ops per Firestore batch)
+  const CHUNK_SIZE = 400;
+  for (let start = 0; start < pendingUpdates.length; start += CHUNK_SIZE) {
+    const chunk = pendingUpdates.slice(start, start + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const upd of chunk) {
+      batch.update(doc(db, 'orders', upd.id), {
+        orderNumber: upd.nextOrderNumber,
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'orders');
+    }
+  }
+
+  // Set global counter doc to exact total order count
+  try {
+    await setDoc(
+      doc(db, 'counters', 'orders'),
+      {
+        lastNumber: totalOrders,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'counters/orders');
+  }
+
+  const lastOrderNumber = totalOrders > 0 ? formatOrderNumber(totalOrders) : 'None';
+
+  await recordDetailedAuditLog({
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: 'orders_renumbered_sequentially',
+    targetType: 'order',
+    targetId: 'counters/orders',
+    summary: `${params.actorName} renumbered ${pendingUpdates.length} of ${totalOrders} orders sequentially (AUZ-ORD-0001 to ${lastOrderNumber}) and synced counters/orders.lastNumber = ${totalOrders}.`,
+    after: {
+      totalOrders,
+      updatedCount: pendingUpdates.length,
+      lastNumber: totalOrders,
+      lastOrderNumber,
+    },
+  });
+
+  return {
+    totalOrders,
+    updatedCount: pendingUpdates.length,
+    lastOrderNumber,
+  };
+}
+
+// Re-export recordAuditLog & atomic order number helpers for convenience
+export { allocateGlobalOrderNumbers, formatOrderNumber, recordAuditLog };

@@ -3,25 +3,17 @@ import {
   Check,
   Download,
   ExternalLink,
-  FileText,
   GitCompare,
   Loader2,
   Maximize2,
   MessageCircle,
   ShieldCheck,
-  Ship,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import {
-  calculateCif,
-  formatJpyConverted,
-  formatMoney,
-  GLOBAL_PORTS,
-  SHIPPING_METHOD_LABELS,
-} from '../data/ports';
+import { useEffect, useState } from 'react';
 import { EN_COPY } from '../i18n/en';
 import { fetchLiveLotDetail } from '../services/auctionFeedService';
+import { buildVehicleWhatsAppUrl } from '../utils/formatters';
 import type {
   CifBreakdown,
   CompanySettings,
@@ -55,7 +47,6 @@ interface VehicleDetailModalProps {
 
 export function VehicleDetailModal({
   vehicle,
-  currency,
   defaultPortId,
   settings,
   isCompared,
@@ -63,15 +54,11 @@ export function VehicleDetailModal({
   onImportLiveLot,
   onToggleCompare,
   onClose,
-  onOpenProforma,
   onOpenInquiry,
   onStartBidRequest,
 }: VehicleDetailModalProps) {
   const [activeVehicle, setActiveVehicle] = useState<Vehicle>(vehicle);
   const [photoIdx, setPhotoIdx] = useState(0);
-  const [portId, setPortId] = useState(defaultPortId);
-  const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('roro');
-  const [includeInsurance, setIncludeInsurance] = useState(true);
 
   // AJES 3-Size Image Galleries:
   // - liveGallery: MEDIUM (&w=320) for fast default display
@@ -137,27 +124,25 @@ export function VehicleDetailModal({
     };
   }, [vehicle, settings.exchangeRates.JPY]);
 
-  const cif = useMemo(
-    () =>
-      calculateCif({
-        fobUsd: activeVehicle.fobPriceUsd,
-        volumeM3: activeVehicle.volumeM3,
-        portId,
-        shippingMethod,
-        includeInsurance,
-      }),
-    [activeVehicle.fobPriceUsd, activeVehicle.volumeM3, portId, shippingMethod, includeInsurance]
-  );
-
-  const fmt = (usd: number) => formatMoney(usd, currency, settings.exchangeRates);
   const listingMeta = EN_COPY.listingTypes[activeVehicle.listingType || 'auzio_stock'];
   const isSoldStat = activeVehicle.auctionSourceMeta?.table === 'stats';
+  const auctionStartJpy = activeVehicle.auctionSourceMeta?.rawStartPriceJpy || 0;
+  const auctionAvgJpy = activeVehicle.auctionSourceMeta?.rawAvgPriceJpy || 0;
+  const hasAuctionPrices =
+    Boolean(activeVehicle.auctionSourceMeta) && (auctionStartJpy > 0 || auctionAvgJpy > 0);
+  const stockOrLotRef =
+    activeVehicle.auctionSourceMeta?.lotNumber
+      ? `Lot #${activeVehicle.auctionSourceMeta.lotNumber}`
+      : activeVehicle.stockCode;
 
-  const cleanPhone = settings.whatsappPhone.replace(/[^0-9]/g, '');
-  const whatsappText = encodeURIComponent(
-    `Hello AUZIO TRADERS Export Desk, I am inquiring about ${activeVehicle.stockCode} (${activeVehicle.year} ${activeVehicle.make} ${activeVehicle.model}) shipped CIF to ${cif.port.name}, ${cif.port.country}.`
-  );
-  const whatsappUrl = `https://wa.me/${cleanPhone}?text=${whatsappText}`;
+  const whatsappUrl = buildVehicleWhatsAppUrl({
+    whatsappNumber: settings.whatsappNumber,
+    whatsappPhone: settings.whatsappPhone,
+    year: activeVehicle.year,
+    make: activeVehicle.make,
+    model: activeVehicle.model,
+    stockOrLotCode: stockOrLotRef,
+  });
 
   const specRows = [
     { label: 'Stock / Lot ID', value: activeVehicle.stockCode, mono: true },
@@ -466,195 +451,81 @@ export function VehicleDetailModal({
             />
           </div>
 
-          {/* Right: Integrated CIF Calculator + Actions */}
+          {/* Right: Auction Reference Prices (Live Auctions Only) + WhatsApp for Price CTA */}
           <div className="lg:col-span-5 space-y-4">
             <div className="border border-slate-200 rounded-xl p-5 space-y-4 bg-slate-50/50">
-              <div className="flex items-baseline justify-between pb-3 border-b border-slate-200">
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
                 <div>
-                  <div className="text-xs text-slate-500">
-                    {isSoldStat
-                      ? 'Reference Export FOB (Sold Benchmark)'
-                      : activeVehicle.listingType === 'auction_listing'
-                        ? 'Estimated Auction FOB'
-                        : `FOB ${activeVehicle.originPort}, Japan`}
+                  <div className="text-xs font-semibold text-slate-900">
+                    {isSoldStat ? 'Sold Auction Reference' : listingMeta.label}
                   </div>
-                  <div className="text-2xl font-bold tabular-nums text-slate-950">
-                    {activeVehicle.fobPriceJpy && activeVehicle.fobPriceJpy > 0
-                      ? formatJpyConverted(activeVehicle.fobPriceJpy, currency, settings.exchangeRates)
-                      : fmt(activeVehicle.fobPriceUsd)}
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    {stockOrLotRef} · {activeVehicle.originPort}, Japan
                   </div>
-                  {activeVehicle.auctionSourceMeta && (
-                    <div className="text-[11px] tabular-nums text-red-800 mt-1 space-y-0.5">
-                      {activeVehicle.auctionSourceMeta.rawFinishPriceJpy > 0 && (
-                        <div>
-                          Hammer / Sold:{' '}
-                          {formatJpyConverted(
-                            activeVehicle.auctionSourceMeta.rawFinishPriceJpy,
-                            currency,
-                            settings.exchangeRates
-                          )}
-                          {currency !== 'JPY' && (
-                            <span className="text-slate-500 ml-1">
-                              (¥{activeVehicle.auctionSourceMeta.rawFinishPriceJpy.toLocaleString()} JPY)
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {activeVehicle.auctionSourceMeta.rawAvgPriceJpy > 0 && (
-                        <div>
-                          Recent Avg:{' '}
-                          {formatJpyConverted(
-                            activeVehicle.auctionSourceMeta.rawAvgPriceJpy,
-                            currency,
-                            settings.exchangeRates
-                          )}
-                          {currency !== 'JPY' && (
-                            <span className="text-slate-500 ml-1">
-                              (¥{activeVehicle.auctionSourceMeta.rawAvgPriceJpy.toLocaleString()} JPY)
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {activeVehicle.auctionSourceMeta.rawStartPriceJpy > 0 && (
-                        <div>
-                          Start Bid:{' '}
-                          {formatJpyConverted(
-                            activeVehicle.auctionSourceMeta.rawStartPriceJpy,
-                            currency,
-                            settings.exchangeRates
-                          )}
-                          {currency !== 'JPY' && (
-                            <span className="text-slate-500 ml-1">
-                              (¥{activeVehicle.auctionSourceMeta.rawStartPriceJpy.toLocaleString()} JPY)
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
-                <div className="text-right text-xs text-slate-600">
-                  <div>{isSoldStat ? 'Sold Stats' : listingMeta.shortLabel}</div>
-                  <div className="tabular-nums text-[11px] text-slate-500">
+                <div className="text-right text-xs text-slate-600 shrink-0">
+                  <div className="tabular-nums text-[11px] font-medium text-slate-500">
                     {activeVehicle.volumeM3} m³
                   </div>
                 </div>
               </div>
 
-              <div className="space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                  <Ship className="w-4 h-4 text-[#c8102e]" />
-                  <span>CIF Landed Cost Calculator</span>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Destination Country &amp; Discharge Port
-                  </label>
-                  <select
-                    value={portId}
-                    onChange={(e) => setPortId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                  >
-                    {GLOBAL_PORTS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.country} — {p.name} ({p.transitDaysMin}–{p.transitDaysMax}d)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Freight Method
-                  </label>
-                  <select
-                    value={shippingMethod}
-                    onChange={(e) => setShippingMethod(e.target.value as ShippingMethod)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                  >
-                    {(Object.keys(SHIPPING_METHOD_LABELS) as ShippingMethod[]).map((m) => (
-                      <option key={m} value={m}>
-                        {SHIPPING_METHOD_LABELS[m]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <label className="flex items-center justify-between px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs cursor-pointer">
-                  <span className="flex items-center gap-2 text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={includeInsurance}
-                      onChange={(e) => setIncludeInsurance(e.target.checked)}
-                      className="accent-[#c8102e]"
-                    />
-                    Marine Transit Insurance (1.5%)
-                  </span>
-                  <span className="tabular-nums font-semibold text-slate-900 tabular-nums">
-                    {includeInsurance ? fmt(cif.insuranceUsd) : 'Off'}
-                  </span>
-                </label>
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
-                <div className="flex justify-between text-slate-600">
-                  <span>FOB Vehicle</span>
-                  <span className="tabular-nums text-slate-900">{fmt(cif.fobUsd)}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Sea Freight</span>
-                  <span className="tabular-nums text-slate-900">
-                    {fmt(cif.freightUsd)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span className="truncate pr-2">{cif.inspectionLabel}</span>
-                  <span className="tabular-nums text-slate-900 shrink-0">
-                    {fmt(cif.inspectionUsd)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Marine Insurance</span>
-                  <span className="tabular-nums text-slate-900">
-                    {includeInsurance ? fmt(cif.insuranceUsd) : 'Declined'}
-                  </span>
-                </div>
-                <div className="pt-2.5 border-t border-slate-300 flex items-baseline justify-between">
-                  <div>
-                    <div className="text-xs font-bold text-slate-950">
-                      Est. Total {includeInsurance ? 'CIF' : 'C&F'}
+              {/* Show ONLY Auction Start Price & Average Price (JPY) on Live Japanese Auctions */}
+              {hasAuctionPrices && (
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                  {auctionStartJpy > 0 && (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-600">
+                        Auction Start Price
+                      </span>
+                      <span className="text-base font-bold tabular-nums text-slate-950">
+                        ¥{auctionStartJpy.toLocaleString('en-US')}
+                      </span>
                     </div>
-                    <div className="text-[11px] tabular-nums text-slate-500">
-                      Transit {cif.transitDaysRange}
+                  )}
+                  {auctionAvgJpy > 0 && (
+                    <div
+                      className={`flex items-baseline justify-between gap-2 ${
+                        auctionStartJpy > 0 ? 'pt-2 border-t border-slate-100' : ''
+                      }`}
+                    >
+                      <span className="text-xs font-medium text-slate-600">
+                        Average Price (Recent Avg)
+                      </span>
+                      <span className="text-base font-bold tabular-nums text-slate-950">
+                        ¥{auctionAvgJpy.toLocaleString('en-US')}
+                      </span>
                     </div>
-                  </div>
-                  <div className="text-xl font-bold tabular-nums text-slate-950">
-                    {fmt(cif.totalCifUsd)}
-                  </div>
+                  )}
                 </div>
-              </div>
+              )}
 
-              {/* Action CTAs */}
-              <div className="space-y-2 pt-1">
-                {activeVehicle.listingType === 'auction_listing' ? (
+              {/* Prominent WhatsApp for Price CTA */}
+              <div className="space-y-2.5 pt-1">
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp for Price</span>
+                </a>
+                <p className="text-[11px] text-slate-500 text-center">
+                  Message our export desk on WhatsApp with {activeVehicle.year}{' '}
+                  {activeVehicle.make} {activeVehicle.model} ({stockOrLotRef}) pre-filled for an
+                  exact quotation.
+                </p>
+
+                {activeVehicle.listingType === 'auction_listing' && (
                   <button
                     type="button"
                     onClick={() => onStartBidRequest(activeVehicle)}
-                    className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer"
+                    className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#DC2626] rounded-lg hover:bg-[#B91C1C] cursor-pointer"
                   >
                     {isSoldStat
                       ? 'Source Similar Unit at Upcoming Auction'
                       : 'Authorize Auction Bid / Sourcing Request'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onOpenProforma({ vehicle: activeVehicle, cif })}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-[#c8102e] rounded-lg hover:bg-[#a30d25] cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                    Generate Official Proforma Invoice (P/I)
                   </button>
                 )}
 
@@ -663,9 +534,9 @@ export function VehicleDetailModal({
                   onClick={() =>
                     onOpenInquiry({
                       vehicle: activeVehicle,
-                      portId,
-                      shippingMethod,
-                      includeInsurance,
+                      portId: defaultPortId,
+                      shippingMethod: 'roro',
+                      includeInsurance: true,
                     })
                   }
                   className="w-full py-2.5 px-4 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
@@ -692,16 +563,6 @@ export function VehicleDetailModal({
                     Staff Action: Import Lot to Firestore Inventory
                   </button>
                 )}
-
-                <a
-                  href={whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
-                >
-                  <MessageCircle className="w-4 h-4 text-emerald-700" />
-                  WhatsApp Yokohama Export Desk
-                </a>
               </div>
 
               <div className="pt-2 flex items-start gap-2 text-[11px] text-slate-500">

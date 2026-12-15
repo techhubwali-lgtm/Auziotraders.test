@@ -11,6 +11,7 @@ import {
   Mail,
   MapPin,
   Phone,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   Upload,
@@ -18,6 +19,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { isManagerPlusRole } from '../../data/permissions';
 import { uploadFileAsset } from '../../lib/firebase';
 import { updateEmployeeAndSyncRole } from '../../services/enterpriseService';
 import { formatDate } from '../../utils/formatters';
@@ -95,8 +97,10 @@ export function HrEmployeeProfileDrawer({
   const [editingCommission, setEditingCommission] = useState(false);
   const [draftTier, setDraftTier] = useState('Standard');
   const [draftPerVehiclePkr, setDraftPerVehiclePkr] = useState('0');
-  const [draftRatePct, setDraftRatePct] = useState('0');
+  const [draftEarnedOverridePkr, setDraftEarnedOverridePkr] = useState('0');
   const [savingCommission, setSavingCommission] = useState(false);
+  const canManageCommissions =
+    canEdit || isSuperAdmin || isManagerPlusRole(currentRole) || currentRole === 'hr';
 
   const empOrders = useMemo(() => {
     if (!employee) return [];
@@ -133,11 +137,16 @@ export function HrEmployeeProfileDrawer({
   if (!employee) return null;
 
   const baseSalaryPkr = privateRecord?.baseSalaryPkr ?? employee.baseSalaryPkr ?? 0;
-  const perVehicleCommissionPkr = employee.perVehicleCommissionPkr ?? 0;
-  const commissionRatePct = employee.commissionRatePct ?? 0;
+  const perVehicleCommissionPkr = Math.max(
+    0,
+    Math.round(employee.perVehicleCommissionPkr ?? employee.commissionPerVehicle ?? 0)
+  );
   const closedOrdersCount = empOrders.length;
-  const totalRevenueUsd = empOrders.reduce((sum, o) => sum + (o.totalCifUsd || 0), 0);
-  const earnedCommissionPkr = closedOrdersCount * perVehicleCommissionPkr;
+  // Automatic commission calculation from closed orders is disabled — uses explicit earned commission override only (defaults to 0)
+  const earnedCommissionPkr = Math.max(
+    0,
+    Math.round(employee.commissionEarnedPkr ?? employee.commissionEarned ?? 0)
+  );
   const totalCompPkr = baseSalaryPkr + earnedCommissionPkr;
   const initials = employee.fullName
     .split(/\s+/)
@@ -148,15 +157,19 @@ export function HrEmployeeProfileDrawer({
 
   const openInlineCommissionEditor = () => {
     setDraftTier(employee.commissionTier || 'Standard');
-    setDraftPerVehiclePkr(String(Math.max(0, Math.round(employee.perVehicleCommissionPkr ?? 0))));
-    setDraftRatePct(String(Math.max(0, Number(employee.commissionRatePct ?? 0))));
+    setDraftPerVehiclePkr(
+      String(Math.max(0, Math.round(employee.perVehicleCommissionPkr ?? employee.commissionPerVehicle ?? 0)))
+    );
+    setDraftEarnedOverridePkr(
+      String(Math.max(0, Math.round(employee.commissionEarnedPkr ?? employee.commissionEarned ?? 0)))
+    );
     setEditingCommission(true);
   };
 
   const handleSaveInlineCommission = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedPerVeh = Math.max(0, Math.round(Number(draftPerVehiclePkr) || 0));
-    const parsedPct = Math.max(0, Math.min(50, Number(draftRatePct) || 0));
+    const parsedEarned = Math.max(0, Math.round(Number(draftEarnedOverridePkr) || 0));
     setSavingCommission(true);
     try {
       await updateEmployeeAndSyncRole({
@@ -164,14 +177,17 @@ export function HrEmployeeProfileDrawer({
         updates: {
           commissionTier: draftTier,
           perVehicleCommissionPkr: parsedPerVeh,
-          commissionRatePct: parsedPct,
+          commissionPerVehicle: parsedPerVeh,
+          commissionEarnedPkr: parsedEarned,
+          commissionEarned: parsedEarned,
+          commissionRatePct: 0,
         },
         actorRole: currentRole,
         actorName,
       });
       setEditingCommission(false);
       onToast(
-        `Updated commission for ${employee.fullName}: PKR ${parsedPerVeh.toLocaleString()}/veh${parsedPct > 0 ? ` · ${parsedPct}%` : ''} (${draftTier})`
+        `Updated commission for ${employee.fullName}: PKR ${parsedEarned.toLocaleString()} earned (${parsedPerVeh.toLocaleString()}/veh)`
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to update employee commission.');
@@ -468,8 +484,8 @@ export function HrEmployeeProfileDrawer({
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="text-[12px] text-[#64748B]">Per-Vehicle Commission</div>
-                      {(canEdit || isSuperAdmin) && !editingCommission && (
+                      <div className="text-[12px] text-[#64748B]">Commission Per Vehicle</div>
+                      {canManageCommissions && !editingCommission && (
                         <button
                           type="button"
                           onClick={openInlineCommissionEditor}
@@ -484,18 +500,21 @@ export function HrEmployeeProfileDrawer({
                     </div>
                     <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
                       Tier: {employee.commissionTier || 'Standard'}
-                      {commissionRatePct > 0 ? ` · ${commissionRatePct}% rate` : ''}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
                     <div className="text-[12px] text-[#64748B]">
-                      Orders Closed ({closedOrdersCount} vehicle{closedOrdersCount === 1 ? '' : 's'})
+                      Orders Closed ({closedOrdersCount} closed)
                     </div>
-                    <div className="mt-1 text-[20px] font-bold text-[#16A34A] tabular-nums">
+                    <div
+                      className={`mt-1 text-[20px] font-bold tabular-nums ${
+                        earnedCommissionPkr > 0 ? 'text-[#16A34A]' : 'text-[#0F172A]'
+                      }`}
+                    >
                       PKR {earnedCommissionPkr.toLocaleString()}
                     </div>
                     <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
-                      {closedOrdersCount} × PKR {perVehicleCommissionPkr.toLocaleString()} · Deal vol. ${totalRevenueUsd.toLocaleString()}
+                      PKR {earnedCommissionPkr.toLocaleString()} earned ({perVehicleCommissionPkr.toLocaleString()}/veh) · Auto-calc paused
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
@@ -504,27 +523,39 @@ export function HrEmployeeProfileDrawer({
                       PKR {totalCompPkr.toLocaleString()}
                     </div>
                     <div className="text-[11px] text-[#64748B] mt-0.5">
-                      Base + earned vehicle commissions
+                      Base salary + earned commission override
                     </div>
                   </div>
                 </div>
 
-                {editingCommission && (canEdit || isSuperAdmin) && (
+                {editingCommission && canManageCommissions && (
                   <form
                     onSubmit={handleSaveInlineCommission}
                     className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-3"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[12px] font-semibold uppercase tracking-wider text-[#0F172A]">
                         Edit Commission Settings
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingCommission(false)}
-                        className="text-[12px] font-medium text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftPerVehiclePkr('0');
+                            setDraftEarnedOverridePkr('0');
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Reset Commission to 0
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCommission(false)}
+                          className="text-[12px] font-medium text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
@@ -545,12 +576,13 @@ export function HrEmployeeProfileDrawer({
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-[#64748B] mb-1">
-                          Per-Vehicle Commission (PKR)
+                          Commission Per Vehicle (PKR)
                         </label>
                         <input
                           type="number"
                           min={0}
-                          step="any"
+                          step="1"
+                          inputMode="numeric"
                           value={draftPerVehiclePkr}
                           onChange={(e) => setDraftPerVehiclePkr(e.target.value)}
                           className="auzio-input tabular-nums"
@@ -558,15 +590,15 @@ export function HrEmployeeProfileDrawer({
                       </div>
                       <div>
                         <label className="block text-[11px] font-medium text-[#64748B] mb-1">
-                          Revenue Commission Rate (%)
+                          Earned Commission Override (PKR)
                         </label>
                         <input
                           type="number"
                           min={0}
-                          max={50}
-                          step="any"
-                          value={draftRatePct}
-                          onChange={(e) => setDraftRatePct(e.target.value)}
+                          step="1"
+                          inputMode="numeric"
+                          value={draftEarnedOverridePkr}
+                          onChange={(e) => setDraftEarnedOverridePkr(e.target.value)}
                           className="auzio-input tabular-nums"
                         />
                       </div>
@@ -594,10 +626,10 @@ export function HrEmployeeProfileDrawer({
                 <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
                   <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
                     <span className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
-                      Linked Orders & Earned PKR Commission
+                      Linked Closed Orders
                     </span>
                     <span className="text-[12px] font-semibold text-[#0F172A] tabular-nums">
-                      {empOrders.length} Order{empOrders.length === 1 ? '' : 's'}
+                      {empOrders.length} closed
                     </span>
                   </div>
                   {empOrders.length === 0 ? (
@@ -613,14 +645,11 @@ export function HrEmployeeProfileDrawer({
                               {ord.orderNumber} · {ord.vehicleTitle}
                             </div>
                             <div className="text-[12px] text-[#64748B] truncate">
-                              {ord.customerName} · CIF ${(ord.totalCifUsd || 0).toLocaleString()}
+                              {ord.customerName}
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="font-semibold text-[#16A34A] tabular-nums">
-                              +PKR {perVehicleCommissionPkr.toLocaleString()}
-                            </div>
-                            <div className="text-[11px] text-[#64748B] capitalize">
+                            <div className="text-[12px] font-medium text-[#64748B] capitalize">
                               {String(ord.milestone || 'active').replace(/_/g, ' ')}
                             </div>
                           </div>

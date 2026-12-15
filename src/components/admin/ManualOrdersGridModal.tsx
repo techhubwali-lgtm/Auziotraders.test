@@ -206,8 +206,8 @@ export function ManualOrdersGridModal({
           : undefined;
         const cust = matchedExisting || matchedCreated;
         const port = GLOBAL_PORTS.find((p) => p.id === r.portId) || GLOBAL_PORTS[0];
-        const totalJpyNum = Math.max(0, Number(r.totalJpy) || 0);
-        const paidJpyNum = Math.max(0, Number(r.paidJpy) || 0);
+        const totalJpyNum = Math.max(0, Math.round(Number(r.totalJpy) || 0));
+        const paidJpyNum = Math.max(0, Math.round(Number(r.paidJpy) || 0));
         const totalUsd = Math.round(totalJpyNum / safeRate);
         const paidUsd = Math.round(paidJpyNum / safeRate);
         const cleanContainer = r.containerNumber.trim().toUpperCase();
@@ -226,6 +226,8 @@ export function ManualOrdersGridModal({
           destinationPortName: `${port.name}, ${port.country}`,
           totalUsd,
           paidUsd,
+          cnfPriceNative: totalJpyNum,
+          paidAmountNative: paidJpyNum,
           containerNumber: cleanContainer,
           vesselName: r.vesselName.trim(),
           dealDate: r.dealDate || new Date().toISOString().slice(0, 10),

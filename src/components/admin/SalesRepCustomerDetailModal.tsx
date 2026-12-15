@@ -987,7 +987,8 @@ export function SalesRepCustomerDetailModal({
                         <input
                           type="number"
                           min={0}
-                          step="any"
+                          step="1"
+                          inputMode="numeric"
                           value={carCnfPrice}
                           onChange={(e) => setCarCnfPrice(e.target.value)}
                           placeholder="2750000"
@@ -1013,7 +1014,8 @@ export function SalesRepCustomerDetailModal({
                         <input
                           type="number"
                           min={0}
-                          step="any"
+                          step="1"
+                          inputMode="numeric"
                           value={carPaidNow}
                           onChange={(e) => setCarPaidNow(e.target.value)}
                           placeholder="0"

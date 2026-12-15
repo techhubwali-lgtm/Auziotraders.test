@@ -19,7 +19,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { canViewHrSalaries, isStaffRole, isSuperAdminRole } from '../../data/permissions';
+import { canViewHrSalaries, isManagerPlusRole, isStaffRole, isSuperAdminRole } from '../../data/permissions';
 import { saveHrLeaveRequest } from '../../services/firestoreService';
 import {
   createEmployeeWithRealLogin,
@@ -37,6 +37,7 @@ import {
   updateEmployeeAndSyncRole,
   updateLeaveRequestStage,
   updatePayrollRunCommission,
+  zeroAllEmployeeCommissions,
 } from '../../services/enterpriseService';
 import {
   ConfirmModal,
@@ -97,9 +98,9 @@ interface StrictRoleOption {
 }
 
 const STRICT_ROLE_OPTIONS: StrictRoleOption[] = [
-  { label: 'Sales Executive', role: 'sales', defaultDepartment: 'Sales', defaultCommissionPkr: 15000 },
-  { label: 'Sales Team Lead', role: 'team_lead', defaultDepartment: 'Sales', defaultCommissionPkr: 20000 },
-  { label: 'Senior Sales Manager', role: 'sales_manager', defaultDepartment: 'Sales', defaultCommissionPkr: 20000 },
+  { label: 'Sales Executive', role: 'sales', defaultDepartment: 'Sales', defaultCommissionPkr: 0 },
+  { label: 'Sales Team Lead', role: 'team_lead', defaultDepartment: 'Sales', defaultCommissionPkr: 0 },
+  { label: 'Senior Sales Manager', role: 'sales_manager', defaultDepartment: 'Sales', defaultCommissionPkr: 0 },
   { label: 'Operations & Logistics', role: 'operations', defaultDepartment: 'Operations & Logistics', defaultCommissionPkr: 0 },
   { label: 'Accountant', role: 'accounts', defaultDepartment: 'Finance', defaultCommissionPkr: 0 },
   { label: 'Human Resources', role: 'hr', defaultDepartment: 'HR', defaultCommissionPkr: 0 },
@@ -187,7 +188,10 @@ export function HrManagementPanel({
   const showSalaries = canViewHrSalaries(currentRole, currentUser);
   const isSuperAdmin = isSuperAdminRole(currentRole, currentUser);
   const canEditHr = canEdit || isSuperAdmin;
-  const isSelfOnly = !canEdit && !canApprove;
+  const canZeroAllCommissions =
+    isSuperAdmin || isManagerPlusRole(currentRole) || currentRole === 'hr';
+  const canManageCommissions = canEditHr || canZeroAllCommissions;
+  const isSelfOnly = !canEdit && !canApprove && !canZeroAllCommissions;
 
   const [activeTab, setActiveTab] = useState<'directory' | 'attendance' | 'leave' | 'payroll' | 'self'>(
     isSelfOnly ? 'self' : 'directory'
@@ -219,7 +223,8 @@ export function HrManagementPanel({
   const [teamLeadUid, setTeamLeadUid] = useState('');
   const [baseSalaryInput, setBaseSalaryInput] = useState<string>('120000');
   const [commissionTier, setCommissionTier] = useState<string>('Standard');
-  const [perVehicleCommissionInput, setPerVehicleCommissionInput] = useState<string>('15000');
+  const [perVehicleCommissionInput, setPerVehicleCommissionInput] = useState<string>('0');
+  const [commissionEarnedOverrideInput, setCommissionEarnedOverrideInput] = useState<string>('0');
   const [commissionRatePctInput, setCommissionRatePctInput] = useState<string>('0');
   const [empStatus, setEmpStatus] = useState<HrEmployee['status']>('active');
   const [bankName, setBankName] = useState('');
@@ -227,6 +232,10 @@ export function HrManagementPanel({
   const [empErrors, setEmpErrors] = useState<Record<string, string>>({});
   const [savingEmp, setSavingEmp] = useState(false);
   const [syncingStaff, setSyncingStaff] = useState(false);
+
+  // Bulk Zero All Commissions Modal
+  const [zeroCommModalOpen, setZeroCommModalOpen] = useState(false);
+  const [zeroingCommissions, setZeroingCommissions] = useState(false);
 
   // Deactivate + Reassignment Modal
   const [deactivateTarget, setDeactivateTarget] = useState<HrEmployee | null>(null);
@@ -351,7 +360,10 @@ export function HrManagementPanel({
         baseSalaryPkr: 0,
         commissionRatePct: 0,
         commissionTier: 'Standard',
-        perVehicleCommissionPkr: u.role === 'sales' ? 15000 : u.role === 'team_lead' ? 20000 : 0,
+        perVehicleCommissionPkr: 0,
+        commissionPerVehicle: 0,
+        commissionEarnedPkr: 0,
+        commissionEarned: 0,
         attendanceDaysThisMonth: 0,
         leaveDaysRemaining: 24,
         annualLeaveBalance: 14,
@@ -575,7 +587,8 @@ export function HrManagementPanel({
     setTeamLeadUid('');
     setBaseSalaryInput('120000');
     setCommissionTier('Standard');
-    setPerVehicleCommissionInput('15000');
+    setPerVehicleCommissionInput('0');
+    setCommissionEarnedOverrideInput('0');
     setCommissionRatePctInput('0');
     setEmpStatus('active');
     setBankName('');
@@ -606,7 +619,10 @@ export function HrManagementPanel({
     setBaseSalaryInput(String(Math.max(0, Math.round(salPkr))));
     setCommissionTier(emp.commissionTier || 'Standard');
     setPerVehicleCommissionInput(
-      String(Math.max(0, Math.round(emp.perVehicleCommissionPkr ?? 0)))
+      String(Math.max(0, Math.round(emp.perVehicleCommissionPkr ?? emp.commissionPerVehicle ?? 0)))
+    );
+    setCommissionEarnedOverrideInput(
+      String(Math.max(0, Math.round(emp.commissionEarnedPkr ?? emp.commissionEarned ?? 0)))
     );
     setCommissionRatePctInput(String(Math.max(0, Number(emp.commissionRatePct ?? 0))));
     setEmpStatus(emp.status || 'active');
@@ -614,6 +630,25 @@ export function HrManagementPanel({
     setBankAccountNumber(priv?.iban || priv?.bankAccountNumber || '');
     setEmpErrors({});
     setEmpDrawerOpen(true);
+  };
+
+  const handleConfirmZeroAllCommissions = async () => {
+    setZeroingCommissions(true);
+    try {
+      const res = await zeroAllEmployeeCommissions({
+        actorRole: currentRole,
+        actorName: currentUser?.displayName || 'HR',
+      });
+      setPayrollCommissionDrafts({});
+      setZeroCommModalOpen(false);
+      onToast(
+        `Reset commissions to PKR 0 across ${res.updatedCount} employee record(s). Base salaries and closed order counts remain unchanged.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to reset employee commissions.');
+    } finally {
+      setZeroingCommissions(false);
+    }
   };
 
   const handleRoleDropdownChange = (label: string) => {
@@ -677,6 +712,7 @@ export function HrManagementPanel({
 
     const parsedSalary = Number(baseSalaryInput || 0);
     const parsedCommission = Number(perVehicleCommissionInput || 0);
+    const parsedEarnedOverride = Number(commissionEarnedOverrideInput || 0);
     const parsedCommissionPct = Number(commissionRatePctInput || 0);
 
     if (showSalaries) {
@@ -685,7 +721,11 @@ export function HrManagementPanel({
       }
       if (!Number.isFinite(parsedCommission) || parsedCommission < 0) {
         errs.perVehicleCommissionPkr =
-          'Enter a valid numeric Per-Vehicle Commission (PKR) (0 or higher).';
+          'Enter a valid numeric Commission Per Vehicle (PKR) (0 or higher).';
+      }
+      if (!Number.isFinite(parsedEarnedOverride) || parsedEarnedOverride < 0) {
+        errs.commissionEarnedPkr =
+          'Enter a valid numeric Earned Commission Override (PKR) (0 or higher).';
       }
       if (!Number.isFinite(parsedCommissionPct) || parsedCommissionPct < 0 || parsedCommissionPct > 50) {
         errs.commissionRatePct = 'Enter a commission percentage between 0 and 50.';
@@ -701,6 +741,10 @@ export function HrManagementPanel({
       0,
       Math.round(Number.isFinite(parsedCommission) ? parsedCommission : 0)
     );
+    const safeEarnedOverridePkr = Math.max(
+      0,
+      Math.round(Number.isFinite(parsedEarnedOverride) ? parsedEarnedOverride : 0)
+    );
     const safeCommissionPct = Math.max(
       0,
       Math.min(50, Number.isFinite(parsedCommissionPct) ? parsedCommissionPct : 0)
@@ -713,22 +757,30 @@ export function HrManagementPanel({
         await updateEmployeeAndSyncRole({
           employee: editingEmp,
           updates: {
-            ...(canEditHr ? { employeeCode: trimmedCode, email: trimmedEmail } : {}),
-            fullName: trimmedName,
-            phone: cleanPhone,
-            department,
-            jobTitle: roleOption.label,
-            role: roleOption.role,
-            status: empStatus,
-            teamLeadUid: lead?.uid || '',
-            teamLeadName: lead?.displayName || '',
-            joinedDate,
+            ...(canEditHr
+              ? {
+                  employeeCode: trimmedCode,
+                  email: trimmedEmail,
+                  fullName: trimmedName,
+                  phone: cleanPhone,
+                  department,
+                  jobTitle: roleOption.label,
+                  role: roleOption.role,
+                  status: empStatus,
+                  teamLeadUid: lead?.uid || '',
+                  teamLeadName: lead?.displayName || '',
+                  joinedDate,
+                }
+              : {}),
             ...(showSalaries
               ? {
                   baseSalaryPkr: safeSalaryPkr,
                   baseSalaryUsd: Math.round(safeSalaryPkr / fxPkrPerUsd),
                   commissionTier,
                   perVehicleCommissionPkr: safeCommissionPkr,
+                  commissionPerVehicle: safeCommissionPkr,
+                  commissionEarnedPkr: safeEarnedOverridePkr,
+                  commissionEarned: safeEarnedOverridePkr,
                   commissionRatePct: safeCommissionPct,
                 }
               : {}),
@@ -746,7 +798,7 @@ export function HrManagementPanel({
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
         });
-        onToast(`Updated ${trimmedName} (${trimmedCode}) — HR details, email & commissions synced`);
+        onToast(`Updated ${trimmedName} (${trimmedCode}) — HR details & commissions saved`);
       } else {
         const res = await createEmployeeWithRealLogin({
           existingEmployees: visibleRoster,
@@ -769,6 +821,7 @@ export function HrManagementPanel({
           commissionRatePct: safeCommissionPct,
           commissionTier,
           perVehicleCommissionPkr: safeCommissionPkr,
+          commissionEarnedPkr: safeEarnedOverridePkr,
           bankName,
           bankAccountNumber,
           iban: bankAccountNumber,
@@ -964,7 +1017,8 @@ export function HrManagementPanel({
           role: strictRole.role,
           baseSalaryPkr: Math.max(1, Number(r.salary_pkr || 100000)),
           fxPkrPerUsd,
-          perVehicleCommissionPkr: Math.max(0, Number(r.commission_pkr || strictRole.defaultCommissionPkr)),
+          perVehicleCommissionPkr: Math.max(0, Number(r.commission_pkr || 0)),
+          commissionEarnedPkr: 0,
           actorRole: currentRole,
           actorName: currentUser?.displayName || 'HR',
         });
@@ -1259,6 +1313,17 @@ export function HrManagementPanel({
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Reset Filters
               </button>
+
+              {canZeroAllCommissions && (
+                <button
+                  type="button"
+                  disabled={zeroingCommissions}
+                  onClick={() => setZeroCommModalOpen(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] px-3.5 text-[13px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Zero All Commissions
+                </button>
+              )}
             </div>
           </div>
 
@@ -1295,16 +1360,22 @@ export function HrManagementPanel({
                       <th className="px-4 py-3">Orders & Commission</th>
                       {showSalaries && <th className="px-4 py-3 text-right">Base Salary (PKR)</th>}
                       <th className="px-4 py-3">Status</th>
-                      {(canEdit || isSuperAdmin) && <th className="px-4 py-3 text-right">Actions</th>}
+                      {canManageCommissions && <th className="px-4 py-3 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0] text-[14px]">
                     {filteredEmployees.map((emp) => {
                       const priv = hrPrivateMap[emp.id];
                       const salPkr = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
-                      const perVehComm = emp.perVehicleCommissionPkr ?? 0;
+                      const perVehComm = Math.max(
+                        0,
+                        Math.round(emp.perVehicleCommissionPkr ?? emp.commissionPerVehicle ?? 0)
+                      );
                       const perf = perfByEmpId[emp.id] || { ordersCount: 0, revenueUsd: 0 };
-                      const earnedCommPkr = perf.ordersCount * perVehComm;
+                      const earnedCommPkr = Math.max(
+                        0,
+                        Math.round(emp.commissionEarnedPkr ?? emp.commissionEarned ?? 0)
+                      );
                       const isDeactivated = emp.status === 'inactive' || Boolean(emp.archived);
                       const protectedAccount = isProtectedEmployee(emp);
 
@@ -1342,14 +1413,17 @@ export function HrManagementPanel({
                           <td className="px-4 py-3.5 tabular-nums">
                             <div className="font-medium text-[#0F172A]">
                               {perf.ordersCount} closed
-                              {perf.revenueUsd > 0 ? ` ($${perf.revenueUsd.toLocaleString()})` : ''}
                             </div>
                             {showSalaries && (
-                              <div className="text-[12px] text-[#16A34A]">
-                                {perVehComm > 0
-                                  ? `PKR ${earnedCommPkr.toLocaleString()} earned (${perVehComm.toLocaleString()}/veh)`
-                                  : 'PKR 0 / vehicle'}
-                                {emp.commissionTier ? ` · ${emp.commissionTier}` : ''}
+                              <div
+                                className={`text-[12px] ${
+                                  earnedCommPkr > 0 ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'
+                                }`}
+                              >
+                                PKR {earnedCommPkr.toLocaleString()} earned ({perVehComm.toLocaleString()}/veh)
+                                {emp.commissionTier && emp.commissionTier !== 'Standard'
+                                  ? ` · ${emp.commissionTier}`
+                                  : ''}
                               </div>
                             )}
                           </td>
@@ -1367,13 +1441,13 @@ export function HrManagementPanel({
                               {isDeactivated ? 'Deactivated' : emp.status === 'on_leave' ? 'On Leave' : 'Active'}
                             </StatusBadge>
                           </td>
-                          {(canEdit || isSuperAdmin) && (
+                          {canManageCommissions && (
                             <td
                               className="px-4 py-3.5 text-right whitespace-nowrap"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center gap-1.5">
-                                {(canEdit || isSuperAdmin) && (
+                                {canManageCommissions && (
                                   <button
                                     type="button"
                                     onClick={() => openEditEmployee(emp)}
@@ -1667,13 +1741,11 @@ export function HrManagementPanel({
                   const priv = hrPrivateMap[emp.id];
                   const basePkr = priv?.baseSalaryPkr ?? emp.baseSalaryPkr ?? 0;
                   const perf = perfByEmpId[emp.id] || { ordersCount: 0, revenueUsd: 0 };
-                  const perVehComm = emp.perVehicleCommissionPkr ?? 0;
-                  const calculatedCommPkr =
-                    perVehComm > 0
-                      ? perf.ordersCount * perVehComm
-                      : Math.round(
-                          perf.revenueUsd * ((emp.commissionRatePct || 0) / 100) * fxPkrPerUsd
-                        );
+                  // Automatic commission calculation from closed orders is disabled — uses explicit earned commission override only (defaults to 0)
+                  const calculatedCommPkr = Math.max(
+                    0,
+                    Math.round(emp.commissionEarnedPkr ?? emp.commissionEarned ?? 0)
+                  );
                   const existingRun = payrollRuns.find(
                     (r) => r.employeeId === emp.id && r.month === payrollMonth
                   );
@@ -1705,7 +1777,8 @@ export function HrManagementPanel({
                               <input
                                 type="number"
                                 min={0}
-                                step="any"
+                                step="1"
+                                inputMode="numeric"
                                 value={editingPayrollCommValue}
                                 onChange={(e) => setEditingPayrollCommValue(e.target.value)}
                                 className="w-28 h-8 rounded-lg border border-[#CBD5E1] bg-white px-2 text-right text-[13px] tabular-nums"
@@ -1745,7 +1818,7 @@ export function HrManagementPanel({
                           ) : (
                             <div className="inline-flex items-center justify-end gap-1.5">
                               <span>PKR {effectiveCommPkr.toLocaleString()}</span>
-                              {canEditHr && (
+                              {canManageCommissions && (
                                 <button
                                   type="button"
                                   title="Edit payroll commission"
@@ -1760,13 +1833,14 @@ export function HrManagementPanel({
                               )}
                             </div>
                           )
-                        ) : canEditHr ? (
+                        ) : canManageCommissions ? (
                           <div className="inline-flex items-center justify-end gap-1">
                             <span className="text-[11px] text-[#64748B]">PKR</span>
                             <input
                               type="number"
                               min={0}
-                              step="any"
+                              step="1"
+                              inputMode="numeric"
                               aria-label={`Commission PKR for ${emp.fullName}`}
                               value={
                                 hasDraftComm
@@ -2080,8 +2154,21 @@ export function HrManagementPanel({
 
           {showSalaries && (
             <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
-              <div className="text-[12px] font-semibold text-[#0F172A]">
-                Compensation, Commission Tier &amp; Banking (HR &amp; Owner Only)
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12px] font-semibold text-[#0F172A]">
+                  Compensation, Commissions &amp; Banking (HR, Management &amp; Super Admin)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPerVehicleCommissionInput('0');
+                    setCommissionEarnedOverrideInput('0');
+                    setCommissionRatePctInput('0');
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-2.5 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" /> Reset Commission to 0
+                </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -2091,7 +2178,8 @@ export function HrManagementPanel({
                   <input
                     type="number"
                     min={0}
-                    step="any"
+                    step="1"
+                    inputMode="numeric"
                     value={baseSalaryInput}
                     onChange={(e) => setBaseSalaryInput(e.target.value)}
                     placeholder="120000"
@@ -2117,34 +2205,35 @@ export function HrManagementPanel({
                 </div>
                 <div>
                   <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                    Per-Vehicle Commission (PKR)
+                    Commission Per Vehicle (PKR)
                   </label>
                   <input
                     type="number"
                     min={0}
-                    step="any"
+                    step="1"
+                    inputMode="numeric"
                     value={perVehicleCommissionInput}
                     onChange={(e) => setPerVehicleCommissionInput(e.target.value)}
-                    placeholder="15000"
+                    placeholder="0"
                     className="auzio-input tabular-nums"
                   />
                   <FieldError error={empErrors.perVehicleCommissionPkr} />
                 </div>
                 <div>
                   <label className="block text-[12px] font-medium text-[#64748B] mb-1">
-                    Commission Rate (% of Revenue)
+                    Earned Commission Override (PKR)
                   </label>
                   <input
                     type="number"
                     min={0}
-                    max={50}
-                    step="any"
-                    value={commissionRatePctInput}
-                    onChange={(e) => setCommissionRatePctInput(e.target.value)}
+                    step="1"
+                    inputMode="numeric"
+                    value={commissionEarnedOverrideInput}
+                    onChange={(e) => setCommissionEarnedOverrideInput(e.target.value)}
                     placeholder="0"
                     className="auzio-input tabular-nums"
                   />
-                  <FieldError error={empErrors.commissionRatePct} />
+                  <FieldError error={empErrors.commissionEarnedPkr} />
                 </div>
                 <div>
                   <label className="block text-[12px] text-[#64748B] mb-1">CNIC / National ID</label>
@@ -2188,10 +2277,33 @@ export function HrManagementPanel({
                   />
                 </div>
               </div>
+              <p className="text-[11px] text-[#64748B]">
+                Automatic commission calculation from closed orders is disabled. Commissions remain PKR 0 unless an Earned Commission Override is entered above.
+              </p>
             </div>
           )}
         </form>
       </SlideDrawer>
+
+      {/* Bulk Zero All Employee Commissions Confirmation Modal */}
+      <ConfirmModal
+        open={zeroCommModalOpen}
+        title="Zero all employee commissions?"
+        description="This will reset Commission Per Vehicle (PKR), Commission Rate (%), and Earned Commission (PKR) to 0 across all employee records in Human Resources. Base salaries, roles, reporting lines, and closed order counts will NOT be changed."
+        confirmLabel="Zero All Commissions"
+        danger={false}
+        busy={zeroingCommissions}
+        onCancel={() => {
+          if (!zeroingCommissions) setZeroCommModalOpen(false);
+        }}
+        onConfirm={() => void handleConfirmZeroAllCommissions()}
+      >
+        <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3 text-[12px] text-[#92400E]">
+          <strong>{visibleRoster.length}</strong> employee record(s) in the HR roster will have their
+          commission fields set to <strong>PKR 0</strong>. You can manually update any employee&apos;s
+          commission anytime from their Edit modal.
+        </div>
+      </ConfirmModal>
 
       {/* Super Admin Permanent Delete Confirmation Modal */}
       <ConfirmModal

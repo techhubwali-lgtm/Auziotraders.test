@@ -12,9 +12,8 @@ import {
   Globe2,
   ImageOff,
   Loader2,
-  Lock,
-  LogIn,
   MapPin,
+  MessageCircle,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -26,10 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  calculateDealerLandedPrice,
-  formatJpyAmount,
-} from '../config/dealerPricingConfig';
+import { calculateDealerLandedPrice } from '../config/dealerPricingConfig';
 import { getPortById } from '../data/ports';
 import { auth } from '../lib/firebase';
 import { submitBuyerInquiry } from '../services/firestoreService';
@@ -41,9 +37,8 @@ import {
 } from '../services/jpDirectDealersClient';
 import { useModalEscapeAndLock } from './ui/DesignSystem';
 import {
-  calculateUkLandedEstimate,
+  buildVehicleWhatsAppUrl,
   formatDateTime,
-  formatUsdInCurrency,
   isValidEmail,
   isValidIntlPhone,
 } from '../utils/formatters';
@@ -150,7 +145,6 @@ export function JpDirectDealersStock({
   liveFxRates,
   jpyFxRates,
   selectedPortId,
-  canViewDealerPrices,
   canManualSync = false,
   userProfile,
   externalFilters,
@@ -159,7 +153,6 @@ export function JpDirectDealersStock({
   hideExternalChrome = false,
   resetNonce = 0,
   onResetAllFilters,
-  onOpenLogin,
   onInquirySubmitted,
   onCountLoaded,
   onMetaLoaded,
@@ -224,10 +217,6 @@ export function JpDirectDealersStock({
   const displayCurrency = currency || 'GBP';
   const activePort = useMemo(() => getPortById(selectedPortId), [selectedPortId]);
   const showThirdPartyBadges = Boolean(settings.showThirdPartyBadges);
-  const isUkDestination =
-    activePort.country === 'United Kingdom' ||
-    selectedPortId === 'southampton-uk' ||
-    selectedPortId === 'liverpool-uk';
 
   const onCountLoadedRef = useRef(onCountLoaded);
   const onMetaLoadedRef = useRef(onMetaLoaded);
@@ -620,9 +609,8 @@ export function JpDirectDealersStock({
     setInquiryCar(car);
     setInqError('');
     setInqSuccess(null);
-    const landed = computePrice(car.priceJpy);
     setInqMessage(
-      `Hello Auzio Traders team, I would like to confirm availability and request a landed CIF quote to ${activePort.name}, ${activePort.country} for ${car.year} ${car.make} ${car.model}${car.trim ? ` ${car.trim}` : ''} (Ref: ${car.refId}${canViewDealerPrices ? `, Quoted: ${landed.formattedFinal}` : ''}).`
+      `Hello Auzio Traders team, I would like to confirm availability and request the exact price to ${activePort.name}, ${activePort.country} for ${car.year} ${car.make} ${car.model}${car.trim ? ` ${car.trim}` : ''} (Ref: ${car.refId}).`
     );
   };
 
@@ -1265,18 +1253,15 @@ export function JpDirectDealersStock({
       {!loading && !liveSearching && activeListings.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {activeListings.map((car) => {
-            const landed = computePrice(car.priceJpy);
             const cover = car.photos[0] || '';
-            const usdPerJpy =
-              effectiveUsdRates?.JPY && effectiveUsdRates.JPY > 0
-                ? 1 / effectiveUsdRates.JPY
-                : 1 / 155;
-            const ukEstimate = isUkDestination
-              ? calculateUkLandedEstimate({
-                  carPriceUsd: Math.round(car.priceJpy * usdPerJpy),
-                  shippingUsd: Math.round((landed.shippingJpy + landed.exportFeeJpy) * usdPerJpy),
-                })
-              : null;
+            const waUrl = buildVehicleWhatsAppUrl({
+              whatsappNumber: settings.whatsappNumber,
+              whatsappPhone: settings.whatsappPhone,
+              year: car.year,
+              make: car.make,
+              model: car.model,
+              stockOrLotCode: car.refId,
+            });
 
             return (
               <article
@@ -1382,49 +1367,17 @@ export function JpDirectDealersStock({
                     </div>
                   </div>
 
-                  {/* Landed Pricing + CTA */}
-                  <div className="pt-3 border-t border-slate-200 space-y-2.5">
-                    {canViewDealerPrices ? (
-                      <div>
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-500">
-                            Est. CIF ({displayCurrency})
-                          </span>
-                          <span className="text-[18px] font-bold text-[#0F172A] tabular-nums">
-                            {landed.formattedFinal}
-                          </span>
-                        </div>
-                        {ukEstimate && (
-                          <div className="flex items-center justify-between text-xs text-[#0F172A] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 mt-1.5">
-                            <span>UK Landed (est. +10% duty, 20% VAT)</span>
-                            <span className="font-bold tabular-nums">
-                              {formatUsdInCurrency(ukEstimate.totalLandedUsd, displayCurrency, effectiveUsdRates)}
-                            </span>
-                          </div>
-                        )}
-                        <div className="flex items-center justify-between text-xs text-slate-500 mt-1 tabular-nums">
-                          <span>Japan Base: {formatJpyAmount(car.priceJpy)}</span>
-                          {car.color && car.color !== 'Not Specified' && (
-                            <span className="truncate max-w-[110px]">{car.color}</span>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
-                          <Lock className="w-3.5 h-3.5 text-[#DC2626]" />
-                          <span>Dealer Pricing</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onOpenLogin('login')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          <LogIn className="w-3 h-3" />
-                          Log in
-                        </button>
-                      </div>
-                    )}
+                  {/* WhatsApp for Price + Actions (Prices hidden on public listings) */}
+                  <div className="pt-3 border-t border-slate-200 space-y-2">
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>WhatsApp for Price</span>
+                    </a>
 
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -1586,49 +1539,30 @@ export function JpDirectDealersStock({
                 )}
               </div>
 
-              {/* Specs & Pricing */}
+              {/* Specs & WhatsApp for Price */}
               <div className="lg:col-span-5 space-y-4">
-                {(() => {
-                  const landed = computePrice(detailCar.priceJpy);
-                  return canViewDealerPrices ? (
-                    <div className="bg-[#0B1B33] text-white rounded-xl p-4 space-y-1.5">
-                      <div className="text-xs uppercase tracking-wider text-slate-300">
-                        Estimated Landed Price ({displayCurrency})
-                      </div>
-                      <div className="text-[24px] font-bold tabular-nums">
-                        {landed.formattedFinal}
-                      </div>
-                      <div className="text-xs text-slate-300 tabular-nums">
-                        Japan Base: {formatJpyAmount(detailCar.priceJpy)} · Incl. export fee &amp;
-                        ocean freight
-                      </div>
-                      <p className="text-xs text-slate-400 pt-1">
-                        Estimate only. Final price and availability confirmed by our export desk.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2.5">
-                      <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
-                        <Lock className="w-4 h-4" />
-                        <span>Log in to view dealer landed pricing</span>
-                      </div>
-                      <p className="text-xs text-slate-300">
-                        Sign in to see full landed prices converted to {displayCurrency} plus base
-                        JPY breakdown.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDetailCar(null);
-                          onOpenLogin('login');
-                        }}
-                        className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
-                      >
-                        Log In / Register Free
-                      </button>
-                    </div>
-                  );
-                })()}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                  <a
+                    href={buildVehicleWhatsAppUrl({
+                      whatsappNumber: settings.whatsappNumber,
+                      whatsappPhone: settings.whatsappPhone,
+                      year: detailCar.year,
+                      make: detailCar.make,
+                      model: detailCar.model,
+                      stockOrLotCode: detailCar.refId,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>WhatsApp for Price</span>
+                  </a>
+                  <p className="text-[11px] text-slate-500 text-center">
+                    Message our export desk directly for the exact price and availability of Ref{' '}
+                    <span className="font-semibold text-slate-700">{detailCar.refId}</span>.
+                  </p>
+                </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   {[
@@ -1777,14 +1711,6 @@ export function JpDirectDealersStock({
                       Ref: {inquiryCar.refId} · {inquiryCar.location}
                     </div>
                   </div>
-                  {canViewDealerPrices && (
-                    <div className="text-right shrink-0">
-                      <div className="tabular-nums font-extrabold text-slate-950">
-                        {computePrice(inquiryCar.priceJpy).formattedFinal}
-                      </div>
-                      <div className="text-[10px] text-slate-500">Est. Landed</div>
-                    </div>
-                  )}
                 </div>
 
                 {inqError && (

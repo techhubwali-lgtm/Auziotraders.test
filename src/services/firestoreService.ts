@@ -6,6 +6,7 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -944,6 +945,126 @@ export async function respondToQuotation(params: {
 }
 
 // ---------------------------------------------------------------------------
+// Global Atomic Order Number Counter (counters/orders)
+// ---------------------------------------------------------------------------
+
+export function formatOrderNumber(sequenceNumber: number): string {
+  const safe = Math.max(1, Math.floor(Number.isFinite(sequenceNumber) ? sequenceNumber : 1));
+  return `AUZ-ORD-${String(safe).padStart(4, '0')}`;
+}
+
+export function extractOrderSequenceNumber(orderNumber?: string | null): number {
+  const m = /^AUZ-ORD-(\d+)$/i.exec((orderNumber || '').trim());
+  if (!m) return 0;
+  const parsed = parseInt(m[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/**
+ * Atomically allocates `count` sequential globally unique order numbers
+ * (AUZ-ORD-0001, AUZ-ORD-0002, ...) using a Firestore transaction on
+ * `counters/orders` (`{ lastNumber: number }`).
+ */
+export async function allocateGlobalOrderNumbers(
+  count = 1,
+  fallbackOrders?: ExportOrder[]
+): Promise<string[]> {
+  const safeCount = Math.max(1, Math.floor(count));
+  const counterRef = doc(db, 'counters', 'orders');
+
+  // If the global counter doc does not exist yet, determine a safe initial baseline
+  // without breaking scoped Sales Reps whose rules may restrict full orders list scans.
+  let bootstrapBaseline = 0;
+  if (Array.isArray(fallbackOrders) && fallbackOrders.length > 0) {
+    let maxSeen = 0;
+    for (const o of fallbackOrders) {
+      const seq = extractOrderSequenceNumber(o.orderNumber);
+      if (seq > maxSeen) maxSeen = seq;
+    }
+    bootstrapBaseline = Math.max(maxSeen, fallbackOrders.length);
+  }
+
+  try {
+    const preSnap = await getDoc(counterRef);
+    if (!preSnap.exists()) {
+      try {
+        const allOrdersSnap = await getDocs(collection(db, 'orders'));
+        let globalMax = 0;
+        allOrdersSnap.forEach((docSnap) => {
+          const seq = extractOrderSequenceNumber(
+            (docSnap.data() as { orderNumber?: string }).orderNumber
+          );
+          if (seq > globalMax) globalMax = seq;
+        });
+        bootstrapBaseline = Math.max(bootstrapBaseline, globalMax, allOrdersSnap.size);
+      } catch {
+        // Scoped rep cannot read all orders; fallbackOrders baseline is used safely.
+      }
+    }
+  } catch {
+    // Proceed directly into transaction; transaction will surface permission errors if any.
+  }
+
+  try {
+    const allocated = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(counterRef);
+      let currentLast = bootstrapBaseline;
+      if (snap.exists()) {
+        const stored = Number(snap.data()?.lastNumber);
+        if (Number.isFinite(stored) && stored >= 0) {
+          currentLast = Math.floor(stored);
+        }
+      }
+      const nextLast = currentLast + safeCount;
+      tx.set(
+        counterRef,
+        {
+          lastNumber: nextLast,
+          ...(snap.exists() ? {} : { createdAt: serverTimestamp() }),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return Array.from({ length: safeCount }, (_, idx) =>
+        formatOrderNumber(currentLast + idx + 1)
+      );
+    });
+    return allocated;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'counters/orders');
+  }
+}
+
+/**
+ * Ensures `counters/orders.lastNumber` is at least `minLastNumber` (e.g. after a CSV import
+ * containing explicit manual AUZ-ORD-XXXX numbers) so subsequent transactions never collide.
+ */
+export async function syncOrderCounterAtLeast(minLastNumber: number): Promise<void> {
+  const safeMin = Math.max(0, Math.floor(Number(minLastNumber) || 0));
+  if (safeMin <= 0) return;
+  const counterRef = doc(db, 'counters', 'orders');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(counterRef);
+      const current = snap.exists() ? Math.floor(Number(snap.data()?.lastNumber) || 0) : 0;
+      if (safeMin > current) {
+        tx.set(
+          counterRef,
+          {
+            lastNumber: safeMin,
+            ...(snap.exists() ? {} : { createdAt: serverTimestamp() }),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'counters/orders');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Orders, Bid Ceiling Guard & Vessel Logistics
 // ---------------------------------------------------------------------------
 
@@ -953,7 +1074,7 @@ export async function convertQuotationToOrder(
   lockedRateSnapshot?: { rate: number; currency: CurrencyCode; date?: string }
 ): Promise<string> {
   const id = generateDocumentId('ord');
-  const orderNumber = `ORD-AUZ-2026-${Math.floor(710 + Math.random() * 289)}`;
+  const [orderNumber] = await allocateGlobalOrderNumbers(1);
   const trackingCode = generateTrackingCode();
   const path = `orders/${id}`;
 
@@ -1438,7 +1559,7 @@ export async function saveVehicle(
     status: vehicle.status,
     featured: Boolean(vehicle.featured),
     archived: Boolean(vehicle.archived),
-    images: vehicle.images.slice(0, 10),
+    images: vehicle.images.slice(0, 30),
     features: vehicle.features
       .map((f) => f.trim().slice(0, 80))
       .filter(Boolean)

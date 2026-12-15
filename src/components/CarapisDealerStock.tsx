@@ -11,17 +11,14 @@ import {
   Globe2,
   Heart,
   ImageOff,
-  Info,
   LayoutGrid,
   List,
-  Lock,
-  LogIn,
   MapPin,
+  MessageCircle,
   RotateCcw,
   Send,
   Settings2,
   ShieldCheck,
-  TrendingDown,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -36,6 +33,7 @@ import {
   fetchCachedDealerStock,
 } from '../services/carapisClient';
 import { submitBuyerInquiry } from '../services/firestoreService';
+import { buildVehicleWhatsAppUrl } from '../utils/formatters';
 import { useModalEscapeAndLock } from './ui/DesignSystem';
 import type {
   CarapisListingsResponse,
@@ -128,14 +126,12 @@ export function CarapisDealerStock({
   liveFxRates,
   jpyFxRates,
   selectedPortId,
-  canViewDealerPrices,
   userProfile,
   externalFilters,
   externalSortBy,
   resetNonce = 0,
   onExternalFilterChange,
   onResetAllFilters,
-  onOpenLogin,
   onInquirySubmitted,
   onCountLoaded,
   onMetaLoaded,
@@ -362,7 +358,9 @@ export function CarapisDealerStock({
       if (localFilters.source !== 'ALL' && car.source !== localFilters.source) return false;
 
       if (extMake && car.make.toLowerCase() !== extMake) return false;
-      if (extModel && car.model.toLowerCase() !== extModel) return false;
+      if (extModel && !`${car.model} ${car.trim || ''}`.toLowerCase().includes(extModel)) {
+        return false;
+      }
       if (yMin && Number.isFinite(yMin) && car.year < yMin) return false;
       if (yMax && Number.isFinite(yMax) && car.year > yMax) return false;
       if (maxKm && Number.isFinite(maxKm) && car.mileageKm !== null && car.mileageKm > maxKm) {
@@ -1035,9 +1033,18 @@ export function CarapisDealerStock({
                 : 'space-y-4'
             }
           >
-            {pageItems.map(({ car, pricing }) => {
+            {pageItems.map(({ car }) => {
               const coverPhoto = car.photos[0] || '';
               const isSaved = savedIds.includes(car.id);
+              const refCode = car.id.slice(0, 8).toUpperCase();
+              const waUrl = buildVehicleWhatsAppUrl({
+                whatsappNumber: settings.whatsappNumber,
+                whatsappPhone: settings.whatsappPhone,
+                year: car.year,
+                make: car.make,
+                model: car.model,
+                stockOrLotCode: refCode,
+              });
               return (
                 <article
                   key={car.id}
@@ -1140,67 +1147,31 @@ export function CarapisDealerStock({
                       </div>
                     </div>
 
-                    {/* One Final Price Block (Gated by Dealer Login) */}
-                    <div className="space-y-2.5">
-                      {canViewDealerPrices ? (
-                        <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                              Estimated UK Landed Price
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => openDetail(car)}
-                              title="Includes vehicle price, Auzio export fee, UK ocean freight & FX"
-                              className="text-slate-400 hover:text-[#DC2626] transition-colors cursor-pointer"
-                            >
-                              <Info className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          <div className="text-[22px] leading-tight font-bold tabular-nums text-[#0F172A] mt-0.5">
-                            {pricing.rateAvailable
-                              ? formatGbpAmount(pricing.finalGbp)
-                              : 'FX Loading...'}
-                          </div>
-                          <div className="text-[11px] tabular-nums text-slate-500 mt-0.5">
-                            Original dealer price: {formatOriginalVehiclePrice(car)}
-                          </div>
-                          <div className="text-[10px] text-slate-500 mt-1">
-                            Price and availability to be confirmed.
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center space-y-2">
-                          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
-                            <Lock className="w-3.5 h-3.5 text-[#DC2626]" />
-                            <span>Dealer Price Hidden</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onOpenLogin('login')}
-                            className="w-full py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-                          >
-                            Log in to see price
-                          </button>
-                          <div className="text-[10px] text-slate-500">
-                            Price and availability to be confirmed.
-                          </div>
-                        </div>
-                      )}
+                    {/* WhatsApp for Price + Actions (Prices hidden on public listings) */}
+                    <div className="space-y-2 pt-2 border-t border-slate-100">
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>WhatsApp for Price</span>
+                      </a>
 
                       {/* Actions */}
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => openDetail(car)}
-                          className="py-2.5 px-3 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                          className="py-2 px-3 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
                         >
                           View Details
                         </button>
                         <button
                           type="button"
                           onClick={() => openInquiry(car)}
-                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg shadow-xs transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg shadow-xs transition-colors cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>Send Enquiry</span>
@@ -1358,52 +1329,39 @@ export function CarapisDealerStock({
                 )}
               </div>
 
-              {/* Price + Primary Inquiry CTA */}
+              {/* WhatsApp for Price + Primary Inquiry CTA */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center bg-slate-50 border border-slate-200 rounded-xl p-4">
-                <div className="md:col-span-7">
-                  {canViewDealerPrices ? (
-                    <div>
-                      <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Estimated All-In UK Landed Price
-                      </div>
-                      <div className="text-3xl font-extrabold tabular-nums text-slate-950 mt-0.5">
-                        {detailPricing.rateAvailable
-                          ? formatGbpAmount(detailPricing.finalGbp)
-                          : 'FX Loading...'}
-                      </div>
-                      <div className="text-xs tabular-nums text-slate-600 mt-0.5">
-                        Original dealer vehicle price: {formatOriginalVehiclePrice(detailCar)}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-1">
-                        Price and availability to be confirmed.
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                        <Lock className="w-4 h-4 text-[#c8102e]" />
-                        <span>Dealer Login Required to View Full Pricing</span>
-                      </div>
-                      <p className="text-xs text-slate-600">
-                        Sign in to your verified dealer account to unlock landed GBP quotes and live
-                        Japanese auction lots.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDetailCar(null);
-                          onOpenLogin('login');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-red-400 text-xs font-bold cursor-pointer"
-                      >
-                        <LogIn className="w-3.5 h-3.5" />
-                        <span>Log in to see price</span>
-                      </button>
-                    </div>
-                  )}
+                <div className="md:col-span-7 space-y-1">
+                  <div className="text-sm font-bold text-[#0F172A]">
+                    Request Exact Price on WhatsApp
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Message our export desk directly with{' '}
+                    <strong className="text-slate-900">
+                      {detailCar.year} {detailCar.make} {detailCar.model}
+                    </strong>{' '}
+                    (Ref: {detailCar.id.slice(0, 8).toUpperCase()}) pre-filled for current pricing
+                    and availability.
+                  </p>
                 </div>
 
                 <div className="md:col-span-5 flex flex-col gap-2">
+                  <a
+                    href={buildVehicleWhatsAppUrl({
+                      whatsappNumber: settings.whatsappNumber,
+                      whatsappPhone: settings.whatsappPhone,
+                      year: detailCar.year,
+                      make: detailCar.make,
+                      model: detailCar.model,
+                      stockOrLotCode: detailCar.id.slice(0, 8).toUpperCase(),
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>WhatsApp for Price</span>
+                  </a>
                   <button
                     type="button"
                     onClick={() => {
@@ -1411,14 +1369,11 @@ export function CarapisDealerStock({
                       setDetailCar(null);
                       openInquiry(target);
                     }}
-                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#c8102e] hover:bg-[#a30d25] text-white text-sm font-bold transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    <Send className="w-4 h-4" />
+                    <Send className="w-3.5 h-3.5" />
                     <span>Send Inquiry About This Car</span>
                   </button>
-                  <p className="text-[11px] text-slate-500 text-center">
-                    Auzio Traders handles inspection, purchase, deregistration &amp; UK export.
-                  </p>
                 </div>
               </div>
 
@@ -1519,28 +1474,6 @@ export function CarapisDealerStock({
                       )}
                     </div>
                   )}
-
-                  {detailCar.priceHistory && detailCar.priceHistory.length > 0 && (
-                    <div className="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-950">
-                        <TrendingDown className="w-4 h-4 text-[#c8102e]" />
-                        <span>Recorded Price History</span>
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                        {detailCar.priceHistory.map((entry, idx) => (
-                          <div
-                            key={`${entry.date}-${idx}`}
-                            className="bg-white border border-slate-200 rounded-lg px-2.5 py-2"
-                          >
-                            <div className="text-[10px] text-slate-500">{entry.date}</div>
-                            <div className="tabular-nums font-bold text-slate-950">
-                              {formatJpyAmount(entry.priceJpy)}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -1620,19 +1553,6 @@ export function CarapisDealerStock({
                       Source: {inquiryCar.sourceLabel} · ID: {inquiryCar.id.slice(0, 8).toUpperCase()}
                     </div>
                   </div>
-                  {canViewDealerPrices && (
-                    <div className="text-right shrink-0">
-                      <div className="tabular-nums font-extrabold text-slate-950">
-                        {formatGbpAmount(
-                          calculateDealerGbpPrice(inquiryCar.priceJpy, effectiveUsdRates, jpyFxRates)
-                            .finalGbp
-                        )}
-                      </div>
-                      <div className="tabular-nums text-[10px] text-slate-500">
-                        {formatOriginalVehiclePrice(inquiryCar)}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {inqError && (

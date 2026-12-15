@@ -274,3 +274,33 @@ export function parseCsvText(csvText: string): Array<Record<string, string>> {
   }
   return records;
 }
+
+/**
+ * Builds a clean wa.me WhatsApp link pre-filled with a vehicle's Year, Make, Model,
+ * and Stock / Lot reference code so buyers can request the exact price directly.
+ */
+export function buildVehicleWhatsAppUrl(params: {
+  whatsappPhone?: string;
+  whatsappNumber?: string;
+  year?: number | string;
+  make?: string;
+  model?: string;
+  stockOrLotCode?: string;
+}): string {
+  const rawPhone = (params.whatsappNumber || params.whatsappPhone || '').trim();
+  const cleanPhone = rawPhone.replace(/[^0-9]/g, '');
+  const titleParts = [
+    params.year ? String(params.year).trim() : '',
+    (params.make || '').trim(),
+    (params.model || '').trim(),
+  ].filter(Boolean);
+  const carTitle = titleParts.join(' ') || 'Vehicle';
+  const code = (params.stockOrLotCode || '').trim();
+  const message = code
+    ? `Hello Auzio Traders, please share the exact price for the ${carTitle} (Stock/Lot: ${code}).`
+    : `Hello Auzio Traders, please share the exact price for the ${carTitle}.`;
+  return cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`
+    : `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+

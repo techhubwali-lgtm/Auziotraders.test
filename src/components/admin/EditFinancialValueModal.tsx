@@ -32,11 +32,6 @@ export interface EditFinancialValueModalProps {
   onSaved?: (message: string) => void;
 }
 
-function round2(n: number): number {
-  if (!Number.isFinite(n)) return 0;
-  return Math.round(n * 100) / 100;
-}
-
 export function EditFinancialValueModal({
   open,
   onClose,
@@ -87,7 +82,7 @@ export function EditFinancialValueModal({
       const initialCnf =
         customer.customTotalValueNative != null
           ? storedOverrideCurr === 'JPY'
-            ? round2(Number(customer.customTotalValueNative))
+            ? Math.round(Number(customer.customTotalValueNative))
             : Math.round(
                 convertRepMoney(
                   Number(customer.customTotalValueNative),
@@ -96,11 +91,11 @@ export function EditFinancialValueModal({
                   fxRates
                 )
               )
-          : round2(summedCnfJpy);
+          : Math.round(summedCnfJpy);
       const initialPaid =
         customer.customTotalPaidNative != null
           ? storedOverrideCurr === 'JPY'
-            ? round2(Number(customer.customTotalPaidNative))
+            ? Math.round(Number(customer.customTotalPaidNative))
             : Math.round(
                 convertRepMoney(
                   Number(customer.customTotalPaidNative),
@@ -109,7 +104,7 @@ export function EditFinancialValueModal({
                   fxRates
                 )
               )
-          : round2(summedPaidJpy);
+          : Math.round(summedPaidJpy);
       setCnfInput(String(initialCnf));
       setPaidInput(String(initialPaid));
       return;
@@ -122,8 +117,8 @@ export function EditFinancialValueModal({
 
     if (matchedOrder) {
       const pricing = getOrderJpyPricing(matchedOrder, fxRates);
-      setCnfInput(String(pricing.cnf));
-      setPaidInput(String(pricing.paid));
+      setCnfInput(String(Math.round(pricing.cnf)));
+      setPaidInput(String(Math.round(pricing.paid)));
     } else {
       setCnfInput('0');
       setPaidInput('0');
@@ -167,15 +162,15 @@ export function EditFinancialValueModal({
 
   const parsedCnf = useMemo(() => {
     const n = Number(cnfInput);
-    return Number.isFinite(n) && n >= 0 ? round2(n) : 0;
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
   }, [cnfInput]);
 
   const parsedPaid = useMemo(() => {
     const n = Number(paidInput);
-    return Number.isFinite(n) && n >= 0 ? round2(n) : 0;
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
   }, [paidInput]);
 
-  const previewBalance = Math.max(0, round2(parsedCnf - parsedPaid));
+  const previewBalance = Math.max(0, Math.round(parsedCnf - parsedPaid));
   const previewPct =
     parsedCnf > 0
       ? Math.min(100, Math.round((parsedPaid / parsedCnf) * 100))
@@ -197,17 +192,19 @@ export function EditFinancialValueModal({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const rawCnf = Number(cnfInput);
-    const rawPaid = Number(paidInput);
+    const rawCnfNum = Number(cnfInput);
+    const rawPaidNum = Number(paidInput);
 
-    if (cnfInput.trim() === '' || !Number.isFinite(rawCnf) || rawCnf < 0) {
+    if (cnfInput.trim() === '' || !Number.isFinite(rawCnfNum) || rawCnfNum < 0) {
       setError('Please enter a valid C&F Price in JPY (¥) (0 or higher).');
       return;
     }
-    if (paidInput.trim() === '' || !Number.isFinite(rawPaid) || rawPaid < 0) {
+    if (paidInput.trim() === '' || !Number.isFinite(rawPaidNum) || rawPaidNum < 0) {
       setError('Please enter a valid Amount Paid in JPY (¥) (0 or higher).');
       return;
     }
+    const rawCnf = Math.round(rawCnfNum);
+    const rawPaid = Math.round(rawPaidNum);
 
     setError('');
     setSaving(true);
@@ -409,7 +406,8 @@ export function EditFinancialValueModal({
                 ref={cnfRef}
                 id="edit-fin-cnf"
                 type="number"
-                step="any"
+                step="1"
+                inputMode="numeric"
                 min="0"
                 required
                 value={cnfInput}
@@ -438,7 +436,8 @@ export function EditFinancialValueModal({
                 ref={paidRef}
                 id="edit-fin-paid"
                 type="number"
-                step="any"
+                step="1"
+                inputMode="numeric"
                 min="0"
                 required
                 value={paidInput}

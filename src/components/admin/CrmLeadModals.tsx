@@ -19,6 +19,7 @@ import {
   updateKycSubmissionDetails,
 } from '../../services/enterpriseService';
 import { FieldError, SlideDrawer } from '../ui/DesignSystem';
+import { getVehicleFixedPriceJpy } from '../../utils/formatters';
 import type {
   CompanySettings,
   CurrencyCode,
@@ -169,7 +170,7 @@ export function AddOrEditLeadDrawer({
       setVehicleTitle(`${v.year} ${v.make} ${v.model}${v.trim ? ` ${v.trim}` : ''}`);
       setVehicleStockCode(v.stockCode || '');
       if (!quotedCifJpy || Number(quotedCifJpy) === 0) {
-        setQuotedCifJpy(String(Math.round(((v.fobPriceUsd || 0) + 1850) * safeJpyRate)));
+        setQuotedCifJpy(String(getVehicleFixedPriceJpy(v, safeJpyRate)));
       }
     }
   };
@@ -422,7 +423,7 @@ export function AddOrEditLeadDrawer({
                   .slice(0, 100)
                   .map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.stockCode} — {v.year} {v.make} {v.model} (¥{Math.round((v.fobPriceUsd || 0) * safeJpyRate).toLocaleString()} FOB)
+                      {v.stockCode} — {v.year} {v.make} {v.model} (¥{getVehicleFixedPriceJpy(v, safeJpyRate).toLocaleString()} FOB)
                     </option>
                   ))}
               </select>
@@ -1156,6 +1157,8 @@ export function ConvertLeadDrawer({
           inspectionUsd: inspectionUsdVal,
           insuranceUsd: insuranceUsdVal,
           paidUsd: paidUsdVal,
+          cnfPriceNative: Math.max(0, Math.round(totalCifJpy)),
+          paidNativeAmount: Math.max(0, Math.round(Number(paidJpy) || 0)),
           currency: 'JPY',
           lockedExchangeRate: jpyRate,
           assignedRepUid: inquiry.assignedRepUid || currentUser?.uid || '',

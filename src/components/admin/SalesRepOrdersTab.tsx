@@ -2685,7 +2685,8 @@ export function SalesRepOrdersTab({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step="1"
+                  inputMode="numeric"
                   value={noCnfPrice}
                   onChange={(e) => setNoCnfPrice(e.target.value)}
                   placeholder="2750000"
@@ -2694,7 +2695,7 @@ export function SalesRepOrdersTab({
               </div>
               {Number(noCnfPrice) > 0 && (
                 <div className="mt-1 text-[11.5px] text-[#64748B] tabular-nums">
-                  {formatRepMoney(Number(noCnfPrice), 'JPY')}
+                  {formatRepMoney(Math.round(Number(noCnfPrice)), 'JPY')}
                 </div>
               )}
               <FieldError message={noErrors.cnf} />
@@ -2711,7 +2712,8 @@ export function SalesRepOrdersTab({
                 <input
                   type="number"
                   min={0}
-                  step="any"
+                  step="1"
+                  inputMode="numeric"
                   value={noInitialPaid}
                   onChange={(e) => setNoInitialPaid(e.target.value)}
                   placeholder="0"
@@ -2921,7 +2923,8 @@ export function SalesRepOrdersTab({
                   <input
                     type="number"
                     min={1}
-                    step="any"
+                    step="1"
+                    inputMode="numeric"
                     required
                     value={payAmount}
                     onChange={(e) => setPayAmount(e.target.value)}
@@ -2931,7 +2934,7 @@ export function SalesRepOrdersTab({
                 </div>
                 {Number(payAmount) > 0 && (
                   <div className="mt-1 text-[11.5px] font-semibold text-[#16A34A] tabular-nums">
-                    {formatRepMoney(Number(payAmount), 'JPY')}
+                    {formatRepMoney(Math.round(Number(payAmount)), 'JPY')}
                   </div>
                 )}
               </div>

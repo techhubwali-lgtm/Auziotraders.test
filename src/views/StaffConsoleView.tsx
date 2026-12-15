@@ -31,7 +31,6 @@ import {
   ShieldCheck,
   Ship,
   Trash2,
-  TrendingUp,
   Upload,
   Users,
   X,
@@ -702,7 +701,6 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
             moduleKey: 'crm',
             badge: inquiries.filter((i) => !i.archived && i.status === 'received').length || undefined,
           },
-          { id: 'sales', label: 'Sales', icon: TrendingUp, moduleKey: 'sales' },
           { id: 'inventory', label: 'Inventory', icon: Car, moduleKey: 'inventory' },
           {
             id: 'auctions',
@@ -1245,7 +1243,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
         setActiveSection('crm');
         break;
       case 'create_quotation':
-        setActiveSection('sales');
+        setActiveSection('crm');
         break;
       case 'create_order':
         setActiveSection('orders');

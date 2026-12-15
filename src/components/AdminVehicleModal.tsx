@@ -9,8 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { compressVehicleImage } from '../lib/imageCompressor';
-import { uploadFileAsset } from '../lib/firebase';
+import { uploadVehicleAssetToStorage } from '../lib/firebase';
 import { saveVehicle } from '../services/firestoreService';
 import { generateNextStockCode } from '../services/enterpriseService';
 import { FieldError } from './ui/DesignSystem';
@@ -158,8 +157,11 @@ export function AdminVehicleModal({
     vehicle?.auctionReport?.inspectorNotes || ''
   );
 
+  const MAX_VEHICLE_PHOTOS = 24;
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState('');
   const [uploadingSheet, setUploadingSheet] = useState(false);
+  const [sheetProgressPct, setSheetProgressPct] = useState<number>(0);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -169,25 +171,42 @@ export function AdminVehicleModal({
   const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setError('');
+    const remaining = Math.max(0, MAX_VEHICLE_PHOTOS - images.length);
+    const batch = Array.from(files).slice(0, remaining);
+    if (batch.length === 0) {
+      setError(`Maximum ${MAX_VEHICLE_PHOTOS} photos allowed per vehicle.`);
+      return;
+    }
+
     setUploading(true);
+    setUploadProgressText(`Uploading 0/${batch.length}...`);
+    const uploaded: string[] = [];
+    const failedFiles: string[] = [];
     try {
-      const remaining = Math.max(0, 10 - images.length);
-      const batch = Array.from(files).slice(0, remaining);
-      const uploaded: string[] = [];
-      for (const file of batch) {
+      for (let i = 0; i < batch.length; i++) {
+        const file = batch[i];
         try {
-          const asset = await uploadFileAsset('vehicles/photos', file);
+          const asset = await uploadVehicleAssetToStorage(stockCode, file, (pct) => {
+            setUploadProgressText(`Uploading ${i + 1}/${batch.length} (${pct}%)`);
+          });
           uploaded.push(asset.url);
-        } catch {
-          const compressed = await compressVehicleImage(file);
-          uploaded.push(compressed);
+        } catch (fileErr) {
+          failedFiles.push(
+            `${file.name}: ${fileErr instanceof Error ? fileErr.message : 'Upload failed'}`
+          );
         }
       }
-      setImages((prev) => [...prev, ...uploaded].slice(0, 10));
+      if (uploaded.length > 0) {
+        setImages((prev) => [...prev, ...uploaded].slice(0, MAX_VEHICLE_PHOTOS));
+      }
+      if (failedFiles.length > 0) {
+        setError(failedFiles[0]);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload vehicle photo.');
+      setError(err instanceof Error ? err.message : 'Failed to upload vehicle photos.');
     } finally {
       setUploading(false);
+      setUploadProgressText('');
     }
   };
 
@@ -212,8 +231,11 @@ export function AdminVehicleModal({
     }
 
     setUploadingSheet(true);
+    setSheetProgressPct(0);
     try {
-      const asset = await uploadFileAsset('vehicles/auction-sheets', file);
+      const asset = await uploadVehicleAssetToStorage(stockCode, file, (pct) => {
+        setSheetProgressPct(pct);
+      });
       setAuctionSheetUrl(asset.url);
       setAuctionSheetName(asset.fileName || file.name);
     } catch (err) {
@@ -224,6 +246,7 @@ export function AdminVehicleModal({
       );
     } finally {
       setUploadingSheet(false);
+      setSheetProgressPct(0);
     }
   };
 
@@ -237,8 +260,8 @@ export function AdminVehicleModal({
   const handleAddUrl = () => {
     const cleaned = imageUrlInput.trim();
     if (!cleaned) return;
-    if (images.length >= 10) {
-      setError('Maximum 10 photos allowed per vehicle.');
+    if (images.length >= MAX_VEHICLE_PHOTOS) {
+      setError(`Maximum ${MAX_VEHICLE_PHOTOS} photos allowed per vehicle.`);
       return;
     }
     setImages((prev) => [...prev, cleaned]);
@@ -272,16 +295,6 @@ export function AdminVehicleModal({
     e.preventDefault();
     setError('');
     if (!validate()) return;
-
-    const inlineBytes =
-      images.reduce((sum, img) => sum + (img.startsWith('data:') ? img.length : 0), 0) +
-      (auctionSheetUrl.startsWith('data:') ? auctionSheetUrl.length : 0);
-    if (inlineBytes > 850_000) {
-      setError(
-        'Combined inline uploads exceed database document size limit. Please remove a few photos or use smaller files.'
-      );
-      return;
-    }
 
     setSaving(true);
     try {
@@ -324,7 +337,7 @@ export function AdminVehicleModal({
           status,
           featured,
           archived: status === 'archived',
-          images: images.slice(0, 10),
+          images: images.slice(0, MAX_VEHICLE_PHOTOS),
           features: featuresText
             .split('\n')
             .map((line) => line.trim().slice(0, 80))
@@ -697,16 +710,16 @@ export function AdminVehicleModal({
             <section className="space-y-3">
               <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
                 <h3 className="text-[16px] font-semibold text-[#111827]">
-                  2. Vehicle Photos ({images.length}/10) &amp; Auction Sheet
+                  2. Vehicle Photos ({images.length}/{MAX_VEHICLE_PHOTOS}) &amp; Auction Sheet
                 </h3>
                 <label className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#C8102E] hover:underline cursor-pointer">
                   {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                  Upload Photos
+                  {uploading && uploadProgressText ? uploadProgressText : 'Upload Photos'}
                   <input
                     type="file"
                     accept="image/*"
                     multiple
-                    disabled={uploading || images.length >= 10}
+                    disabled={uploading || images.length >= MAX_VEHICLE_PHOTOS}
                     onChange={(e) => {
                       const files = e.target.files;
                       void handleFileUpload(files).finally(() => {
@@ -735,15 +748,15 @@ export function AdminVehicleModal({
                     </button>
                   </div>
                 ))}
-                {images.length < 10 && (
+                {images.length < MAX_VEHICLE_PHOTOS && (
                   <label className="aspect-[4/3] rounded-lg border border-dashed border-[#D1D5DB] bg-[#F7F8FA] hover:bg-[#F3F4F6] flex flex-col items-center justify-center text-[#6B7280] text-[12px] cursor-pointer">
                     <ImagePlus className="h-5 w-5 mb-1" />
-                    <span>Add Photo</span>
+                    <span>{uploading ? 'Uploading...' : 'Add Photos'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       multiple
-                      disabled={uploading || images.length >= 10}
+                      disabled={uploading || images.length >= MAX_VEHICLE_PHOTOS}
                       onChange={(e) => {
                         const files = e.target.files;
                         void handleFileUpload(files).finally(() => {
@@ -811,7 +824,7 @@ export function AdminVehicleModal({
                         <Upload className="h-4 w-4" />
                       )}
                       {uploadingSheet
-                        ? 'Uploading...'
+                        ? `Uploading${sheetProgressPct > 0 ? ` (${sheetProgressPct}%)` : '...'}`
                         : auctionSheetUrl
                           ? 'Replace Sheet'
                           : 'Upload Sheet'}

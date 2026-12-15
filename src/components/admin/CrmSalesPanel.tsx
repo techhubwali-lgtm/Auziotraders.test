@@ -37,7 +37,7 @@ import {
   updateInquiryFollowUp,
   updateQuotationDetails,
 } from '../../services/enterpriseService';
-import { formatDateTime } from '../../utils/formatters';
+import { formatDateTime, getVehicleFixedPriceJpy } from '../../utils/formatters';
 import { ConfirmModal, SlideDrawer } from '../ui/DesignSystem';
 import { AddClientDrawer, QuickAddClientsModal } from './ClientOnboardingModals';
 import {
@@ -365,7 +365,7 @@ export function CrmSalesPanel({
   const [qStockCode, setQStockCode] = useState(vehicles[0]?.stockCode || '');
   const [qPortId, setQPortId] = useState('southampton-uk');
   const [qFobJpy, setQFobJpy] = useState(
-    Math.round((vehicles[0]?.fobPriceUsd || 18500) * jpyRate)
+    vehicles[0] ? getVehicleFixedPriceJpy(vehicles[0], jpyRate) : Math.round(18500 * jpyRate)
   );
   const [qAuctionFeeJpy, setQAuctionFeeJpy] = useState(85000);
   const [qExportDocsJpy, setQExportDocsJpy] = useState(38000);
@@ -373,7 +373,7 @@ export function CrmSalesPanel({
   const [qFreightJpy, setQFreightJpy] = useState(220000);
   const [qInsuranceJpy, setQInsuranceJpy] = useState(47000);
   const [qMaxBidJpy, setQMaxBidJpy] = useState(
-    Math.round((vehicles[0]?.fobPriceUsd || 19000) * jpyRate)
+    vehicles[0] ? getVehicleFixedPriceJpy(vehicles[0], jpyRate) : Math.round(19000 * jpyRate)
   );
   const [qNotes, setQNotes] = useState(
     'Fixed fees: Export Docs & Inspection. Variable estimates: Auction Hammer (capped by Max Bid Ceiling) & Sea Freight.'
@@ -1999,8 +1999,12 @@ export function CrmSalesPanel({
                         setQCustomerId(req.customerId);
                         setQTitle(`${req.yearMax} ${req.make} ${req.model}`);
                         setQPortId(req.destinationPortId);
-                        setQFobJpy(Math.round(req.maxBudgetUsd * jpyRate * 0.85));
-                        setQMaxBidJpy(Math.round(req.maxBudgetUsd * jpyRate * 0.88));
+                        const exactBudget =
+                          typeof req.maxBudgetJpy === 'number' && req.maxBudgetJpy > 0
+                            ? Math.round(req.maxBudgetJpy)
+                            : Math.round(req.maxBudgetUsd * jpyRate);
+                        setQFobJpy(exactBudget);
+                        setQMaxBidJpy(exactBudget);
                       }
                     }}
                     className="px-2.5 py-1.5 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg text-[#0F172A]"

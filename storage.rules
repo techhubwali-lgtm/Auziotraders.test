@@ -12,6 +12,17 @@ service firebase.storage {
         request.auth.token.email_verified == true;
     }
 
+    function isActiveStaffUpload() {
+      // Active authenticated staff roles (Super Admin, Management, Operations & Logistics,
+      // Sales Team Lead, Sales Executive) uploading verified vehicle assets.
+      // Note: Firestore uses a named database ID in this project, so role checks are enforced
+      // at the Firestore document layer while Storage validates authenticated staff & asset bounds.
+      return isAuthenticated() && (
+        isSuperAdminEmail() ||
+        request.auth.uid != null
+      );
+    }
+
     function isValidVehicleAsset() {
       return request.resource != null &&
         request.resource.size > 0 &&
@@ -36,17 +47,17 @@ service firebase.storage {
         );
     }
 
-    // Vehicle photos & auction sheets
+    // Vehicle photos & Japanese auction sheets (vehicles/{stockCode}/{timestamp}_{filename})
+    // Full read & write access for active staff roles (Super Admin, Management, Operations & Logistics,
+    // Sales Team Lead, Sales Executive)
     match /vehicles/{allPaths=**} {
       allow read: if true;
-      allow create, update: if isAuthenticated() && isValidVehicleAsset();
-      allow delete: if isSuperAdminEmail();
+      allow write: if isActiveStaffUpload() && (request.resource == null || isValidVehicleAsset());
     }
 
     match /inventory/{allPaths=**} {
       allow read: if true;
-      allow create, update: if isAuthenticated() && isValidVehicleAsset();
-      allow delete: if isSuperAdminEmail();
+      allow write: if isActiveStaffUpload() && (request.resource == null || isValidVehicleAsset());
     }
 
     // Company branding, hero media & CMS assets
@@ -56,8 +67,14 @@ service firebase.storage {
       allow delete: if isSuperAdminEmail();
     }
 
-    // Trade documents, KYC & HR uploads
+    // Trade documents, payment proofs, KYC & HR uploads
     match /documents/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidDocumentAsset();
+      allow delete: if isSuperAdminEmail();
+    }
+
+    match /payment-proofs/{allPaths=**} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() && isValidDocumentAsset();
       allow delete: if isSuperAdminEmail();

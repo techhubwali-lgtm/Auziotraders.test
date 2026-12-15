@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   FileText,
+  Hash,
   Package,
   Pencil,
   Plus,
@@ -21,7 +22,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { isSuperAdminRole } from '../../data/permissions';
+import { isManagerPlusRole, isSuperAdminRole } from '../../data/permissions';
 import { GLOBAL_PORTS, TRADE_MILESTONE_META, TRADE_MILESTONE_ORDER } from '../../data/ports';
 import {
   assignOrderLogistics,
@@ -30,6 +31,7 @@ import {
   formatRepMoney,
   getOrderJpyPricing,
   permanentlyDeleteOrder,
+  renumberAllOrdersSequentially,
   type HistoricalOrderCsvInput,
 } from '../../services/enterpriseService';
 import {
@@ -51,6 +53,7 @@ import {
   downloadCsvFile,
   formatDate,
   formatUsdInCurrency,
+  getVehicleFixedPriceJpy,
   parseCsvText,
 } from '../../utils/formatters';
 import type {
@@ -217,6 +220,12 @@ export function OrdersManagerPanel({
   const [deletedOrderIds, setDeletedOrderIds] = useState<Set<string>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = useState<ExportOrder | null>(null);
   const [deletingOrder, setDeletingOrder] = useState(false);
+
+  // One-click global sequential re-numbering (Super Admin & Management)
+  const canFixOrderNumbers =
+    isSuperAdminRole(currentRole, currentUser) || isManagerPlusRole(currentRole);
+  const [showFixOrderNumbersModal, setShowFixOrderNumbersModal] = useState(false);
+  const [fixingOrderNumbers, setFixingOrderNumbers] = useState(false);
 
   // Selected Order Slide-Over Drawer
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -669,6 +678,28 @@ export function OrdersManagerPanel({
     }
   };
 
+  const handleConfirmFixOrderNumbers = async () => {
+    setFixingOrderNumbers(true);
+    try {
+      const res = await renumberAllOrdersSequentially({
+        actorRole: currentRole,
+        actorName: currentUser?.displayName || currentUser?.email || 'Management',
+      });
+      setShowFixOrderNumbersModal(false);
+      if (res.totalOrders === 0) {
+        onToast('No orders found to renumber. Global order counter synced to 0.');
+      } else {
+        onToast(
+          `Order numbers synced: ${res.updatedCount} updated across ${res.totalOrders} orders (AUZ-ORD-0001 to ${res.lastOrderNumber}). Next new order will be AUZ-ORD-${String(res.totalOrders + 1).padStart(4, '0')}.`
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to renumber orders.');
+    } finally {
+      setFixingOrderNumbers(false);
+    }
+  };
+
   const handleSelectVehicleForNewOrder = (vehId: string) => {
     setNewVehicleId(vehId);
     const v = vehicles.find((x) => x.id === vehId);
@@ -678,7 +709,7 @@ export function OrdersManagerPanel({
       setNewModel(`${v.model} ${v.trim || ''}`.trim());
       setNewChassisCode(v.chassisCode || '');
       setNewStockCode(v.stockCode || '');
-      setNewTotalJpy(String(Math.round((v.fobPriceUsd || 10000) * jpyRate)));
+      setNewTotalJpy(String(getVehicleFixedPriceJpy(v, jpyRate)));
     }
   };
 
@@ -707,8 +738,8 @@ export function OrdersManagerPanel({
     e.preventDefault();
     const errs: Record<string, string> = {};
     const cust = customers.find((c) => c.uid === newCustomerId);
-    const totalJpyNum = Math.max(0, Number(newTotalJpy) || 0);
-    const paidJpyNum = Math.max(0, Number(newPaidJpy) || 0);
+    const totalJpyNum = Math.max(0, Math.round(Number(newTotalJpy) || 0));
+    const paidJpyNum = Math.max(0, Math.round(Number(newPaidJpy) || 0));
     const composedTitle = `${newYear.trim()} ${newMake.trim()} ${newModel.trim()}`.replace(/\s+/g, ' ').trim();
 
     if (!cust) errs.customer = 'Select an existing client or create one inline.';
@@ -751,6 +782,7 @@ export function OrdersManagerPanel({
         inspectionUsd: 0,
         insuranceUsd: 0,
         paidUsd,
+        cnfPriceNative: totalJpyNum,
         paidNativeAmount: paidJpyNum,
         currency: 'JPY',
         lockedExchangeRate: jpyRate,
@@ -833,6 +865,17 @@ export function OrdersManagerPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canFixOrderNumbers && (
+            <button
+              type="button"
+              onClick={() => setShowFixOrderNumbersModal(true)}
+              disabled={fixingOrderNumbers}
+              className="auzio-btn-secondary disabled:opacity-50"
+              title="Sort all orders chronologically and assign globally unique sequential numbers (AUZ-ORD-0001 onward)"
+            >
+              <Hash className="h-4 w-4" /> Fix Order Numbers
+            </button>
+          )}
           {canCreateOrder && (
             <>
               <button
@@ -1662,7 +1705,8 @@ export function OrdersManagerPanel({
                   <input
                     type="number"
                     min={0}
-                    step="any"
+                    step="1"
+                    inputMode="numeric"
                     value={newTotalJpy}
                     onChange={(e) => setNewTotalJpy(e.target.value)}
                     placeholder="1850000"
@@ -1687,7 +1731,8 @@ export function OrdersManagerPanel({
                   <input
                     type="number"
                     min={0}
-                    step="any"
+                    step="1"
+                    inputMode="numeric"
                     value={newPaidJpy}
                     onChange={(e) => setNewPaidJpy(e.target.value)}
                     placeholder="0"
@@ -1836,6 +1881,28 @@ export function OrdersManagerPanel({
             </div>
           </div>
         )}
+      </ConfirmModal>
+
+      {/* One-Click Fix Order Numbers Confirmation Modal (Super Admin & Management) */}
+      <ConfirmModal
+        open={showFixOrderNumbersModal}
+        busy={fixingOrderNumbers}
+        title="Renumber all existing orders sequentially?"
+        description="This fetches every order in Firestore, sorts them chronologically from oldest to newest, updates only the Order # field sequentially (AUZ-ORD-0001, AUZ-ORD-0002, ...), and syncs the global counter so all future orders continue uniquely without duplicates."
+        confirmLabel={fixingOrderNumbers ? 'Fixing Order Numbers...' : 'Fix Order Numbers'}
+        onCancel={() => {
+          if (!fixingOrderNumbers) setShowFixOrderNumbersModal(false);
+        }}
+        onConfirm={() => void handleConfirmFixOrderNumbers()}
+      >
+        <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[12.5px] text-[#475569] space-y-1">
+          <p className="font-semibold text-[#0F172A]">
+            Safe non-destructive update ({orders.length} loaded orders):
+          </p>
+          <p>
+            Customer links, vehicle &amp; chassis details, JPY prices, payments, documents, and shipping stages remain 100% untouched.
+          </p>
+        </div>
       </ConfirmModal>
     </div>
   );
