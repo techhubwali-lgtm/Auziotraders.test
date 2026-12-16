@@ -1,6 +1,4 @@
-import { collection, onSnapshot, query, where, type DocumentData, type Query, type Unsubscribe } from 'firebase/firestore';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   getNotificationSoundEnabled,
   installAudioUnlockListeners,
@@ -50,13 +48,19 @@ interface UseRealtimeNotificationsParams {
   enabled: boolean;
   role: UserRole;
   currentUser: UserProfile | null;
-  /** Visible scoped orders for checking orderMessage relevance for Sales Reps & Team Leads */
+  /** Already-live Firestore arrays from App.tsx (avoids opening duplicate onSnapshot listeners) */
   scopedOrders: ExportOrder[];
+  inquiries: Inquiry[];
+  sourcingRequests: SourcingRequest[];
+  quotations: Quotation[];
+  orderMessages: OrderMessage[];
+  teamMessages: TeamChannelMessage[];
 }
 
 const MAX_LIVE_FEED_ITEMS = 40;
 const MAX_VISIBLE_TOASTS = 3;
 const TOAST_AUTO_DISMISS_MS = 5000;
+const INITIAL_HYDRATION_GRACE_MS = 2500;
 
 function toTimestampMs(val: unknown): number {
   if (!val) return Date.now();
@@ -94,12 +98,19 @@ export function useRealtimeNotifications({
   role,
   currentUser,
   scopedOrders,
+  inquiries,
+  sourcingRequests,
+  quotations,
+  orderMessages,
+  teamMessages,
 }: UseRealtimeNotificationsParams) {
   const [liveItems, setLiveItems] = useState<LiveNotificationItem[]>([]);
   const [liveToasts, setLiveToasts] = useState<LiveToastItem[]>([]);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getNotificationSoundEnabled());
 
   const seenKeysRef = useRef<Set<string>>(new Set());
+  const mountTimeMsRef = useRef<number>(Date.now());
+  const armedAfterMsRef = useRef<number>(Date.now() + INITIAL_HYDRATION_GRACE_MS);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const scopedOrderIdsRef = useRef<Set<string>>(new Set());
   const soundEnabledRef = useRef<boolean>(soundEnabled);
@@ -129,32 +140,29 @@ export function useRealtimeNotifications({
     setLiveToasts((prev) => prev.filter((t) => t.toastId !== toastId));
   }, []);
 
-  const pushLiveNotification = useCallback(
-    (item: LiveNotificationItem) => {
-      setLiveItems((prev) => {
-        if (prev.some((existing) => existing.id === item.id)) {
-          return prev;
-        }
-        return [item, ...prev].slice(0, MAX_LIVE_FEED_ITEMS);
-      });
-
-      const toastId = `${item.id}-${Date.now()}`;
-      const toast: LiveToastItem = { ...item, toastId };
-
-      setLiveToasts((prev) => [toast, ...prev].slice(0, MAX_VISIBLE_TOASTS));
-
-      const timer = setTimeout(() => {
-        toastTimersRef.current.delete(toastId);
-        setLiveToasts((prev) => prev.filter((t) => t.toastId !== toastId));
-      }, TOAST_AUTO_DISMISS_MS);
-      toastTimersRef.current.set(toastId, timer);
-
-      if (soundEnabledRef.current) {
-        playNotificationSound();
+  const pushLiveNotification = useCallback((item: LiveNotificationItem) => {
+    setLiveItems((prev) => {
+      if (prev.some((existing) => existing.id === item.id)) {
+        return prev;
       }
-    },
-    []
-  );
+      return [item, ...prev].slice(0, MAX_LIVE_FEED_ITEMS);
+    });
+
+    const toastId = `${item.id}-${Date.now()}`;
+    const toast: LiveToastItem = { ...item, toastId };
+
+    setLiveToasts((prev) => [toast, ...prev].slice(0, MAX_VISIBLE_TOASTS));
+
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(toastId);
+      setLiveToasts((prev) => prev.filter((t) => t.toastId !== toastId));
+    }, TOAST_AUTO_DISMISS_MS);
+    toastTimersRef.current.set(toastId, timer);
+
+    if (soundEnabledRef.current) {
+      playNotificationSound();
+    }
+  }, []);
 
   const toggleSound = useCallback(() => {
     void unlockNotificationAudio();
@@ -182,82 +190,80 @@ export function useRealtimeNotifications({
 
   const currentUid = currentUser?.uid || '';
 
+  // Reset tracking cleanly when user, role, or enabled state changes so initial snapshots never chime
   useEffect(() => {
-    if (!enabled || !currentUid || role === 'visitor') {
-      return;
-    }
+    seenKeysRef.current = new Set();
+    const now = Date.now();
+    mountTimeMsRef.current = now;
+    armedAfterMsRef.current = now + INITIAL_HYDRATION_GRACE_MS;
+  }, [enabled, role, currentUid]);
 
+  const shouldEmitLiveAlert = useCallback((rawCreatedAt: unknown): boolean => {
+    const now = Date.now();
+    if (now < armedAfterMsRef.current) {
+      return false;
+    }
+    if (!rawCreatedAt) {
+      // Optimistic local write before serverTimestamp resolves
+      return true;
+    }
+    return toTimestampMs(rawCreatedAt) >= mountTimeMsRef.current - 15_000;
+  }, []);
+
+  // 1. Orders (reusing live App.tsx orders array — 0 extra Firestore reads)
+  useEffect(() => {
+    if (!enabled || !currentUid || role === 'visitor') return;
     const companyWide = isCompanyWideNotificationRole(role);
     const salesOrLead = isSalesTeamNotificationRole(role);
+    if (!companyWide && !salesOrLead) return;
 
-    // Reset seen IDs cleanly when user or role switches so initial snapshots never chime
-    seenKeysRef.current = new Set();
+    for (const ord of scopedOrders) {
+      if (!ord?.id) continue;
+      const key = `orders:${ord.id}`;
+      if (seenKeysRef.current.has(key)) continue;
+      seenKeysRef.current.add(key);
 
-    const unsubs: Unsubscribe[] = [];
+      if (!shouldEmitLiveAlert(ord.createdAt)) continue;
+      if (ord.archived) continue;
 
-    const attachAddedListener = (
-      collectionName: string,
-      q: Query<DocumentData>,
-      onAdded: (docId: string, data: DocumentData) => void
-    ) => {
-      let initialized = false;
-      const unsub = onSnapshot(
-        q,
-        (snapshot) => {
-          if (!initialized) {
-            for (const docSnap of snapshot.docs) {
-              seenKeysRef.current.add(`${collectionName}:${docSnap.id}`);
-            }
-            initialized = true;
-            return;
-          }
-
-          for (const change of snapshot.docChanges()) {
-            if (change.type !== 'added') continue;
-            const key = `${collectionName}:${change.doc.id}`;
-            if (seenKeysRef.current.has(key)) continue;
-            seenKeysRef.current.add(key);
-            onAdded(change.doc.id, change.doc.data());
-          }
-        },
-        (error) => {
-          try {
-            handleFirestoreError(error, OperationType.LIST, collectionName);
-          } catch {
-            // Logged cleanly without crashing UI
-          }
-        }
-      );
-      unsubs.push(unsub);
-    };
-
-    const handleNewOrder = (docId: string, raw: DocumentData) => {
-      const ord = raw as Partial<ExportOrder>;
-      if (ord.archived) return;
-      const orderNum = ord.orderNumber || docId;
+      const orderNum = ord.orderNumber || ord.id;
       const customerName = ord.customerName || 'Client';
       const vehicleTitle = ord.vehicleTitle || 'Export Vehicle';
       pushLiveNotification({
-        id: `live-order-${docId}`,
+        id: `live-order-${ord.id}`,
         kind: 'order',
         category: 'New Order',
         title: `New Order ${orderNum}`,
         detail: `${customerName} · ${vehicleTitle}`,
         timestampMs: toTimestampMs(ord.createdAt),
         destination: 'orders',
-        targetOrderId: docId,
+        targetOrderId: ord.id,
         isLive: true,
       });
-    };
+    }
+  }, [enabled, role, currentUid, scopedOrders, shouldEmitLiveAlert, pushLiveNotification]);
 
-    const handleNewInquiry = (docId: string, raw: DocumentData) => {
-      const inq = raw as Partial<Inquiry>;
-      if (inq.archived) return;
+  // 2a. Inquiries / Reservations
+  useEffect(() => {
+    if (!enabled || !currentUid || role === 'visitor') return;
+    const companyWide = isCompanyWideNotificationRole(role);
+    const salesOrLead = isSalesTeamNotificationRole(role);
+    if (!companyWide && !salesOrLead) return;
+
+    for (const inq of inquiries) {
+      if (!inq?.id) continue;
+      const key = `inquiries:${inq.id}`;
+      if (seenKeysRef.current.has(key)) continue;
+      seenKeysRef.current.add(key);
+
+      if (!shouldEmitLiveAlert(inq.createdAt)) continue;
+      if (inq.archived) continue;
+
       const buyer = inq.buyerName || 'Customer';
       const vehicle = inq.vehicleTitle || 'Vehicle Inquiry';
       const isReservation = inq.type === 'reservation';
       pushLiveNotification({
-        id: `live-inquiry-${docId}`,
+        id: `live-inquiry-${inq.id}`,
         kind: 'request',
         category: isReservation ? 'Reservation Request' : 'Quote Request',
         title: isReservation ? 'New Vehicle Reservation Request' : 'New Quote Request',
@@ -266,15 +272,29 @@ export function useRealtimeNotifications({
         destination: 'crm',
         isLive: true,
       });
-    };
+    }
+  }, [enabled, role, currentUid, inquiries, shouldEmitLiveAlert, pushLiveNotification]);
 
-    const handleNewSourcingRequest = (docId: string, raw: DocumentData) => {
-      if (Boolean(raw.archived)) return;
-      const req = raw as Partial<SourcingRequest>;
+  // 2b. Vehicle Sourcing Requests
+  useEffect(() => {
+    if (!enabled || !currentUid || role === 'visitor') return;
+    const companyWide = isCompanyWideNotificationRole(role);
+    const salesOrLead = isSalesTeamNotificationRole(role);
+    if (!companyWide && !salesOrLead) return;
+
+    for (const req of sourcingRequests) {
+      if (!req?.id) continue;
+      const key = `sourcingRequests:${req.id}`;
+      if (seenKeysRef.current.has(key)) continue;
+      seenKeysRef.current.add(key);
+
+      if (!shouldEmitLiveAlert(req.createdAt)) continue;
+      if ((req as { archived?: boolean }).archived) continue;
+
       const customer = req.customerName || 'Client';
       const vehicleSummary = [req.make, req.model].filter(Boolean).join(' ') || 'Custom Vehicle';
       pushLiveNotification({
-        id: `live-request-${docId}`,
+        id: `live-request-${req.id}`,
         kind: 'request',
         category: 'Vehicle Request',
         title: `New Vehicle Request${req.requestCode ? ` (${req.requestCode})` : ''}`,
@@ -283,15 +303,29 @@ export function useRealtimeNotifications({
         destination: 'auctions',
         isLive: true,
       });
-    };
+    }
+  }, [enabled, role, currentUid, sourcingRequests, shouldEmitLiveAlert, pushLiveNotification]);
 
-    const handleNewQuotation = (docId: string, raw: DocumentData) => {
-      if (Boolean(raw.archived)) return;
-      const quote = raw as Partial<Quotation>;
+  // 2c. Quotations
+  useEffect(() => {
+    if (!enabled || !currentUid || role === 'visitor') return;
+    const companyWide = isCompanyWideNotificationRole(role);
+    const salesOrLead = isSalesTeamNotificationRole(role);
+    if (!companyWide && !salesOrLead) return;
+
+    for (const quote of quotations) {
+      if (!quote?.id) continue;
+      const key = `quotations:${quote.id}`;
+      if (seenKeysRef.current.has(key)) continue;
+      seenKeysRef.current.add(key);
+
+      if (!shouldEmitLiveAlert(quote.createdAt)) continue;
+      if ((quote as { archived?: boolean }).archived) continue;
+
       const customer = quote.customerName || 'Client';
       const vehicle = quote.vehicleTitle || quote.quoteNumber || 'Vehicle Quote';
       pushLiveNotification({
-        id: `live-quote-${docId}`,
+        id: `live-quote-${quote.id}`,
         kind: 'request',
         category: 'Quote Request',
         title: `New Quote Request${quote.quoteNumber ? ` (${quote.quoteNumber})` : ''}`,
@@ -300,20 +334,30 @@ export function useRealtimeNotifications({
         destination: 'crm',
         isLive: true,
       });
-    };
+    }
+  }, [enabled, role, currentUid, quotations, shouldEmitLiveAlert, pushLiveNotification]);
 
-    const handleNewTeamMessage = (docId: string, raw: DocumentData) => {
-      const msg = raw as Partial<TeamChannelMessage>;
-      if (!msg.body) return;
-      // Do not alert the sender about their own sent message
-      if (msg.senderUid && msg.senderUid === currentUid) return;
+  // 3a. Team Messages
+  useEffect(() => {
+    if (!enabled || !currentUid || role === 'visitor') return;
+    const companyWide = isCompanyWideNotificationRole(role);
+    const salesOrLead = isSalesTeamNotificationRole(role);
+    if (!companyWide && !salesOrLead && role !== 'accounts' && role !== 'hr') return;
 
-      // Direct messages only notify the intended recipient
+    for (const msg of teamMessages) {
+      if (!msg?.id) continue;
+      const key = `teamMessages:${msg.id}`;
+      if (seenKeysRef.current.has(key)) continue;
+      seenKeysRef.current.add(key);
+
+      if (!shouldEmitLiveAlert(msg.createdAt)) continue;
+      if (!msg.body) continue;
+      if (msg.senderUid && msg.senderUid === currentUid) continue;
+
       if (msg.channel === 'direct') {
-        if (msg.dmRecipientUid !== currentUid) return;
+        if (msg.dmRecipientUid !== currentUid) continue;
       } else if (salesOrLead) {
-        // Sales Reps & Team Leads only get relevant team channels (general & sales)
-        if (msg.channel !== 'general' && msg.channel !== 'sales') return;
+        if (msg.channel !== 'general' && msg.channel !== 'sales') continue;
       }
 
       const senderName = msg.senderName || 'Team Member';
@@ -322,7 +366,7 @@ export function useRealtimeNotifications({
         msg.channel === 'direct' ? 'Direct Message' : `#${msg.channel || 'general'}`;
 
       pushLiveNotification({
-        id: `live-team-msg-${docId}`,
+        id: `live-team-msg-${msg.id}`,
         kind: 'message',
         category: channelLabel,
         title: `New Message from ${senderName}`,
@@ -333,24 +377,35 @@ export function useRealtimeNotifications({
         targetDmUid: msg.channel === 'direct' ? msg.senderUid : undefined,
         isLive: true,
       });
-    };
+    }
+  }, [enabled, role, currentUid, teamMessages, shouldEmitLiveAlert, pushLiveNotification]);
 
-    const handleNewOrderMessage = (docId: string, raw: DocumentData) => {
-      const msg = raw as Partial<OrderMessage>;
-      if (!msg.body) return;
-      // Do not alert the sender about their own message
-      if (msg.senderUid && msg.senderUid === currentUid) return;
+  // 3b. Order Messages
+  useEffect(() => {
+    if (!enabled || !currentUid || role === 'visitor') return;
+    const companyWide = isCompanyWideNotificationRole(role);
+    const salesOrLead = isSalesTeamNotificationRole(role);
+    if (!companyWide && !salesOrLead && role !== 'accounts' && role !== 'hr') return;
 
-      // Role-relevant filtering: Sales Executive / Team Lead only alerted for messages on their/team's orders
+    for (const msg of orderMessages) {
+      if (!msg?.id) continue;
+      const key = `orderMessages:${msg.id}`;
+      if (seenKeysRef.current.has(key)) continue;
+      seenKeysRef.current.add(key);
+
+      if (!shouldEmitLiveAlert(msg.createdAt)) continue;
+      if (!msg.body) continue;
+      if (msg.senderUid && msg.senderUid === currentUid) continue;
+
       if (salesOrLead && msg.orderId && !scopedOrderIdsRef.current.has(msg.orderId)) {
-        return;
+        continue;
       }
 
       const senderName = msg.senderName || 'Client';
       const preview = msg.body.length > 90 ? `${msg.body.slice(0, 90)}…` : msg.body;
 
       pushLiveNotification({
-        id: `live-order-msg-${docId}`,
+        id: `live-order-msg-${msg.id}`,
         kind: 'message',
         category: 'Order Message',
         title: `New Message from ${senderName}`,
@@ -360,78 +415,8 @@ export function useRealtimeNotifications({
         targetOrderId: msg.orderId,
         isLive: true,
       });
-    };
-
-    // 1. Orders
-    if (companyWide) {
-      attachAddedListener('orders', collection(db, 'orders'), handleNewOrder);
-    } else if (salesOrLead) {
-      attachAddedListener(
-        'orders',
-        query(collection(db, 'orders'), where('assignedRepUid', '==', currentUid)),
-        handleNewOrder
-      );
-      if (role === 'team_lead') {
-        attachAddedListener(
-          'orders',
-          query(collection(db, 'orders'), where('teamLeadUid', '==', currentUid)),
-          handleNewOrder
-        );
-      }
     }
-
-    // 2. Requests / Leads / Quotes (inquiries, sourcingRequests, quotations)
-    if (companyWide) {
-      attachAddedListener('inquiries', collection(db, 'inquiries'), handleNewInquiry);
-      attachAddedListener('sourcingRequests', collection(db, 'sourcingRequests'), handleNewSourcingRequest);
-      attachAddedListener('quotations', collection(db, 'quotations'), handleNewQuotation);
-    } else if (salesOrLead) {
-      attachAddedListener(
-        'inquiries',
-        query(collection(db, 'inquiries'), where('assignedRepUid', '==', currentUid)),
-        handleNewInquiry
-      );
-      attachAddedListener(
-        'sourcingRequests',
-        query(collection(db, 'sourcingRequests'), where('assignedStaffId', '==', currentUid)),
-        handleNewSourcingRequest
-      );
-      attachAddedListener(
-        'quotations',
-        query(collection(db, 'quotations'), where('preparedByStaffId', '==', currentUid)),
-        handleNewQuotation
-      );
-      if (role === 'team_lead') {
-        attachAddedListener(
-          'inquiries',
-          query(collection(db, 'inquiries'), where('teamLeadUid', '==', currentUid)),
-          handleNewInquiry
-        );
-        attachAddedListener(
-          'sourcingRequests',
-          query(collection(db, 'sourcingRequests'), where('teamLeadUid', '==', currentUid)),
-          handleNewSourcingRequest
-        );
-        attachAddedListener(
-          'quotations',
-          query(collection(db, 'quotations'), where('teamLeadUid', '==', currentUid)),
-          handleNewQuotation
-        );
-      }
-    }
-
-    // 3. Messages / Chat (teamMessages + orderMessages)
-    if (companyWide || salesOrLead || role === 'accounts' || role === 'hr') {
-      attachAddedListener('teamMessages', collection(db, 'teamMessages'), handleNewTeamMessage);
-      attachAddedListener('orderMessages', collection(db, 'orderMessages'), handleNewOrderMessage);
-    }
-
-    return () => {
-      for (const unsub of unsubs) {
-        unsub();
-      }
-    };
-  }, [enabled, role, currentUid, pushLiveNotification]);
+  }, [enabled, role, currentUid, orderMessages, shouldEmitLiveAlert, pushLiveNotification]);
 
   return {
     liveItems,

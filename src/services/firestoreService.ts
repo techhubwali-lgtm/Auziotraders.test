@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -100,7 +101,8 @@ export function subscribeVehicles(
 ): Unsubscribe {
   const q = query(
     collection(db, 'vehicles'),
-    where('status', 'in', ['available', 'reserved', 'sold', 'archived'])
+    where('status', 'in', ['available', 'reserved', 'sold', 'archived']),
+    limit(150)
   );
 
   return onSnapshot(
@@ -163,8 +165,8 @@ export function subscribeUsers(
     return () => {};
   }
   const q = salesScope?.uid
-    ? query(collection(db, 'users'), where('assignedRepUid', '==', salesScope.uid))
-    : collection(db, 'users');
+    ? query(collection(db, 'users'), where('assignedRepUid', '==', salesScope.uid), limit(250))
+    : query(collection(db, 'users'), limit(250));
   return onSnapshot(
     q,
     (snap) => {
@@ -195,9 +197,13 @@ export function subscribeSourcingRequests(
   }
   const q = isStaff
     ? salesScope?.uid
-      ? query(collection(db, 'sourcingRequests'), where('assignedStaffId', '==', salesScope.uid))
-      : query(collection(db, 'sourcingRequests'))
-    : query(collection(db, 'sourcingRequests'), where('customerId', '==', customerUid));
+      ? query(
+          collection(db, 'sourcingRequests'),
+          where('assignedStaffId', '==', salesScope.uid),
+          limit(150)
+        )
+      : query(collection(db, 'sourcingRequests'), limit(150))
+    : query(collection(db, 'sourcingRequests'), where('customerId', '==', customerUid), limit(100));
 
   return onSnapshot(
     q,
@@ -229,9 +235,13 @@ export function subscribeQuotations(
   }
   const q = isStaff
     ? salesScope?.uid
-      ? query(collection(db, 'quotations'), where('preparedByStaffId', '==', salesScope.uid))
-      : query(collection(db, 'quotations'))
-    : query(collection(db, 'quotations'), where('customerId', '==', customerUid));
+      ? query(
+          collection(db, 'quotations'),
+          where('preparedByStaffId', '==', salesScope.uid),
+          limit(150)
+        )
+      : query(collection(db, 'quotations'), limit(150))
+    : query(collection(db, 'quotations'), where('customerId', '==', customerUid), limit(100));
 
   return onSnapshot(
     q,
@@ -263,9 +273,9 @@ export function subscribeOrders(
   }
   const q = isStaff
     ? salesScope?.uid
-      ? query(collection(db, 'orders'), where('assignedRepUid', '==', salesScope.uid))
-      : query(collection(db, 'orders'))
-    : query(collection(db, 'orders'), where('customerId', '==', customerUid));
+      ? query(collection(db, 'orders'), where('assignedRepUid', '==', salesScope.uid), limit(250))
+      : query(collection(db, 'orders'), limit(250))
+    : query(collection(db, 'orders'), where('customerId', '==', customerUid), limit(100));
 
   return onSnapshot(
     q,
@@ -295,11 +305,12 @@ export function subscribeOrderMessages(
     return () => {};
   }
   const q = isStaff
-    ? query(collection(db, 'orderMessages'))
+    ? query(collection(db, 'orderMessages'), limit(150))
     : query(
         collection(db, 'orderMessages'),
         where('customerId', '==', customerUid),
-        where('isInternalStaffOnly', '==', false)
+        where('isInternalStaffOnly', '==', false),
+        limit(100)
       );
 
   return onSnapshot(
@@ -330,11 +341,12 @@ export function subscribeDocuments(
     return () => {};
   }
   const q = isStaff
-    ? query(collection(db, 'documents'))
+    ? query(collection(db, 'documents'), limit(250))
     : query(
         collection(db, 'documents'),
         where('customerId', '==', customerUid),
-        where('isCustomerVisible', '==', true)
+        where('isCustomerVisible', '==', true),
+        limit(100)
       );
 
   return onSnapshot(
@@ -364,7 +376,7 @@ export function subscribeAuditLogs(
     return () => {};
   }
   return onSnapshot(
-    collection(db, 'auditLogs'),
+    query(collection(db, 'auditLogs'), limit(100)),
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogEntry, 'id'>) }))
@@ -391,8 +403,8 @@ export function subscribeInquiries(
     return () => {};
   }
   const q = salesScope?.uid
-    ? query(collection(db, 'inquiries'), where('assignedRepUid', '==', salesScope.uid))
-    : collection(db, 'inquiries');
+    ? query(collection(db, 'inquiries'), where('assignedRepUid', '==', salesScope.uid), limit(200))
+    : query(collection(db, 'inquiries'), limit(200));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -1915,8 +1927,8 @@ export function subscribeTestimonials(
   onData: (items: CustomerTestimonial[]) => void
 ): Unsubscribe {
   const q = includeUnapproved
-    ? query(collection(db, 'testimonials'))
-    : query(collection(db, 'testimonials'), where('approved', '==', true));
+    ? query(collection(db, 'testimonials'), limit(50))
+    : query(collection(db, 'testimonials'), where('approved', '==', true), limit(50));
 
   return onSnapshot(
     q,
@@ -2064,7 +2076,7 @@ export function subscribeFinanceRecords(
     return () => {};
   }
   return onSnapshot(
-    collection(db, 'financeRecords'),
+    query(collection(db, 'financeRecords'), limit(250)),
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<FinanceRecord, 'id'>) }))
@@ -2189,8 +2201,8 @@ export function subscribeHrEmployees(
     return () => {};
   }
   const q = selfEmail
-    ? query(collection(db, 'hrEmployees'), where('email', '==', selfEmail))
-    : collection(db, 'hrEmployees');
+    ? query(collection(db, 'hrEmployees'), where('email', '==', selfEmail), limit(50))
+    : query(collection(db, 'hrEmployees'), limit(200));
   return onSnapshot(
     q,
     (snap) => {
@@ -2273,8 +2285,8 @@ export function subscribeHrLeaveRequests(
     return () => {};
   }
   const q = selfUid
-    ? query(collection(db, 'hrLeaveRequests'), where('employeeUid', '==', selfUid))
-    : collection(db, 'hrLeaveRequests');
+    ? query(collection(db, 'hrLeaveRequests'), where('employeeUid', '==', selfUid), limit(100))
+    : query(collection(db, 'hrLeaveRequests'), limit(150));
   return onSnapshot(
     q,
     (snap) => {
@@ -2363,7 +2375,7 @@ export function subscribeTeamTasks(
     return () => {};
   }
   return onSnapshot(
-    collection(db, 'teamTasks'),
+    query(collection(db, 'teamTasks'), limit(150)),
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<TeamTask, 'id'>) }))
@@ -2477,7 +2489,7 @@ export function subscribeTeamMessages(
     return () => {};
   }
   return onSnapshot(
-    collection(db, 'teamMessages'),
+    query(collection(db, 'teamMessages'), limit(150)),
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<TeamChannelMessage, 'id'>) }))
@@ -2567,8 +2579,8 @@ export function subscribeSalesTargets(
     return () => {};
   }
   const q = salesScope?.email
-    ? query(collection(db, 'salesTargets'), where('staffEmail', '==', salesScope.email))
-    : collection(db, 'salesTargets');
+    ? query(collection(db, 'salesTargets'), where('staffEmail', '==', salesScope.email), limit(100))
+    : query(collection(db, 'salesTargets'), limit(150));
   return onSnapshot(
     q,
     (snap) => {
@@ -2640,7 +2652,7 @@ export function subscribeStaffInvitations(
     return () => {};
   }
   return onSnapshot(
-    collection(db, 'staffInvitations'),
+    query(collection(db, 'staffInvitations'), limit(150)),
     (snap) => {
       const list = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<StaffInvitation, 'id'>) }))
@@ -2918,7 +2930,7 @@ export function subscribeVessels(
   onData: (vessels: RegisteredVessel[]) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, 'vessels'),
+    query(collection(db, 'vessels'), limit(100)),
     (snap) => {
       const list = snap.docs
         .map((d) => ({

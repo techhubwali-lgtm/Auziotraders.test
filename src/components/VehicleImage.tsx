@@ -1,5 +1,6 @@
 import { Car } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useResolvedMediaUrl } from '../lib/vehicleMedia';
 
 interface VehicleImageProps {
   src?: string;
@@ -13,13 +14,22 @@ export function VehicleImage({
   alt,
   className = 'w-full h-full object-cover',
 }: VehicleImageProps) {
+  const { resolvedUrl, loading, error } = useResolvedMediaUrl(src);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-  }, [src]);
+  }, [src, resolvedUrl]);
 
-  if (!src || failed) {
+  if (loading) {
+    return (
+      <div className="w-full h-full bg-[#F3F4F6] animate-pulse flex items-center justify-center">
+        <Car className="w-6 h-6 text-[#CBD5E1]" strokeWidth={1.75} />
+      </div>
+    );
+  }
+
+  if (!resolvedUrl || error || failed) {
     return (
       <div className="w-full h-full bg-[#F3F4F6] flex flex-col items-center justify-center p-6 text-center text-[#6B7280]">
         <Car className="w-9 h-9 text-[#9CA3AF] mb-2" strokeWidth={1.75} />
@@ -30,7 +40,7 @@ export function VehicleImage({
 
   return (
     <img
-      src={src}
+      src={resolvedUrl}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

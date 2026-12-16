@@ -10,9 +10,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { uploadVehicleAssetToStorage } from '../lib/firebase';
+import { useResolvedMediaUrl } from '../lib/vehicleMedia';
 import { saveVehicle } from '../services/firestoreService';
 import { generateNextStockCode } from '../services/enterpriseService';
 import { FieldError } from './ui/DesignSystem';
+import { VehicleImage } from './VehicleImage';
 import {
   getVehicleFixedPriceJpy,
   isValidChassisCode,
@@ -404,7 +406,12 @@ export function AdminVehicleModal({
         ? `Edit Vehicle — ${vehicle.stockCode}`
         : 'Add Vehicle to Inventory';
 
-  const sheetIsPdf = isPdfAsset(auctionSheetUrl, auctionSheetName);
+  const { resolvedUrl: resolvedSheetUrl, loading: loadingSheetPreview } =
+    useResolvedMediaUrl(auctionSheetUrl);
+  const sheetIsPdf =
+    isPdfAsset(auctionSheetUrl, auctionSheetName) ||
+    resolvedSheetUrl.startsWith('data:application/pdf') ||
+    resolvedSheetUrl.startsWith('blob:');
 
   return (
     <div
@@ -737,7 +744,7 @@ export function AdminVehicleModal({
                     key={`${src.slice(0, 28)}-${idx}`}
                     className="relative aspect-[4/3] rounded-lg overflow-hidden border border-[#E5E7EB] bg-[#F7F8FA]"
                   >
-                    <img src={src} alt={`Vehicle ${idx + 1}`} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                    <VehicleImage src={src} alt={`Vehicle ${idx + 1}`} className="h-full w-full object-cover" />
                     <button
                       type="button"
                       onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
@@ -853,12 +860,18 @@ export function AdminVehicleModal({
                           className="h-11 w-14 rounded-lg overflow-hidden border border-[#E2E8F0] bg-[#F8FAFC] shrink-0 cursor-pointer hover:opacity-90"
                           title="Preview auction sheet"
                         >
-                          <img
-                            src={auctionSheetUrl}
-                            alt="Auction sheet preview"
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
+                          {resolvedSheetUrl ? (
+                            <img
+                              src={resolvedSheetUrl}
+                              alt="Auction sheet preview"
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="h-full w-full flex items-center justify-center bg-[#F8FAFC]">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#64748B]" />
+                            </div>
+                          )}
                         </button>
                       )}
                       <div className="min-w-0">
@@ -1016,15 +1029,20 @@ export function AdminVehicleModal({
               </button>
             </div>
             <div className="flex-1 overflow-auto bg-[#F1F5F9] p-4 flex items-center justify-center">
-              {sheetIsPdf ? (
+              {loadingSheetPreview || !resolvedSheetUrl ? (
+                <div className="py-12 flex items-center gap-2 text-[13px] text-[#475569]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading auction sheet...
+                </div>
+              ) : sheetIsPdf ? (
                 <iframe
-                  src={auctionSheetUrl}
+                  src={resolvedSheetUrl}
                   title={auctionSheetName || 'Auction Sheet PDF'}
                   className="w-full h-[70vh] rounded-lg border border-[#CBD5E1] bg-white"
                 />
               ) : (
                 <img
-                  src={auctionSheetUrl}
+                  src={resolvedSheetUrl}
                   alt={auctionSheetName || 'Japanese Auction Sheet'}
                   referrerPolicy="no-referrer"
                   className="max-w-full max-h-[74vh] object-contain rounded-lg border border-[#CBD5E1] bg-white"

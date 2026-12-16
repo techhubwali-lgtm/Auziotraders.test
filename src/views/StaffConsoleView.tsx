@@ -42,6 +42,7 @@ import { StaffAuctionImportPanel } from '../components/StaffAuctionImportPanel';
 import { AccountsFinancePanel } from '../components/admin/AccountsFinancePanel';
 import { AdminSettingsPanel } from '../components/admin/AdminSettingsPanel';
 import { AiAutomationPanel } from '../components/admin/AiAutomationPanel';
+import { VehicleImage } from '../components/VehicleImage';
 import { ApiIntegrationsPanel } from '../components/admin/ApiIntegrationsPanel';
 import { CrmSalesPanel } from '../components/admin/CrmSalesPanel';
 import { DocumentVaultPanel } from '../components/admin/DocumentVaultPanel';
@@ -569,57 +570,97 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
   const [bankingSettings, setBankingSettings] = useState<BankingSettingsDoc | null>(null);
   const [salesPreviousWork, setSalesPreviousWork] = useState<SalesPreviousWork[]>([]);
 
+  const canSubEnterprise = isAuthorizedStaff && role !== 'sales';
+  const needsContainers =
+    canSubEnterprise &&
+    ['dashboard', 'orders', 'logistics', 'documents', 'accounts', 'reports', 'tasks'].includes(
+      activeSection
+    ) &&
+    (can('logistics', 'view') || can('orders', 'view') || can('reports', 'view'));
+  const needsInternalCosts =
+    canSubEnterprise &&
+    ['dashboard', 'inventory', 'accounts', 'reports'].includes(activeSection) &&
+    canViewCostAndMargin(role);
+  const needsHrSalaries =
+    canSubEnterprise &&
+    ['dashboard', 'hr', 'reports'].includes(activeSection) &&
+    canViewHrSalaries(role, staffProfile);
+  const needsHrAttendance =
+    canSubEnterprise &&
+    ['dashboard', 'hr', 'reports'].includes(activeSection) &&
+    can('hr', 'view');
+  const needsKyc =
+    canSubEnterprise &&
+    ['dashboard', 'crm', 'users'].includes(activeSection) &&
+    (isManagerPlusRole(role) || role === 'accounts');
+  const needsCms = canSubEnterprise && activeSection === 'cms' && can('cms', 'view');
+  const needsBanking =
+    canSubEnterprise &&
+    ['settings', 'accounts', 'orders'].includes(activeSection) &&
+    (can('banking', 'view') || isOwnerRole(role));
+  const needsPrevWork =
+    canSubEnterprise &&
+    ['crm', 'sales'].includes(activeSection) &&
+    (role === 'team_lead' || isManagerPlusRole(role) || role === 'hr');
+
   useEffect(() => {
-    if (!isAuthorizedStaff) return;
-    const unsubs: Array<() => void> = [];
+    if (!needsContainers) return;
+    return subscribeContainers(true, setContainers);
+  }, [needsContainers]);
 
-    if (can('logistics', 'view') || can('orders', 'view') || can('reports', 'view')) {
-      unsubs.push(subscribeContainers(true, setContainers));
-    }
-    if (canViewCostAndMargin(role)) {
-      unsubs.push(subscribeVehicleInternalCosts(true, setVehicleInternalCosts));
-    }
-    if (canViewHrSalaries(role, staffProfile)) {
-      unsubs.push(subscribeHrPrivate(true, setHrPrivateMap));
-      unsubs.push(subscribePayrollRuns(true, setPayrollRuns));
-    }
-    if (can('hr', 'view')) {
-      const scopeUid =
-        role === 'sales' ||
-        role === 'team_lead' ||
-        role === 'operations' ||
-        role === 'accounts' ||
-        role === 'marketing'
-          ? staffProfile?.uid
-          : undefined;
-      unsubs.push(subscribeHrAttendance(true, setHrAttendance, scopeUid));
-    }
-    if (isManagerPlusRole(role) || role === 'accounts') {
-      unsubs.push(subscribeKycSubmissions(true, setKycSubmissions));
-    }
-    if (can('cms', 'view')) {
-      unsubs.push(subscribeCmsVersions(true, setCmsVersions));
-    }
-    if (can('banking', 'view') || isOwnerRole(role)) {
-      unsubs.push(subscribeBankingSettings(true, setBankingSettings));
-    }
-    if (role === 'sales' || role === 'team_lead' || isManagerPlusRole(role) || role === 'hr') {
-      unsubs.push(
-        subscribeSalesPreviousWork(
-          {
-            enabled: true,
-            repUid: staffProfile?.uid,
-            canViewAll: isManagerPlusRole(role) || role === 'hr',
-          },
-          setSalesPreviousWork
-        )
-      );
-    }
+  useEffect(() => {
+    if (!needsInternalCosts) return;
+    return subscribeVehicleInternalCosts(true, setVehicleInternalCosts);
+  }, [needsInternalCosts]);
 
+  useEffect(() => {
+    if (!needsHrSalaries) return;
+    const unsubPrivate = subscribeHrPrivate(true, setHrPrivateMap);
+    const unsubPayroll = subscribePayrollRuns(true, setPayrollRuns);
     return () => {
-      unsubs.forEach((fn) => fn());
+      unsubPrivate();
+      unsubPayroll();
     };
-  }, [isAuthorizedStaff, role, staffProfile?.uid]);
+  }, [needsHrSalaries]);
+
+  useEffect(() => {
+    if (!needsHrAttendance) return;
+    const scopeUid =
+      role === 'team_lead' ||
+      role === 'operations' ||
+      role === 'accounts' ||
+      role === 'marketing'
+        ? staffProfile?.uid
+        : undefined;
+    return subscribeHrAttendance(true, setHrAttendance, scopeUid);
+  }, [needsHrAttendance, role, staffProfile?.uid]);
+
+  useEffect(() => {
+    if (!needsKyc) return;
+    return subscribeKycSubmissions(true, setKycSubmissions);
+  }, [needsKyc]);
+
+  useEffect(() => {
+    if (!needsCms) return;
+    return subscribeCmsVersions(true, setCmsVersions);
+  }, [needsCms]);
+
+  useEffect(() => {
+    if (!needsBanking) return;
+    return subscribeBankingSettings(true, setBankingSettings);
+  }, [needsBanking]);
+
+  useEffect(() => {
+    if (!needsPrevWork) return;
+    return subscribeSalesPreviousWork(
+      {
+        enabled: true,
+        repUid: staffProfile?.uid,
+        canViewAll: isManagerPlusRole(role) || role === 'hr',
+      },
+      setSalesPreviousWork
+    );
+  }, [needsPrevWork, role, staffProfile?.uid]);
 
   // Real System Health Polling (/api/health/systems) — restricted away from sales rep view
   useEffect(() => {
@@ -921,7 +962,7 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     return results.slice(0, 10);
   }, [universalSearch, orders, vehicles, inquiries, financeRecords, role, staffProfile]);
 
-  // Real-time Firestore onSnapshot notifications + Web Audio chime + 5s bottom-right toasts
+  // Real-time notifications derived from live App.tsx Firestore collections (zero duplicate listeners)
   const {
     liveItems,
     liveToasts,
@@ -934,6 +975,11 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
     role,
     currentUser: staffProfile,
     scopedOrders: orders,
+    inquiries,
+    sourcingRequests,
+    quotations,
+    orderMessages: messages,
+    teamMessages,
   });
 
   // Scoped Operational Summary Alerts + Real-Time Live Feed
@@ -2257,11 +2303,13 @@ export function StaffConsoleView(props: StaffConsoleViewProps) {
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
                                   {v.images[0] ? (
-                                    <img
-                                      src={v.images[0]}
-                                      alt={v.model}
-                                      className="w-14 h-10 object-cover rounded-md border border-[#E5E7EB] shrink-0"
-                                    />
+                                    <div className="w-14 h-10 rounded-md overflow-hidden border border-[#E5E7EB] shrink-0">
+                                      <VehicleImage
+                                        src={v.images[0]}
+                                        alt={v.model}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </div>
                                   ) : (
                                     <div className="w-14 h-10 rounded-md bg-[#F7F8FA] border border-[#E5E7EB] flex items-center justify-center text-[#6B7280] shrink-0">
                                       <Car className="w-4 h-4" />

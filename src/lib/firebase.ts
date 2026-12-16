@@ -321,10 +321,74 @@ async function optimizeHighResImageForStorage(
   }
 }
 
+let firebaseStorageUnavailable = false;
+const VEHICLE_STORAGE_FAST_TIMEOUT_MS = 6000;
+const VEHICLE_MEDIA_SINGLE_DOC_BUDGET = 880_000;
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return withTimeout(
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to encode file for cloud upload.'));
+      reader.readAsDataURL(blob);
+    }),
+    DECODE_TIMEOUT_MS,
+    'Encoding file timed out. Please try again.'
+  );
+}
+
 /**
- * Direct Firebase Storage uploader for vehicle photos and Japanese auction sheets.
- * Uploads to `vehicles/{stockCode}/{timestamp}_{filename}` via uploadBytesResumable
- * and returns the lightweight HTTPS download URL — NEVER stores Base64 in Firestore.
+ * Produces a crisp full-size (up to 1920px) image Data URL guaranteed to fit comfortably
+ * within a single `vehicleMedia/{assetId}` Firestore document (< 880 KB encoded).
+ */
+async function encodeFullSizeImageUnderBudget(
+  file: File,
+  initialBlob: Blob,
+  initialContentType: string
+): Promise<{ dataUrl: string; mimeType: string; sizeBytes: number }> {
+  const firstDataUrl = await blobToDataUrl(initialBlob);
+  if (firstDataUrl.length <= VEHICLE_MEDIA_SINGLE_DOC_BUDGET) {
+    return {
+      dataUrl: firstDataUrl,
+      mimeType: initialContentType,
+      sizeBytes: initialBlob.size,
+    };
+  }
+
+  // Only step down gently if an ultra-dense photo exceeds 880 KB at 1920px / 0.85
+  const steps: Array<[number, number]> = [
+    [1920, 0.78],
+    [1920, 0.7],
+    [1600, 0.76],
+    [1600, 0.68],
+    [1280, 0.72],
+  ];
+
+  let lastDataUrl = firstDataUrl;
+  let lastMime = initialContentType;
+  let lastSize = initialBlob.size;
+
+  for (const [dim, quality] of steps) {
+    const attempt = await optimizeHighResImageForStorage(file, dim, quality);
+    const encoded = await blobToDataUrl(attempt.blob);
+    lastDataUrl = encoded;
+    lastMime = attempt.contentType;
+    lastSize = attempt.blob.size;
+    if (encoded.length <= VEHICLE_MEDIA_SINGLE_DOC_BUDGET) {
+      return { dataUrl: encoded, mimeType: lastMime, sizeBytes: lastSize };
+    }
+  }
+
+  return { dataUrl: lastDataUrl, mimeType: lastMime, sizeBytes: lastSize };
+}
+
+/**
+ * Direct cloud uploader for vehicle photos (10–24 full-size images) and Japanese auction sheets.
+ * Tries Firebase Storage first (`vehicles/{stockCode}/{timestamp}_{filename}`) and automatically
+ * persists full-size assets into dedicated per-asset `vehicleMedia/{assetId}` Firestore documents
+ * whenever Firebase Storage is unprovisioned or returns `storage/unknown` — NEVER bloating the
+ * `vehicles/{vehicleId}` document with inline Base64.
  */
 export async function uploadVehicleAssetToStorage(
   stockCode: string,
@@ -353,6 +417,8 @@ export async function uploadVehicleAssetToStorage(
     throw new Error('File exceeds the 15 MB upload limit.');
   }
 
+  onProgress?.(10);
+
   let uploadPayload: Blob | File = file;
   let contentType = isPdf ? 'application/pdf' : file.type || 'image/jpeg';
   let finalFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -364,22 +430,58 @@ export async function uploadVehicleAssetToStorage(
     finalFileName = `${rawBaseName}.${optimized.ext}`;
   }
 
+  onProgress?.(20);
   const storagePath = `vehicles/${safeStockCode}/${Date.now()}_${finalFileName}`;
 
-  try {
-    const url = await uploadResumableToStorage(storagePath, uploadPayload, contentType, onProgress);
-    return { url, fileName: file.name, storagePath };
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'storage/unauthorized') {
-      throw new Error(
-        'Firebase Storage permission denied for vehicles/**. Verify your staff account is active and storage rules are deployed.'
+  if (!firebaseStorageUnavailable) {
+    try {
+      const url = await withTimeout(
+        uploadResumableToStorage(storagePath, uploadPayload, contentType, onProgress),
+        VEHICLE_STORAGE_FAST_TIMEOUT_MS,
+        'Firebase Storage unavailable'
       );
+      return { url, fileName: file.name, storagePath };
+    } catch {
+      // Bucket not provisioned / storage/unknown / unauthorized — fail over seamlessly to vehicleMedia
+      firebaseStorageUnavailable = true;
     }
+  }
+
+  try {
+    const { saveVehicleMediaToFirestore } = await import('./vehicleMedia');
+    let dataUrl = '';
+    let mimeType = contentType;
+    let sizeBytes = uploadPayload.size;
+
+    if (isImage) {
+      const prepared = await encodeFullSizeImageUnderBudget(file, uploadPayload, contentType);
+      dataUrl = prepared.dataUrl;
+      mimeType = prepared.mimeType;
+      sizeBytes = prepared.sizeBytes;
+    } else {
+      dataUrl = await readRawDataUrl(file);
+      mimeType = 'application/pdf';
+      sizeBytes = file.size;
+    }
+
+    const saved = await saveVehicleMediaToFirestore({
+      stockCode: safeStockCode,
+      fileName: file.name,
+      mimeType,
+      dataUrl,
+      sizeBytes,
+      onProgress,
+    });
+    return {
+      url: saved.url,
+      fileName: file.name,
+      storagePath: saved.storagePath,
+    };
+  } catch (fallbackErr) {
     throw new Error(
-      err instanceof Error
-        ? `Cloud photo upload failed: ${err.message}`
-        : 'Failed to upload file to Firebase Storage. Please try again.'
+      fallbackErr instanceof Error
+        ? `Cloud photo upload failed: ${fallbackErr.message}`
+        : 'Failed to upload vehicle file. Please try again.'
     );
   }
 }

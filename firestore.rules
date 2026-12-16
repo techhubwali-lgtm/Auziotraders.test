@@ -139,6 +139,28 @@ service cloud.firestore {
         (!('images' in data) || (data.images is list && data.images.size() <= 30));
     }
 
+    function isValidVehicleMedia(data) {
+      return data.keys().hasAll(['stockCode', 'fileName', 'mimeType', 'chunkCount', 'dataUrl', 'uploadedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['stockCode', 'fileName', 'mimeType', 'chunkCount', 'dataUrl', 'sizeBytes', 'uploadedByUid', 'createdAt']) &&
+        data.stockCode is string && data.stockCode.size() >= 1 && data.stockCode.size() <= 40 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 80 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 30 &&
+        data.dataUrl is string && data.dataUrl.size() <= 920000 &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 20000000)) &&
+        data.uploadedByUid is string && data.uploadedByUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    function isValidVehicleMediaChunk(data) {
+      return data.keys().hasAll(['index', 'chunk', 'uploadedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['index', 'chunk', 'uploadedByUid', 'createdAt']) &&
+        data.index is int && data.index >= 0 && data.index < 30 &&
+        data.chunk is string && data.chunk.size() >= 1 && data.chunk.size() <= 800000 &&
+        data.uploadedByUid is string && data.uploadedByUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
     function isValidSalesPreviousWork(data) {
       return data.repUid is string &&
         data.repUid.size() >= 1 && data.repUid.size() <= 128 &&
@@ -165,6 +187,23 @@ service cloud.firestore {
         hasInventoryWriteRole() || hasActiveRole(['marketing'])
       );
       allow delete: if isValidId(vehicleId) && hasOwnerRole();
+    }
+
+    // Per-asset full-resolution vehicle photos & auction sheets (immutable; get by unguessable assetId, list disabled)
+    match /vehicleMedia/{assetId} {
+      allow get: if isValidId(assetId);
+      allow list: if false;
+      allow create: if isAuthenticated() && isValidId(assetId) && isValidVehicleMedia(request.resource.data) && hasInventoryWriteRole();
+      allow update: if false;
+      allow delete: if isValidId(assetId) && hasOwnerRole();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(assetId) && isValidId(chunkId) && exists(/databases/$(database)/documents/vehicleMedia/$(assetId));
+        allow list: if false;
+        allow create: if isAuthenticated() && isValidId(assetId) && isValidId(chunkId) && isValidVehicleMediaChunk(request.resource.data) && exists(/databases/$(database)/documents/vehicleMedia/$(assetId)) && hasInventoryWriteRole();
+        allow update: if false;
+        allow delete: if isValidId(assetId) && isValidId(chunkId) && hasOwnerRole();
+      }
     }
 
     match /inventory/{vehicleId} {

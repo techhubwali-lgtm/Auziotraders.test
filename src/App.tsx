@@ -643,26 +643,33 @@ export default function App() {
 
   useEffect(() => {
     const unsubs: (() => void)[] = [];
+    const inStaffConsole = realStaff && activeView === 'staff_console';
+    const inCustomerPortal = Boolean(realCustomerUid && activeView === 'customer_portal');
+    const inOrderTracker = activeView === 'track' || activeView === 'vessel_tracking';
     const salesScope =
       realStaff && (effectiveRole === 'sales' || effectiveRole === 'team_lead') && firebaseUser?.uid
         ? { uid: firebaseUser.uid, email: firebaseUser.email || activeProfile?.email || '' }
         : null;
 
-    if (realStaff || realCustomerUid) {
-      unsubs.push(subscribeSourcingRequests(realStaff, realCustomerUid, setCloudRequests, salesScope));
-      unsubs.push(subscribeQuotations(realStaff, realCustomerUid, setCloudQuotations, salesScope));
+    if ((realStaff || realCustomerUid) && (inStaffConsole || inCustomerPortal || inOrderTracker)) {
       unsubs.push(subscribeOrders(realStaff, realCustomerUid, setCloudOrders, salesScope));
-      unsubs.push(subscribeOrderMessages(realStaff, realCustomerUid, setCloudMessages));
       unsubs.push(subscribeDocuments(realStaff, realCustomerUid, setCloudDocs));
     } else {
-      setCloudRequests([]);
-      setCloudQuotations([]);
       setCloudOrders([]);
-      setCloudMessages([]);
       setCloudDocs([]);
     }
 
-    if (realStaff) {
+    if (inStaffConsole || inCustomerPortal) {
+      unsubs.push(subscribeSourcingRequests(realStaff, realCustomerUid, setCloudRequests, salesScope));
+      unsubs.push(subscribeQuotations(realStaff, realCustomerUid, setCloudQuotations, salesScope));
+      unsubs.push(subscribeOrderMessages(realStaff, realCustomerUid, setCloudMessages));
+    } else {
+      setCloudRequests([]);
+      setCloudQuotations([]);
+      setCloudMessages([]);
+    }
+
+    if (inStaffConsole) {
       unsubs.push(subscribeUsers(true, setCloudUsers, salesScope));
       unsubs.push(subscribeInquiries(true, setCloudInquiries, salesScope));
       unsubs.push(subscribeTeamTasks(true, setCloudTeamTasks));
@@ -682,19 +689,19 @@ export default function App() {
       setIntegrationConfig(DEFAULT_API_INTEGRATION_CONFIG);
     }
 
-    if (canViewUsers) {
+    if (inStaffConsole && canViewUsers) {
       unsubs.push(subscribeStaffInvitations(true, setCloudStaffInvitations));
     } else {
       setCloudStaffInvitations([]);
     }
 
-    if (canViewFinance) {
+    if (inStaffConsole && canViewFinance) {
       unsubs.push(subscribeFinanceRecords(true, setCloudFinanceRecords));
     } else {
       setCloudFinanceRecords([]);
     }
 
-    if (canViewHr) {
+    if (inStaffConsole && canViewHr) {
       const canViewAllHrEmployees =
         effectiveRole === 'owner' ||
         effectiveRole === 'admin' ||
@@ -715,7 +722,7 @@ export default function App() {
       setCloudHrLeaveRequests([]);
     }
 
-    if (canViewAudit) {
+    if (inStaffConsole && canViewAudit) {
       unsubs.push(subscribeAuditLogs(true, setCloudAuditLogs));
     } else {
       setCloudAuditLogs([]);
@@ -725,6 +732,7 @@ export default function App() {
       unsubs.forEach((u) => u());
     };
   }, [
+    activeView,
     realStaff,
     effectiveRole,
     firebaseUser?.uid,

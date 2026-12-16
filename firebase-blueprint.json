@@ -21,6 +21,32 @@
       },
       "required": ["stockCode", "make", "model", "year", "fobPriceUsd", "status"]
     },
+    "VehicleMedia": {
+      "title": "VehicleMedia",
+      "description": "Dedicated per-asset full-resolution vehicle photo or Japanese auction sheet document (immutable once created; list disabled)",
+      "type": "object",
+      "properties": {
+        "stockCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "chunkCount": { "type": "number" },
+        "dataUrl": { "type": "string", "maxLength": 920000 },
+        "sizeBytes": { "type": "number" },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["stockCode", "fileName", "mimeType", "chunkCount", "dataUrl", "uploadedByUid"]
+    },
+    "VehicleMediaChunk": {
+      "title": "VehicleMediaChunk",
+      "description": "Ordered chunk subcollection document for large PDF auction sheets stored under vehicleMedia",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "chunk": { "type": "string", "minLength": 1, "maxLength": 800000 },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["index", "chunk", "uploadedByUid"]
+    },
     "VehicleInternalCost": {
       "title": "VehicleInternalCost",
       "description": "Private vehicle acquisition cost, auction fees, and supplier info (Manager/Owner/Finance only)",
@@ -292,6 +318,8 @@
     "/staffByEmail/{emailKey}": { "schema": "StaffEmailIndex", "description": "Email-keyed staff role index synced by Admin/HR for safe role resolution" },
     "/inquiries/{inquiryId}": { "schema": "Inquiry", "description": "CRM buyer leads and inquiries (delete restricted to Super Admin)" },
     "/vehicles/{vehicleId}": { "schema": "Vehicle", "description": "Public vehicle inventory" },
+    "/vehicleMedia/{assetId}": { "schema": "VehicleMedia", "description": "Per-asset full-resolution vehicle photos and Japanese auction sheets (get by assetId, create by active inventory staff, delete by Super Admin)" },
+    "/vehicleMedia/{assetId}/chunks/{chunkId}": { "schema": "VehicleMediaChunk", "description": "Chunked payload documents for large PDF auction sheets" },
     "/inventory/{vehicleId}": { "schema": "Vehicle", "description": "Vehicle inventory mirror path (same RBAC as vehicles)" },
     "/vehicleInternal/{vehicleId}": { "schema": "VehicleInternalCost", "description": "Private vehicle cost & supplier data" },
     "/orders/{orderId}": { "schema": "ExportOrder", "description": "Vehicle export orders (delete restricted to Super Admin)" },

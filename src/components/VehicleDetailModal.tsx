@@ -24,6 +24,7 @@ import type {
 import { useModalEscapeAndLock } from './ui/DesignSystem';
 import { AuctionSheetPanel } from './AuctionSheetPanel';
 import { VehicleImage } from './VehicleImage';
+import { useResolvedMediaUrl } from '../lib/vehicleMedia';
 
 interface VehicleDetailModalProps {
   vehicle: Vehicle;
@@ -77,6 +78,7 @@ export function VehicleDetailModal({
   const [loadingSheet, setLoadingSheet] = useState(false);
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [zoomCaption, setZoomCaption] = useState('');
+  const { resolvedUrl: resolvedZoomUrl } = useResolvedMediaUrl(zoomImageUrl);
 
   // Per AJES Rule: request FULL INFO BY ID whenever user opens a live lot
   useEffect(() => {
@@ -598,12 +600,19 @@ export function VehicleDetailModal({
                 Close Zoom
               </button>
             </div>
-            <img
-              src={zoomImageUrl}
-              alt={zoomCaption}
-              referrerPolicy="no-referrer"
-              className="max-h-[82vh] max-w-full object-contain rounded-lg border border-slate-700 bg-slate-900 shadow-2xl"
-            />
+            {resolvedZoomUrl ? (
+              <img
+                src={resolvedZoomUrl}
+                alt={zoomCaption}
+                referrerPolicy="no-referrer"
+                className="max-h-[82vh] max-w-full object-contain rounded-lg border border-slate-700 bg-slate-900 shadow-2xl"
+              />
+            ) : (
+              <div className="py-16 flex items-center gap-2 text-sm text-slate-300">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                Loading full-size photo...
+              </div>
+            )}
           </div>
         </div>
       )}
